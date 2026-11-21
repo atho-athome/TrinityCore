@@ -487,83 +487,117 @@ void DBUpdater<T>::ApplyFile(DatabaseWorkerPool<T>& pool, Path const& path)
 // Classic 1.60 fork: the files are run over our own MySQL connection (multi statements), not through the mysql command line client.
 // The client silently stopped reading some files (quotes in `--` comments) and, started from the worldserver, sometimes ran nothing
 // at all while exiting with success (2026-10-05). The file is cut into chunks at statement ends (outside strings and comments).
-namespace
+// splits SQL text at the delimiters that end statements, skipping strings, quoted names and comments; whole statements only.
+// `DELIMITER <token>` lines (a mysql command line client directive, e.g. upstream's characters 2026_10_05_00 stored procedure) set the
+// delimiter and are not sent; a statement ended by another delimiter than `;` gets a `;` (the server parses compound statements itself).
+std::vector<std::string> DBUpdaterSql::SplitStatements(std::string const& text)
 {
-    // splits SQL text at the `;` that end statements, skipping strings, quoted names and comments; whole statements only
-    std::vector<std::string> SplitSqlStatements(std::string const& text)
+    std::vector<std::string> statements;
+    std::string current;
+    std::string delimiter = ";";
+    size_t i = 0;
+    size_t const n = text.size();
+    auto flush = [&]()
     {
-        std::vector<std::string> statements;
-        std::string current;
-        size_t i = 0;
-        size_t const n = text.size();
-        auto flush = [&]()
+        if (current.find_first_not_of(" \t\r\n") != std::string::npos)
+            statements.push_back(current);
+        current.clear();
+    };
+    auto isSpace = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (i < n)
+    {
+        char const c = text[i];
+        // `DELIMITER x` at the start of a line, outside a statement
+        if ((i == 0 || text[i - 1] == '\n') && current.find_first_not_of(" \t\r\n") == std::string::npos)
         {
-            if (current.find_first_not_of(" \t\r\n") != std::string::npos)
-                statements.push_back(current);
-            current.clear();
-        };
-        auto isSpace = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
-        while (i < n)
+            size_t j = i;
+            while (j < n && (text[j] == ' ' || text[j] == '\t'))
+                ++j;
+            static std::string_view const keyword = "DELIMITER";
+            bool isDirective = j + keyword.size() < n && isSpace(text[j + keyword.size()]) && text[j + keyword.size()] != '\n';
+            for (size_t k = 0; isDirective && k < keyword.size(); ++k)
+                isDirective = std::toupper(static_cast<unsigned char>(text[j + k])) == keyword[k];
+            if (isDirective)
+            {
+                j += keyword.size();
+                while (j < n && (text[j] == ' ' || text[j] == '\t'))
+                    ++j;
+                size_t const tokenStart = j;
+                while (j < n && !isSpace(text[j]))
+                    ++j;
+                if (j > tokenStart)
+                    delimiter = text.substr(tokenStart, j - tokenStart);
+                while (j < n && text[j] != '\n')
+                    ++j;
+                current.clear();
+                i = j;
+                continue;
+            }
+        }
+        // comments: `-- ` (or `--` at the end of the text), `#`, `/* */` (`/*!` version comments are kept as code)
+        if (c == '-' && i + 1 < n && text[i + 1] == '-' && (i + 2 >= n || isSpace(text[i + 2])))
         {
-            char const c = text[i];
-            // comments: `-- ` (or `--` at the end of the text), `#`, `/* */` (`/*!` version comments are kept as code)
-            if (c == '-' && i + 1 < n && text[i + 1] == '-' && (i + 2 >= n || isSpace(text[i + 2])))
-            {
-                while (i < n && text[i] != '\n')
-                    ++i;
-                continue;
-            }
-            if (c == '#')
-            {
-                while (i < n && text[i] != '\n')
-                    ++i;
-                continue;
-            }
-            if (c == '/' && i + 1 < n && text[i + 1] == '*' && !(i + 2 < n && text[i + 2] == '!'))
-            {
-                i += 2;
-                while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/'))
-                    ++i;
-                i += 2;
-                continue;
-            }
-            if (c == '\'' || c == '"' || c == '`')
-            {
-                char const quote = c;
-                current += c;
+            while (i < n && text[i] != '\n')
                 ++i;
-                while (i < n)
+            continue;
+        }
+        if (c == '#')
+        {
+            while (i < n && text[i] != '\n')
+                ++i;
+            continue;
+        }
+        if (c == '/' && i + 1 < n && text[i + 1] == '*' && !(i + 2 < n && text[i + 2] == '!'))
+        {
+            i += 2;
+            while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/'))
+                ++i;
+            i += 2;
+            continue;
+        }
+        if (c == '\'' || c == '"' || c == '`')
+        {
+            char const quote = c;
+            current += c;
+            ++i;
+            while (i < n)
+            {
+                char const d = text[i];
+                current += d;
+                ++i;
+                if (d == '\\' && quote != '`' && i < n)
                 {
-                    char const d = text[i];
-                    current += d;
+                    current += text[i];
                     ++i;
-                    if (d == '\\' && quote != '`' && i < n)
+                    continue;
+                }
+                if (d == quote)
+                {
+                    if (i < n && text[i] == quote)      // doubled quote inside the string
                     {
                         current += text[i];
                         ++i;
                         continue;
                     }
-                    if (d == quote)
-                    {
-                        if (i < n && text[i] == quote)      // doubled quote inside the string
-                        {
-                            current += text[i];
-                            ++i;
-                            continue;
-                        }
-                        break;
-                    }
+                    break;
                 }
-                continue;
             }
-            current += c;
-            ++i;
-            if (c == ';')
-                flush();
+            continue;
         }
-        flush();
-        return statements;
+        if (delimiter != ";" && text.compare(i, delimiter.size(), delimiter) == 0)
+        {
+            current += ';';
+            i += delimiter.size();
+            flush();
+            continue;
+        }
+        current += c;
+        ++i;
+        if (c == ';' && delimiter == ";")
+            flush();
     }
+    flush();
+    return statements;
 }
 
 template<class T>
@@ -584,7 +618,7 @@ void DBUpdater<T>::ApplyFile(DatabaseWorkerPool<T>& pool, std::string const& hos
     if (!in.is_open())
         fail("the file can not be read");
     std::string const text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::vector<std::string> const statements = SplitSqlStatements(text);
+    std::vector<std::string> const statements = DBUpdaterSql::SplitStatements(text);
 
     mysql = mysql_init(nullptr);
     if (!mysql)

@@ -22,6 +22,7 @@
 #include "DatabaseEnvFwd.h"
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 template <class T>
 class DatabaseWorkerPool;
@@ -32,6 +33,12 @@ namespace boost
     {
         class path;
     }
+}
+
+// Classic 1.60 fork: how DBUpdater cuts an update file into statements for its own MySQL connection (see DBUpdater.cpp)
+namespace DBUpdaterSql
+{
+    TC_DATABASE_API std::vector<std::string> SplitStatements(std::string const& text);
 }
 
 class TC_DATABASE_API UpdateException : public std::runtime_error
