@@ -11,7 +11,7 @@ TC_CONFIG="${TC_CONFIG:-$TC_SRC/.trinity-cli.conf}"
 # ---------------------------------------------------------------------------
 SETTING_KEYS=(BUILD_DIR INSTALL_DIR BUILD_TYPE TOOLS JOBS CMAKE_EXTRA
               DB_HOST DB_PORT DB_USER DB_PASS DB_PREFIX MYSQL_ADMIN
-              PUBLIC_IP SESSION_PREFIX TDB_URL)
+              PUBLIC_IP LOGIN_HOST SESSION_PREFIX TDB_URL)
 
 declare -A ENV_SET=()
 for k in "${SETTING_KEYS[@]}"; do
@@ -31,6 +31,7 @@ DB_PASS=""
 DB_PREFIX=""
 MYSQL_ADMIN=""
 PUBLIC_IP=""
+LOGIN_HOST="trinity.actual.battle.net"   # portal name: the client logs in to it; the certificate is made for it
 SESSION_PREFIX="tc"
 TDB_URL="https://github.com/Karrz1/TrinityCore/releases/download/forever-tdb-2026-10-14/TDB_full_forever_2026_10_14.7z"
 
@@ -205,8 +206,18 @@ cmd_clean() {
 # ---------------------------------------------------------------------------
 # config
 # ---------------------------------------------------------------------------
-LOGIN_HOST="trinity.actual.battle.net"   # the client logs in to this name; the certificate is made for it
 REALM_ID=70                              # the Classic client only accepts realm 70
+
+# The portal name (LOGIN_HOST) must be under actual.battle.net: the game only logs in to such names, and the root CA from
+# "cert" may only sign them. Every server a player uses needs its own name, because the player's hosts file can point a
+# name at one address only (the launcher checks the same pattern).
+valid_login_host() { [[ "$1" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.actual\.battle\.net$ ]]; }
+
+set_login_host() {
+    local name="${1,,}"
+    valid_login_host "$name" || die "'$1' is not a portal name: it must end in .actual.battle.net, e.g. myserver.actual.battle.net"
+    save_setting LOGIN_HOST "$name"
+}
 
 db_name() { echo "${DB_PREFIX}$1"; }
 
@@ -236,6 +247,14 @@ setkey() {
 }
 
 # write_conf <name>: copies etc/<name>.dist to etc/<name> (keeping a .bak of an existing one)
+# Every released Forever client build (sql/custom/auth/*_auth_classic_<build>.sql adds its build_info row), newest first.
+# The realm keeps its own realmlist.gamebuild (70707); without this list a newer client logs in but sees no realm.
+# Same list as the repack's client-builds.txt.
+accepted_client_builds() {
+    find "$TC_SRC/sql/custom/auth" -maxdepth 1 -name '*_auth_classic_7*.sql' -printf '%f\n' 2>/dev/null \
+        | sed -n -E 's/.*_auth_classic_(7[0-9]{4})\.sql$/\1/p' | sort -run | paste -sd, -
+}
+
 write_conf() {
     local etc="$INSTALL_DIR/etc" name="$1"
     [[ -f "$etc/$name.dist" ]] || die "$etc/$name.dist not found. Build and install first: ./trinity-cli build"
@@ -250,6 +269,7 @@ cmd_config() {
         case "$1" in
             --public) [[ $# -ge 2 ]] || die "--public needs the server's public IP"; save_setting PUBLIC_IP "$2"; shift ;;
             --local)  save_setting PUBLIC_IP "" ;;
+            --portal) [[ $# -ge 2 ]] || die "--portal needs a name ending in .actual.battle.net"; set_login_host "$2"; shift ;;
             *) die "config: unknown option $1" ;;
         esac
         shift
@@ -261,7 +281,8 @@ cmd_config() {
         confirm "Overwrite the configs in $etc (the old ones are kept as .bak)?" \
             || die "configs left unchanged (use -y to overwrite)"
     fi
-    step "Writing $bnet and $world"
+    valid_login_host "$LOGIN_HOST" || die "LOGIN_HOST '$LOGIN_HOST' is not a portal name (must end in .actual.battle.net); fix it with: ./trinity-cli config --portal <name>"
+    step "Writing $bnet and $world (portal $LOGIN_HOST)"
     if [[ $DRY_RUN -eq 1 ]]; then
         printf '+ write %s and %s\n' "$bnet" "$world"
         return
@@ -288,6 +309,7 @@ cmd_config() {
     setkey "$bnet" MySQLExecutable "\"$mysql_bin\""
     setkey "$bnet" Realm.CfgContentSetID 137
     setkey "$bnet" Realm.SuperDistrictID 2
+    setkey "$bnet" Realm.AlsoAcceptBuilds "\"$(accepted_client_builds)\""
 
     # worldserver: what the Classic client needs (README), paths, the database updater
     setkey "$world" LoginDatabaseInfo "$(dbinfo auth)"
@@ -304,6 +326,7 @@ cmd_config() {
     setkey "$world" Network.EnterEncryptedModeRegionGroup 8
     setkey "$world" Realm.CfgContentSetID 137
     setkey "$world" Realm.SuperDistrictID 2
+    setkey "$world" Realm.AlsoAcceptBuilds "\"$(accepted_client_builds)\""
     setkey "$world" Updates.EnableDatabases 15
     setkey "$world" Updates.AutoSetup 1
     # movement maps are optional; path finding only when they were extracted
@@ -321,6 +344,10 @@ cmd_config() {
         info "  - players trust $INSTALL_DIR/certs/forever_root_ca.crt (./trinity-cli cert)"
         info "  - the realm address is set to $PUBLIC_IP by ./trinity-cli db update"
     fi
+    if ! cert_matches_login_host; then
+        info "The login certificate is not for $LOGIN_HOST yet: ./trinity-cli -y cert, ./trinity-cli hosts, then ./trinity-cli restart"
+    fi
+    info "What players enter in the launcher: ./trinity-cli launcher"
 }
 
 # ---------------------------------------------------------------------------
@@ -460,7 +487,10 @@ cmd_cert() {
 
     if [[ ! -f "$c/forever_root_ca.key" || ! -f "$c/forever_root_ca.crt" ]]; then
         # Own root CA, only allowed to sign *.actual.battle.net, so trusting it cannot hurt anything else
-        openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes -subj "/CN=ForeverCore root CA" \
+        # A name of its own per server: Windows lists every trusted root by name, and players who join several
+        # servers must be able to tell them apart (and remove the right one)
+        openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes \
+            -subj "/O=ForeverCore/OU=$LOGIN_HOST/CN=ForeverCore root CA $(hostname -s 2>/dev/null || echo server) $(date +%Y-%m-%d)" \
             -keyout "$c/forever_root_ca.key" -out "$c/forever_root_ca.crt" \
             -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
             -addext "nameConstraints=critical,permitted;DNS:actual.battle.net" 2>/dev/null
@@ -470,8 +500,9 @@ cmd_cert() {
         info "keeping the root CA in $c"
     fi
 
+    # only the portal name: the launcher reads it from the certificate and checks it against the portal players entered
     printf '%s\n' basicConstraints=CA:FALSE keyUsage=critical,digitalSignature,keyEncipherment extendedKeyUsage=serverAuth \
-        "subjectAltName=DNS:$LOGIN_HOST,DNS:*.actual.battle.net" > "$tmp/ext.cnf"
+        "subjectAltName=DNS:$LOGIN_HOST" > "$tmp/ext.cnf"
     openssl req -newkey rsa:2048 -nodes -subj "/CN=$LOGIN_HOST" -keyout "$tmp/server.key" -out "$tmp/server.csr" 2>/dev/null
     openssl x509 -req -in "$tmp/server.csr" -CA "$c/forever_root_ca.crt" -CAkey "$c/forever_root_ca.key" \
         -CAcreateserial -CAserial "$c/forever_root_ca.srl" -days 825 -sha256 -extfile "$tmp/ext.cnf" -out "$tmp/server.crt" 2>/dev/null
@@ -481,6 +512,61 @@ cmd_cert() {
     info "login certificate: $bin/forever.cert.pem (+ forever.key.pem)"
     info "Every player's PC must trust $c/forever_root_ca.crt (import it as a trusted root CA)."
     info "Never hand out $c/forever_root_ca.key."
+    info "Restart bnetserver to use it: ./trinity-cli restart bnet"
+}
+
+# cert_matches_login_host: the installed login certificate is valid for the portal name
+cert_matches_login_host() {
+    local pem="$INSTALL_DIR/bin/forever.cert.pem"
+    [[ -f "$pem" ]] && have openssl && openssl x509 -in "$pem" -noout -checkhost "$LOGIN_HOST" 2>/dev/null | grep -q "does match"
+}
+
+# the Ed25519 public key the client checks SMSG_ENTER_ENCRYPTED_MODE with (the launcher's "Public key"), from the private key in the source
+server_public_key() {
+    local src="$TC_SRC/src/server/game/Server/Packets/AuthenticationPackets.cpp" hex
+    hex="$(sed -n '/EnterEncryptedModePrivateKey =/,/};/p' "$src" 2>/dev/null | grep -oE '0x[0-9A-Fa-f]{2}' | sed 's/0x//' | tr -d '\n')"
+    [[ ${#hex} -eq 64 ]] && have openssl && have xxd || return 1
+    # PKCS#8 wrapper for a raw Ed25519 private key, then the last 32 bytes of the public key DER are the key itself
+    printf '302e020100300506032b657004220420%s' "$hex" | xxd -r -p \
+        | openssl pkey -inform DER -pubout -outform DER 2>/dev/null | tail -c 32 | xxd -p -c 64 | tr 'a-f' 'A-F'
+}
+
+# conf_value <file> <key> <default>: a key's value in a config file, without quotes
+conf_value() {
+    local v
+    v="$(sed -n -E "s/^${2//./\\.}[[:space:]]*=[[:space:]]*\"?([^\"]*)\"?[[:space:]]*$/\1/p" "$1" 2>/dev/null | tail -n 1)"
+    echo "${v:-$3}"
+}
+
+cmd_launcher() {
+    local world="$INSTALL_DIR/etc/worldserver.conf" bnet="$INSTALL_DIR/etc/bnetserver.conf" ca="$INSTALL_DIR/certs/forever_root_ca.crt"
+    local address="${PUBLIC_IP:-127.0.0.1}" key group fp
+    key="$(server_public_key || true)"
+    group="$(conf_value "$world" Network.EnterEncryptedModeRegionGroup 0)"
+    step "WoW Forever launcher: Servers > Add server"
+    printf '    %-14s %s\n' "Name" "any name you like, e.g. $(hostname -s 2>/dev/null || echo server)"
+    printf '    %-14s %s\n' "Address" "$address"
+    printf '    %-14s %s\n' "Portal" "$LOGIN_HOST"
+    printf '    %-14s %s\n' "Public key" "${key:-(could not compute: needs openssl and xxd)}"
+    printf '    %-14s %s\n' "Region group" "$group"
+    step "Ports (TCP, the player's PC must reach them)"
+    printf '    %-14s %s\n' "login" "$(conf_value "$bnet" BattlenetPort 1119)"
+    printf '    %-14s %s\n' "login web" "$(conf_value "$bnet" LoginREST.Port 8081)"
+    printf '    %-14s %s\n' "world" "$(conf_value "$world" WorldServerPort 8085)"
+    step "Certificate"
+    if [[ -f "$ca" ]]; then
+        fp="$(openssl x509 -in "$ca" -noout -fingerprint -sha256 2>/dev/null | sed 's/^.*=//')"
+        printf '    %-14s %s\n' "root CA" "$ca"
+        printf '    %-14s %s\n' "name" "$(openssl x509 -in "$ca" -noout -subject -nameopt multiline 2>/dev/null | sed -n 's/^ *commonName *= *//p')"
+        printf '    %-14s %s\n' "SHA-256" "$fp"
+        info "Players trust this file (Trusted Root Certification Authorities). Several servers' CAs can be trusted at the same time."
+    else
+        warn "no root CA in $INSTALL_DIR/certs (./trinity-cli cert)"
+    fi
+    cert_matches_login_host || warn "the login certificate is not for $LOGIN_HOST: ./trinity-cli -y cert, then ./trinity-cli restart bnet"
+    step "Hosts line on the player's PC (the launcher offers to add it)"
+    info "$address $LOGIN_HOST"
+    [[ "$group" =~ ^([2-9]|1[0-2])$ && "$group" != 9 ]] || warn "the launcher only takes region group 2-12 except 9; set Network.EnterEncryptedModeRegionGroup (Classic: 8)"
 }
 
 # a hosts line (not commented out) for the login name
@@ -583,6 +669,9 @@ cmd_doctor() {
     check "$(yes_if test -x "$bin/bnetserver")" "bnetserver" "./trinity-cli build"
     check "$(yes_if test -f "$etc/worldserver.conf" -a -f "$etc/bnetserver.conf")" "configs" "./trinity-cli config"
     check "$(yes_if test -f "$bin/forever.cert.pem" -a -f "$bin/forever.key.pem")" "login certificate" "./trinity-cli cert"
+    check "$(yes_if cert_matches_login_host)" "certificate is for the portal $LOGIN_HOST" "./trinity-cli -y cert"
+    check "$(yes_if test "$(conf_value "$etc/bnetserver.conf" LoginREST.ExternalAddress "")" = "$LOGIN_HOST")" \
+        "bnetserver.conf sends players to $LOGIN_HOST" "./trinity-cli -y config"
 
     step "Databases"
     local db_ok=0
@@ -621,7 +710,8 @@ cmd_setup() {
     local config_args=()
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --public) [[ $# -ge 2 ]] || die "--public needs the server's public IP"; config_args=(--public "$2"); shift ;;
+            --public) [[ $# -ge 2 ]] || die "--public needs the server's public IP"; config_args+=(--public "$2"); shift ;;
+            --portal) [[ $# -ge 2 ]] || die "--portal needs a name ending in .actual.battle.net"; config_args+=(--portal "$2"); shift ;;
             --tools)  save_setting TOOLS 1 ;;
             *) die "setup: unknown option $1" ;;
         esac
@@ -637,7 +727,7 @@ cmd_setup() {
     else
         cmd_config "${config_args[@]}"
     fi
-    if [[ -f "$INSTALL_DIR/bin/forever.cert.pem" ]]; then
+    if [[ -f "$INSTALL_DIR/bin/forever.cert.pem" ]] && cert_matches_login_host; then
         step "Making the login certificate"
         info "kept the existing certificate"
     else
@@ -653,6 +743,7 @@ cmd_setup() {
     info "2. Login name:  ./trinity-cli hosts"
     info "3. Account:     ./trinity-cli account create you@example.com <password> 3"
     info "4. Start:       ./trinity-cli start   (status, console, logs, stop)"
+    info "5. Launcher:    ./trinity-cli launcher   (what players enter under Add server)"
     info "Check everything any time with: ./trinity-cli doctor"
 }
 
@@ -820,7 +911,8 @@ ${C_B}Usage:${C_0} ./trinity-cli [--dry-run] [-y] <command> [options]
 
 ${C_B}First time${C_0}
   deps                     install the build tools, libraries, MySQL and screen (apt, needs sudo)
-  setup [--public IP]      configure, build, install, databases, configs and certificate in one go
+  setup [--public IP] [--portal NAME]
+                           configure, build, install, databases, configs and certificate in one go
 
 ${C_B}Build${C_0}
   configure [options]      run cmake. Options are saved for later runs:
@@ -845,15 +937,20 @@ ${C_B}Setup steps (setup runs these)${C_0}
   db update                import / update all databases, then exit (worldserver -u)
   db shell [auth|world|characters|hotfixes]
   db realm                 point the realm at the public address (setup does it; needed after config --public)
-  config [--public IP]     write bnetserver.conf and worldserver.conf from the .dist files
-  cert                     make a root CA and the login certificate for trinity.actual.battle.net
+  config [--public IP] [--portal NAME]
+                           write bnetserver.conf and worldserver.conf from the .dist files.
+                           --portal: the login name players use (default trinity.actual.battle.net). Give every
+                           server its own name under .actual.battle.net (e.g. myserver.actual.battle.net), so a
+                           player can join several servers: one hosts line and one trusted CA per server
+  cert                     make a root CA (named after this server) and the login certificate for the portal name
   extract [--mmaps] <client folder>
                            extract dbc, maps and vmaps from the game client (needs a --tools build);
                            --mmaps also makes the movement maps (takes hours)
-  hosts [IP]               add "IP trinity.actual.battle.net" to /etc/hosts (needs sudo)
+  hosts [IP]               add "IP <portal name>" to /etc/hosts (needs sudo)
   account create <email> <password> [gm level 0-3]
 
 ${C_B}Other${C_0}
+  launcher                 what players enter in the WoW Forever launcher (address, portal, key, region group, CA)
   doctor                   check the setup and say what is missing
   settings                 show the settings (stored in $TC_CONFIG)
   help
@@ -914,6 +1011,7 @@ main() {
         extract)          cmd_extract "$@" ;;
         deps)             cmd_deps ;;
         doctor)           cmd_doctor ;;
+        launcher|info)    cmd_launcher ;;
         setup)            cmd_setup "$@" ;;
         settings)         cmd_settings ;;
         help|-h|--help)   cmd_help ;;

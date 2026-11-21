@@ -97,6 +97,7 @@ it. For internet play, forward TCP 1119, 8081, 8085, 8095, 8105, 8115 in your ro
 | 4 | every player: hosts entry `<server ip> trinity.actual.battle.net` | the client logs in to that name |
 | 5 | every player trusts the root CA that signed your server certificate (give them the CA **certificate**, never its key) | the client checks the certificate; a repack's Setup.bat makes a different CA on every PC |
 | 6 | firewall / router: TCP 1119 (bnet), 8081 (LoginREST.Port) and every realm's WorldServerPort | the client needs all three kinds |
-| 7 | `LoginREST.ExternalAddress` stays `trinity.actual.battle.net`, not the IP | the certificate is only valid for that name |
+| 7 | `LoginREST.ExternalAddress` is a name under `actual.battle.net`, not the IP | the certificate is only valid for that name |
+| 8 | a portal name of its own per server, e.g. `myserver.actual.battle.net` instead of `trinity.actual.battle.net` (`./trinity-cli config --portal`) | a player's hosts file points one name at one address; with the same name, joining your server breaks their other servers |
 
 Never open MySQL (3306/3317), Remote Access (3443) or SOAP (7878) to the internet.

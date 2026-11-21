@@ -89,6 +89,12 @@ remaining steps:
 ./trinity-cli start
 ```
 
+Players connect with the WoW Forever launcher (Servers > Add server). `./trinity-cli launcher` prints what they
+enter there: address, portal name, public key, region group, and the root CA they have to trust. Every server needs its
+**own portal name**, because a player's hosts file can point a name at one address only: give yours one with
+`./trinity-cli -y config --portal myserver.actual.battle.net`, then `./trinity-cli -y cert`, `./trinity-cli hosts` and
+`./trinity-cli restart`. Each server's root CA carries its own name, so players can trust the CAs of several servers.
+
 Already have the client data on another PC? Copy `dbc`, `gt`, `maps`, `vmaps` and `cameras` into `server/data`
 instead of extracting. `./trinity-cli doctor` shows what is still missing, with the command that fixes it.
 
@@ -98,6 +104,7 @@ instead of extracting. `./trinity-cli doctor` shows what is still missing, with 
 |---|---|
 | `./trinity-cli start` / `stop` / `restart` | both servers (or add `world` / `bnet`), in the background |
 | `./trinity-cli status` | what runs, and on which ports |
+| `./trinity-cli launcher` | what players enter in the launcher to join |
 | `./trinity-cli console` | the worldserver console (leave with `Ctrl+A` then `D`; the server keeps running) |
 | `./trinity-cli logs` / `logs bnet` / `logs db` | follow a log |
 | `./trinity-cli update` | `git pull`, build, install. Database changes are applied on the next start |

@@ -127,6 +127,10 @@ expect_contains "worldserver.conf points at the install and the source" \
 expect_contains "bnetserver.conf has the login names and the certificate" \
     "$(keys bnetserver.conf LoginREST.ExternalAddress CertificatesFile Realm.CfgContentSetID)" \
     "LoginREST.ExternalAddress = trinity.actual.battle.net" "CertificatesFile = \"./forever.cert.pem\"" "Realm.CfgContentSetID = 137"
+builds=$(ls "$ROOT/sql/custom/auth" | sed -n -E 's/.*_auth_classic_(7[0-9]{4})\.sql$/\1/p' | sort -rn | paste -sd, -)
+expect_contains "both servers let every released client build see and join the realm" \
+    "$(key worldserver.conf Realm.AlsoAcceptBuilds; key bnetserver.conf Realm.AlsoAcceptBuilds)" \
+    "Realm.AlsoAcceptBuilds = \"$builds\"" "70959,70938"
 expect_contains "a local server only listens on this machine" "$(key worldserver.conf BindIP; key bnetserver.conf BindIP)" 'BindIP = "127.0.0.1"'
 pass=$(grep '^DB_PASS=' "$TC_CONFIG" | cut -d= -f2)
 if [[ ${#pass} -ge 16 ]]; then ok "a database password is generated and saved"; else fail "a database password is generated and saved" "DB_PASS='$pass'"; fi
@@ -142,6 +146,23 @@ expect_contains "a public server listens on all interfaces" "$(key worldserver.c
 expect_true "the old config is kept as .bak" test -f "$INSTALL_DIR/etc/worldserver.conf.bak"
 expect_contains "the public address is remembered" "$(cat "$TC_CONFIG")" "PUBLIC_IP=203.0.113.7"
 expect_contains "config tells what else a public server needs" "$out" "203.0.113.7 trinity.actual.battle.net" "1119" "8081" "8085"
+
+echo "portal name"
+reset; install_dist
+cli config --portal Friend-1.Actual.Battle.Net >/dev/null
+expect_contains "config --portal sets the login name in bnetserver.conf" \
+    "$(keys bnetserver.conf LoginREST.ExternalAddress LoginREST.LocalAddress)" \
+    "LoginREST.ExternalAddress = friend-1.actual.battle.net" "LoginREST.LocalAddress = friend-1.actual.battle.net"
+expect_contains "the portal name is remembered (lower case)" "$(cat "$TC_CONFIG")" "LOGIN_HOST=friend-1.actual.battle.net"
+for bad in example.com actual.battle.net evil.actual.battle.net.example.com "a b.actual.battle.net" "x;rm.actual.battle.net"; do
+    cli -y config --portal "$bad" >/dev/null
+    expect_status "config --portal refuses '$bad'" 1 $?
+done
+expect_contains "a refused portal name leaves the saved one" "$(cat "$TC_CONFIG")" "LOGIN_HOST=friend-1.actual.battle.net"
+out=$(cli --dry-run hosts 203.0.113.7)
+expect_contains "hosts uses the portal name" "$out" "203.0.113.7 friend-1.actual.battle.net"
+out=$(cli --dry-run setup --portal friend-2.actual.battle.net)
+expect_contains "setup takes --portal" "$out" "portal friend-2.actual.battle.net"
 
 reset; install_dist
 DB_PREFIX=t1_ cli config >/dev/null
@@ -247,6 +268,34 @@ if command -v openssl >/dev/null; then
     cli -y cert >/dev/null
     expect_contains "a new login certificate keeps the root CA players already trust" \
         "$(openssl x509 -in "$c/forever_root_ca.crt" -noout -fingerprint)" "$before"
+    expect_contains "the root CA has a name of its own (several servers' CAs can be trusted side by side)" \
+        "$(openssl x509 -in "$c/forever_root_ca.crt" -noout -subject 2>&1)" "CN=ForeverCore root CA $(hostname -s)" "OU=trinity.actual.battle.net"
+    expect_not_contains "the login certificate is only for the portal name" \
+        "$(openssl x509 -in "$INSTALL_DIR/bin/forever.cert.pem" -noout -ext subjectAltName 2>&1)" "*.actual.battle.net"
+
+    reset; install_dist
+    cli config --portal friend.actual.battle.net >/dev/null
+    cli cert >/dev/null
+    expect_contains "cert follows the portal name" \
+        "$(openssl x509 -in "$INSTALL_DIR/bin/forever.cert.pem" -noout -ext subjectAltName 2>&1)" "DNS:friend.actual.battle.net"
+    out=$(cli doctor)
+    expect_contains "doctor: certificate and bnetserver.conf match the portal" "$out" \
+        "ok       certificate is for the portal friend.actual.battle.net" "ok       bnetserver.conf sends players to friend.actual.battle.net"
+    cli -y config --portal other.actual.battle.net >/dev/null
+    out=$(cli doctor)
+    expect_contains "doctor notices a certificate for another portal" "$out" "missing  certificate is for the portal other.actual.battle.net -> ./trinity-cli -y cert"
+
+    reset; install_dist
+    cli -y config --public 203.0.113.7 --portal friend.actual.battle.net >/dev/null
+    cli cert >/dev/null
+    out=$(cli launcher)
+    expect_contains "launcher lists what the Add server window asks for" "$out" \
+        "Address        203.0.113.7" "Portal         friend.actual.battle.net" "Region group   8" \
+        "Public key     02596F0D0C061A8B30745988FD72C59E29EC367FB0F341F28E0F08D037BAFC69" \
+        "login          1119" "login web      8081" "world          8085" \
+        "SHA-256        $(openssl x509 -in "$INSTALL_DIR/certs/forever_root_ca.crt" -noout -fingerprint -sha256 | sed 's/^.*=//')" \
+        "203.0.113.7 friend.actual.battle.net"
+    expect_not_contains "launcher has no warnings for a complete setup" "$out" "warning"
 else
     echo "  skip (openssl not installed)"
 fi
@@ -276,7 +325,7 @@ echo "usage"
 cli frobnicate >/dev/null
 expect_status "unknown command exits with 2" 2 $?
 out=$(cli help)
-expect_contains "help lists the main commands" "$out" "setup" "build" "start" "stop" "status" "console" "doctor"
+expect_contains "help lists the main commands" "$out" "setup" "build" "start" "stop" "status" "console" "doctor" "launcher" "--portal"
 
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
