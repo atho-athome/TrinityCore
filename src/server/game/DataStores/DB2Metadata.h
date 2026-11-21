@@ -20603,6 +20603,26 @@ struct SpellActivationOverlayMeta
     };
 };
 
+struct SpellAuraNamesMeta
+{
+    static constexpr DB2MetaField Fields[2] =
+    {
+        { .Type = FT_INT,                  .ArraySize =  1, .IsSigned =  true },
+        { .Type = FT_INT,                  .ArraySize =  1, .IsSigned =  true },
+    };
+
+    static constexpr DB2Meta Instance =
+    {
+        .FileDataId         = 3055890,
+        .IndexField         = -1,
+        .ParentIndexField   = -1,
+        .FieldCount         = 2,
+        .FileFieldCount     = 2,
+        .LayoutHash         = 0x34FFC6AE,
+        .Fields             = Fields
+    };
+};
+
 struct SpellAuraOptionsMeta
 {
     static constexpr DB2MetaField Fields[8] =
@@ -21232,6 +21252,26 @@ struct SpellEffectEmissionMeta
         .FieldCount         = 4,
         .FileFieldCount     = 4,
         .LayoutHash         = 0x05E061C1,
+        .Fields             = Fields
+    };
+};
+
+struct SpellEffectNamesMeta
+{
+    static constexpr DB2MetaField Fields[2] =
+    {
+        { .Type = FT_INT,                  .ArraySize =  1, .IsSigned =  true },
+        { .Type = FT_INT,                  .ArraySize =  1, .IsSigned =  true },
+    };
+
+    static constexpr DB2Meta Instance =
+    {
+        .FileDataId         = 3055892,
+        .IndexField         = -1,
+        .ParentIndexField   = -1,
+        .FieldCount         = 2,
+        .FileFieldCount     = 2,
+        .LayoutHash         = 0x34FFC6AE,
         .Fields             = Fields
     };
 };

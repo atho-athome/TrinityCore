@@ -93,7 +93,7 @@ void WorldDatabaseConnection::DoPrepareStatements()
     PrepareStatement(WORLD_SEL_AUCTIONHOUSEBOT_MARKET_PRICES, "SELECT ItemID, UnitPrice FROM auctionhousebot_market_price WHERE UnitPrice > 0", CONNECTION_SYNCH);
 }
 
-WorldDatabaseConnection::WorldDatabaseConnection(MySQLConnectionInfo& connInfo, ConnectionFlags connectionFlags) : MySQLConnection(connInfo, connectionFlags)
+WorldDatabaseConnection::WorldDatabaseConnection(MySQLConnectionInfo const& connInfo, ConnectionFlags connectionFlags) : MySQLConnection(connInfo, connectionFlags)
 {
 }
 

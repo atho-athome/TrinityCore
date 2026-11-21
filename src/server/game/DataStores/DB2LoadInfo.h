@@ -4551,7 +4551,7 @@ struct PlayerDataElementAccountLoadInfo
         { .IsSigned = true, .Type = FT_INT, .Name = "StorageIndex" },
         { .IsSigned = true, .Type = FT_INT, .Name = "Type" },
         { .IsSigned = true, .Type = FT_INT, .Name = "Unknown1125" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_004" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "Unknown1215" },
     };
 
     static constexpr DB2LoadInfo Instance{ Fields, 5, &PlayerDataElementAccountMeta::Instance, HOTFIX_SEL_PLAYER_DATA_ELEMENT_ACCOUNT };
@@ -4565,7 +4565,7 @@ struct PlayerDataElementCharacterLoadInfo
         { .IsSigned = true, .Type = FT_INT, .Name = "StorageIndex" },
         { .IsSigned = true, .Type = FT_INT, .Name = "Type" },
         { .IsSigned = true, .Type = FT_INT, .Name = "Unknown1125" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_004" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "Unknown1215" },
     };
 
     static constexpr DB2LoadInfo Instance{ Fields, 5, &PlayerDataElementCharacterMeta::Instance, HOTFIX_SEL_PLAYER_DATA_ELEMENT_CHARACTER };
@@ -5515,7 +5515,7 @@ struct SpellItemEnchantmentLoadInfo
         { .IsSigned = true, .Type = FT_INT, .Name = "MaxItemLevel" },
         { .IsSigned = true, .Type = FT_INT, .Name = "TransmogUseConditionID" },
         { .IsSigned = true, .Type = FT_INT, .Name = "TransmogCost" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_021" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "ItemSquishEraID" },
         { .IsSigned = false, .Type = FT_SHORT, .Name = "ItemVisual" },
         { .IsSigned = false, .Type = FT_SHORT, .Name = "ItemLevel" },
     };
@@ -5728,7 +5728,7 @@ struct SpellProcsPerMinuteModLoadInfo
         { .IsSigned = true, .Type = FT_INT, .Name = "Type" },
         { .IsSigned = true, .Type = FT_INT, .Name = "Param" },
         { .IsSigned = false, .Type = FT_FLOAT, .Name = "Coeff" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_003" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "PlayerConditionID" },
         { .IsSigned = false, .Type = FT_INT, .Name = "SpellProcsPerMinuteID" },
     };
 
@@ -6016,10 +6016,10 @@ struct SpellVisualMissileLoadInfo
         { .IsSigned = true, .Type = FT_INT, .Name = "ClutterLevel" },
         { .IsSigned = true, .Type = FT_INT, .Name = "DecayTimeAfterImpact" },
         { .IsSigned = false, .Type = FT_SHORT, .Name = "Unused1100" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_018" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_019" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_020" },
-        { .IsSigned = true, .Type = FT_INT, .Name = "Field_12_1_5_69594_021" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "MinimumSpellVisualDensityFilterType" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "MinimumSpellVisualDensityFilterParam" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "ReducedSpellVisualDensityFilterType" },
+        { .IsSigned = true, .Type = FT_INT, .Name = "ReducedSpellVisualDensityFilterParam" },
         { .IsSigned = false, .Type = FT_INT, .Name = "SpellVisualMissileSetID" },
     };
 

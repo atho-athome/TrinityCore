@@ -519,7 +519,7 @@ static ByteBuffer& WritePlayerInfo(ByteBuffer& data, PartyPlayerInfo const& play
     data << uint8(playerInfo.Subgroup);
     data << uint8(playerInfo.Flags);
     data << uint8(playerInfo.RolesAssigned);
-    data << uint8(playerInfo.RolesUnk_1210);
+    data << uint8(playerInfo.RolesDesired);
     data << uint8(playerInfo.Class);
     data << uint8(playerInfo.FactionGroup);
     data << playerInfo.Leaver;

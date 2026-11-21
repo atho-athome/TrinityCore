@@ -5172,7 +5172,8 @@ Classic.Build70790.ServerRemovedMessages = "0x470125"
 Classic.Build70790.ServerNewMessages = "0x4700ED"
 
 #    Classic.Build70790.BlockedServerMessages
-#        Description: Comma list of server messages (core numbers, hex or decimal) that are not sent to 70790 or newer clients
+#        Description: Comma list of server messages (core numbers as before the upstream 12.1.5 renumbering, e.g. 0x4500F7 =
+#                     SMSG_CORPSE_LOCATION; hex or decimal) that are not sent to 70790 or newer clients
 #                     because that client reads them as a different message (a stopgap while a number is unknown). Empty =
 #                     send everything. Tune with a restart.
 #        Default:     ""

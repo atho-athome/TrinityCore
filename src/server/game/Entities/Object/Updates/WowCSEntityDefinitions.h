@@ -35,6 +35,8 @@ namespace WowCS
 {
 enum class EntityFragment : uint8
 {
+    // Classic 1.60: the fragment ids the Classic client reads (pre-12.1.5 numbering). Upstream 12.1.5 moved every fragment up by one
+    // (FEntityPosition 2, CGObject 3, ... FWorldStateListenerData_C 43); the Classic client did not change.
     FEntityPosition                 = 1,
     CGObject                        = 2, //  UPDATEABLE, INDIRECT,
     FTransportLink                  = 5,

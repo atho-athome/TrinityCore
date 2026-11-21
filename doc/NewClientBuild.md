@@ -201,6 +201,23 @@ above or a `>=` gate that a newer build passes anyway: opcode group shift from t
 If a build does renumber messages, that is a code change: another `BuildMessageChanges` block and config keys, patterned
 on the 70755 and 70790 ones (`src/server/game/Server/Protocol/ClassicOpcodes.cpp:130-215`). 70959 needed none.
 
+### Retail renumbering (upstream merges)
+
+The Classic tables are written in the retail opcode numbers of the core before upstream's 12.1.5 update (TrinityCore
+34fd0ebd83), called 12.1.0 numbering: `ClassicClientOpcodes.inc`, the group arithmetic in `ClassicOpcodes.cpp` and the
+`Classic.Build70790.BlockedServerMessages` config list. `src/server/game/Server/Protocol/ClassicRetail1210Opcodes.inc` pins
+those numbers to the opcodes by name (`{ 12.1.0 number, enum name }`, generated once by
+`tools/classic_opcodes/gen_retail_1210_opcodes.py`), and only `Retail1210ClientToCore` / `CoreToServerRetail1210` know the
+current core numbers. So an upstream merge that renumbers retail opcodes needs no change here; a renamed or removed opcode
+is a compile error in the `.inc` and is fixed by hand. A server message upstream adds has no 12.1.0 number and is blocked
+(`IsServerOpcodeBlocked`) until its Classic number is known. A new Classic-only opcode is added to `Opcodes.h` on a core number
+no retail opcode uses, and with its 12.1.0 number to the `.inc`.
+
+`tests/game/ClassicOpcodeDump.cpp` checks all of it: for every build with a `build_info` row it compares, by name, the number
+every server message is sent on (and whether it is blocked or stubbed) and the handler every Classic client number lands on
+with `tests/game/data/ClassicOpcodeReference.txt` (housing, retail groups 0x32/0x55/0x59, excluded). The reference is
+regenerated only when a Classic number really changes (instructions in the test file).
+
 ## 7. Test
 
 1. Let worldserver apply the updates, then restart bnetserver and worldserver (both read `build_info` and

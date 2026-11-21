@@ -17,6 +17,7 @@
 
 #include "SystemPackets.h"
 #include "PacketOperators.h"
+#include "ClassicOpcodes.h"
 
 namespace WorldPackets::System
 {
@@ -142,6 +143,9 @@ WorldPacket const* FeatureSystemStatus::Write()
     _worldPacket << uint32(ClubPresenceUnsubscribeDelay);
 
     _worldPacket << Squelch;
+    // Classic 1.60: no AgeVerificationRestrictionState (upstream 12.1.5); the Classic client reads SocialRestriction right after Squelch
+    if (!ClassicOpcodes::IsClassicClient())
+        _worldPacket << int32(AgeVerificationRestrictionState);
 
     // Classic 1.60: the social restriction comes first, then the content set (every official sniff, 70170-70235: 0, then 137 / 136).
     // In the other order the client 70235 took the content set for a restriction: "Verify your age" and no whispers or chat.

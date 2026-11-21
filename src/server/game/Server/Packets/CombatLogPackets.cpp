@@ -17,6 +17,7 @@
 
 #include "CombatLogPackets.h"
 #include "PacketOperators.h"
+#include "ClassicOpcodes.h"
 #include "Spell.h"
 #include "UnitDefines.h"
 
@@ -297,10 +298,21 @@ ByteBuffer& operator<<(ByteBuffer& buffer, SpellLogMissEntry const& missEntry)
     buffer << missEntry.Victim;
     buffer << uint8(missEntry.MissReason);
     buffer << OptionalInit(missEntry.Debug);
-    if (missEntry.Debug)
-        buffer << *missEntry.Debug;
+
+    // Classic 1.60: the debug block goes before the flush, as before upstream 12.1.5 (only differs when Debug is set)
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        if (missEntry.Debug)
+            buffer << *missEntry.Debug;
+
+        buffer.FlushBits();
+        return buffer;
+    }
 
     buffer.FlushBits();
+
+    if (missEntry.Debug)
+        buffer << *missEntry.Debug;
 
     return buffer;
 }

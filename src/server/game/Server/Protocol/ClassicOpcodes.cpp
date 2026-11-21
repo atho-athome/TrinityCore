@@ -21,6 +21,7 @@
 #include "Realm.h"
 #include "RealmList.h"
 #include "StringConvert.h"
+#include "Optional.h"
 #include "Util.h"
 #include <algorithm>
 #include <string>
@@ -29,6 +30,60 @@
 
 namespace
 {
+// Retail numbering of the Classic tables. Everything below (ClientOpcodes, the group arithmetic, the 70755/70790 rules, the config
+// lists of core numbers) is written in the retail opcode numbers the fork had before the upstream 12.1.5 update (TrinityCore
+// 34fd0ebd83 renumbered 270 retail opcodes, e.g. SMSG_HEALTH_UPDATE removed from the main server group and one client message
+// inserted at 0x3D00E1). The Classic client did not change with it, so these numbers stay; ClassicRetail1210Opcodes.inc pins them to
+// the opcodes by NAME, and only the two conversions below know the current core numbers.
+std::unordered_map<uint32, uint32> const& Retail1210ClientToCore()
+{
+    static std::unordered_map<uint32, uint32> const table = []()
+    {
+        std::pair<uint32, uint32> const entries[] =
+        {
+#define CLASSIC_RETAIL_1210_CLIENT
+#include "ClassicRetail1210Opcodes.inc"
+#undef CLASSIC_RETAIL_1210_CLIENT
+        };
+        return std::unordered_map<uint32, uint32>(std::begin(entries), std::end(entries));
+    }();
+    return table;
+}
+
+std::unordered_map<uint32, uint32> const& CoreToRetail1210Server()
+{
+    static std::unordered_map<uint32, uint32> const table = []()
+    {
+        std::pair<uint32, uint32> const entries[] =
+        {
+#define CLASSIC_RETAIL_1210_SERVER
+#include "ClassicRetail1210Opcodes.inc"
+#undef CLASSIC_RETAIL_1210_SERVER
+        };
+        std::unordered_map<uint32, uint32> table;
+        for (auto const& [retail1210, core] : entries)
+            table.emplace(core, retail1210);
+        return table;
+    }();
+    return table;
+}
+
+// 12.1.0 client number -> current core number; a number that was no opcode before 12.1.5 stays none (never a message 12.1.5 added)
+uint32 ClientRetail1210ToCore(uint32 retail1210)
+{
+    auto itr = Retail1210ClientToCore().find(retail1210);
+    return itr != Retail1210ClientToCore().end() ? itr->second : UNKNOWN_OPCODE;
+}
+
+// current core number -> 12.1.0 number (nullopt for a message upstream added in 12.1.5 or later: it has no Classic number)
+Optional<uint32> CoreToServerRetail1210(uint32 coreOpcode)
+{
+    auto itr = CoreToRetail1210Server().find(coreOpcode);
+    if (itr == CoreToRetail1210Server().end())
+        return {};
+    return itr->second;
+}
+
 // Opcodes are 0xGGIIII: group byte + index. The connection-level groups appear shifted by one in Classic:
 //  - client group 0x45 (retail 0x44): 0x450007 carried a single uint32 (3) = CMSG_LOG_DISCONNECT (retail 0x440007)
 //  - server group 0x4D (retail 0x4C, assumed by symmetry)
@@ -62,7 +117,8 @@ std::unordered_map<uint32, uint32> const ServerOpcodes =
 // sent with the shifted number these hit a different Classic message (client JamClient size asserts)
 std::unordered_set<uint32> const BlockedServerOpcodes =
 {
-    SMSG_HEALTH_UPDATE,     // does not exist in Classic (health is sent through UnitData)
+    // SMSG_HEALTH_UPDATE (12.1.0 0x45017D) was blocked here: it does not exist in Classic (health is sent through UnitData); upstream
+    // removed it in 12.1.5
     SMSG_GUILD_CHALLENGE_COMPLETED, // does not exist in Classic (guild switch has one case less, see TranslateServerOpcode)
     // Classic has no guild challenges, but the client still asks for them (CMSG_GUILD_CHALLENGE_UPDATE_REQUEST) when the guild
     // window refreshes. Our answer goes out on Classic index 0x1A, which the 70938 client reads as "challenge completed": Karrz
@@ -302,20 +358,25 @@ uint32 ClassicOpcodes::TranslateServerOpcode(uint32 coreOpcode, uint32 clientBui
 
 uint32 ClassicOpcodes::TranslateClientOpcode70245(uint32 classicOpcode)
 {
+    uint32 retail1210 = classicOpcode;
     if (auto itr = ClientOpcodes.find(classicOpcode); itr != ClientOpcodes.end())
-        return itr->second;
+        retail1210 = itr->second;
+    else if (uint32 group = OpcodeGroup(classicOpcode); group >= FirstRetailClientGroup + 1 && group <= ClassicClientConnectionGroup)
+        retail1210 = WithOpcodeGroup(classicOpcode, group - 1);
 
-    uint32 group = OpcodeGroup(classicOpcode);
-    if (group >= FirstRetailClientGroup + 1 && group <= ClassicClientConnectionGroup)
-        return WithOpcodeGroup(classicOpcode, group - 1);
-
-    return classicOpcode;
+    return ClientRetail1210ToCore(retail1210);
 }
 
 uint32 ClassicOpcodes::TranslateServerOpcode70245(uint32 coreOpcode)
 {
     if (auto itr = ServerOpcodes.find(coreOpcode); itr != ServerOpcodes.end())
         return itr->second;
+
+    // a message without a 12.1.0 number is blocked (IsServerOpcodeBlocked); its number here is never sent
+    Optional<uint32> retail1210 = CoreToServerRetail1210(coreOpcode);
+    if (!retail1210)
+        return coreOpcode;
+    coreOpcode = *retail1210;
 
     uint32 group = OpcodeGroup(coreOpcode);
     if (group >= FirstRetailServerGroup && group <= LastRetailServerGroup)
@@ -348,7 +409,8 @@ uint32 ClassicOpcodes::TranslateServerOpcode70245(uint32 coreOpcode)
 // Hillsbrad): "Requested 66387465216 bytes" in JamServerFirstAchievement = 0xA4E00380 records of 24 bytes, and 0xA4E00380 is the
 // start of our CORPSE_LOCATION answer (80 = Valid bit, 03 E0 = packed guid masks, A4 = the player's own guid). So a 70790 client
 // expects SERVER_FIRST_ACHIEVEMENTS on the number we send CORPSE_LOCATION on, and the corpse query crashed the game.
-// Classic.Build70790.BlockedServerMessages takes core numbers (hex or decimal); empty by default since the 70790 server numbering
+// Classic.Build70790.BlockedServerMessages takes core numbers as the fork wrote them, in 12.1.0 numbering (hex or decimal; see
+// Retail1210ClientToCore); empty by default since the 70790 server numbering
 // (Build70790Changes) sends CORPSE_LOCATION on its own 70790 number.
 std::vector<uint32> const& Build70790Blocked()
 {
@@ -361,10 +423,17 @@ bool ClassicOpcodes::IsServerOpcodeBlocked(uint32 coreOpcode, uint32 clientBuild
     if (BlockedServerOpcodes.contains(coreOpcode))
         return true;
 
+    // messages upstream added with 12.1.5 or later (SMSG_SPEC_CHANGED_FOR_ROLE_QUEUE, SMSG_PETITION_DECLINED, ...): the core did not send
+    // them to a Classic client before, and they have no Classic number; with the arithmetic they would land on another message
+    Optional<uint32> retail1210 = CoreToServerRetail1210(coreOpcode);
+    if (!retail1210 && !ServerOpcodes.contains(coreOpcode))
+        return true;
+
     if (AppliesTo(Build70790Changes(), clientBuild))
     {
+        // the config list holds core numbers as the fork wrote them: 12.1.0 numbers
         std::vector<uint32> const& blocked = Build70790Blocked();
-        if (std::binary_search(blocked.begin(), blocked.end(), coreOpcode))
+        if (std::binary_search(blocked.begin(), blocked.end(), retail1210.value_or(coreOpcode)))
             return true;
     }
 

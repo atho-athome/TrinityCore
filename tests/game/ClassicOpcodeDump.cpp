@@ -26,6 +26,10 @@
 //   CLASSIC_OPCODE_DUMP_OUT=<file> tests "[ClassicOpcodeDump]"
 // once per test case (each needs its own process, see below) and concatenate the two outputs.
 //
+// Housing (retail groups 0x32, 0x55, 0x59) does not exist in Classic; upstream renames and removes messages there (12.1.5:
+// CMSG_HOUSING_DECOR_SET_PET -> ..._SET_BATTLE_PET, SMSG_HOUSING_DECOR_DRAW_SERVER_LIGHTING_DEBUG_SPHERES_RESPONSE removed), so lines of
+// housing messages are not compared.
+//
 // The group shift (Classic.OpcodeGroupShift) is read once per process, so each test case needs its own process: ctest runs every
 // test case on its own (catch_discover_tests). Run by hand in one process, the second test case is skipped.
 
@@ -149,6 +153,17 @@ std::map<std::string, std::string> ReadReference()
     return lines;
 }
 
+bool IsHousing(std::string const& name, std::map<std::string, uint32> const& coreNumbers)
+{
+    if (name.find("HOUSING") != std::string::npos)
+        return true;
+    auto itr = coreNumbers.find(name);
+    if (itr == coreNumbers.end())
+        return false;
+    uint32 group = itr->second >> 16;
+    return group == 0x32 || group == 0x55 || group == 0x59;
+}
+
 void CheckShift(uint32 shift)
 {
     // the shift is cached on first use; a process that already used another one cannot check this one
@@ -182,6 +197,11 @@ void CheckShift(uint32 shift)
     }
 
     std::map<std::string, std::string> const reference = ReadReference();
+    std::map<std::string, uint32> coreNumbers;
+    for (auto const& [opcode, name] : AllOpcodes<OpcodeServer>())
+        coreNumbers[name] = uint32(opcode);
+    for (auto const& [opcode, name] : AllOpcodes<OpcodeClient>())
+        coreNumbers[name] = uint32(opcode);
     std::set<std::string> buildSet;
     for (uint32 build : builds)
         buildSet.insert(std::to_string(build));
@@ -195,6 +215,8 @@ void CheckShift(uint32 shift)
         std::string kind, build, name, number, flag;
         fields >> kind >> build >> name >> number;
         if (!buildSet.contains(build))
+            continue;
+        if (IsHousing(kind == "S" ? name : number, coreNumbers))
             continue;
         ++checked;
         if (kind == "S")
@@ -232,6 +254,8 @@ void CheckShift(uint32 shift)
         std::istringstream fields(line);
         std::string kind, build, name, number, flag;
         fields >> kind >> build >> name >> number;
+        if (IsHousing(kind == "S" ? name : number, coreNumbers))
+            continue;
         INFO("new in this tree: " << line);
         // a client number that reached no handler before must not reach one now
         CHECK(kind == "S");

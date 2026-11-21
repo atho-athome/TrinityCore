@@ -3375,7 +3375,7 @@ struct PlayerDataElementAccountEntry
     int32 StorageIndex;
     int32 Type;
     int32 Unknown1125;
-    int32 Field_12_1_5_69594_004;
+    int32 Unknown1215;
 
     PlayerDataElementType GetType() const { return static_cast<PlayerDataElementType>(Type); }
 };
@@ -3386,7 +3386,7 @@ struct PlayerDataElementCharacterEntry
     int32 StorageIndex;
     int32 Type;
     int32 Unknown1125;
-    int32 Field_12_1_5_69594_004;
+    int32 Unknown1215;
 
     PlayerDataElementType GetType() const { return static_cast<PlayerDataElementType>(Type); }
 };
@@ -4015,7 +4015,7 @@ struct SpellItemEnchantmentEntry
     int32 MaxItemLevel;
     uint32 TransmogUseConditionID;
     uint32 TransmogCost;
-    int32 Field_12_1_5_69594_021;
+    int32 ItemSquishEraID;
     uint16 ItemVisual;
     uint16 ItemLevel;
 
@@ -4136,7 +4136,7 @@ struct SpellProcsPerMinuteModEntry
     int32 Type;
     int32 Param;
     float Coeff;
-    int32 Field_12_1_5_69594_003;
+    int32 PlayerConditionID;
     uint32 SpellProcsPerMinuteID;
 };
 
@@ -4317,10 +4317,10 @@ struct SpellVisualMissileEntry
     int32 ClutterLevel;
     int32 DecayTimeAfterImpact;
     uint16 Unused1100;
-    int32 Field_12_1_5_69594_018;
-    int32 Field_12_1_5_69594_019;
-    int32 Field_12_1_5_69594_020;
-    int32 Field_12_1_5_69594_021;
+    int32 MinimumSpellVisualDensityFilterType;
+    int32 MinimumSpellVisualDensityFilterParam;
+    int32 ReducedSpellVisualDensityFilterType;
+    int32 ReducedSpellVisualDensityFilterParam;
     uint32 SpellVisualMissileSetID;
 };
 

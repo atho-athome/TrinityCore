@@ -20,6 +20,7 @@
 #include "AchievementMgr.h"
 #include "Bag.h"
 #include "CalendarMgr.h"
+#include "ClassicOpcodes.h"
 #include "CalendarPackets.h"
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -48,6 +49,18 @@
 #include "api/client/v1/club_membership_listener.pb.h"
 #include <algorithm>
 #include <memory>
+
+namespace
+{
+// rights of a new non-officer rank: Classic 1.60 keeps the rights the fork gave them before upstream 3283d1a87b added
+// GR_RIGHT_LEAVE (0x40, the bit that was GR_RIGHT_ROSTER); whether the Classic client reads 0x40 as "may leave" is not verified
+uint32 GuildDefaultMemberRankRights()
+{
+    if (ClassicOpcodes::IsClassicClient())
+        return GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK;
+    return GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK | GR_RIGHT_LEAVE;
+}
+}
 
 size_t const MAX_GUILD_BANK_TAB_TEXT_LEN = 500;
 
@@ -1969,7 +1982,7 @@ void Guild::HandleAddNewRank(WorldSession* session, std::string_view name)
         std::string rankName(name);
         if (rankName.empty())
             rankName = RankInfo::GetDefaultRankName(GuildRankOrder(size));
-        if (_CreateRank(trans, rankName, GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK))
+        if (_CreateRank(trans, rankName, GuildDefaultMemberRankRights()))
         {
             WorldPackets::Guild::GuildEventRanksUpdated eventPacket;
             BroadcastPacket(eventPacket.Write());
@@ -2449,7 +2462,7 @@ void Guild::SendEventNewLeader(Member* newLeader, Member* oldLeader, bool isSelf
     });
 }
 
-void Guild::SendEventPlayerLeft(Member* leaver, Member* remover, bool isRemoved) const
+void Guild::SendEventPlayerLeft(Member const* leaver, Member const* remover, bool isRemoved) const
 {
     WorldPackets::Guild::GuildEventPlayerLeft eventPacket;
     eventPacket.Removed = isRemoved;
@@ -3255,9 +3268,9 @@ void Guild::_CreateDefaultGuildRanks(CharacterDatabaseTransaction trans, LocaleC
 
     _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_MASTER,   loc), GR_RIGHT_ALL);
     _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_OFFICER,  loc), GR_RIGHT_ALL);
-    _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_VETERAN,  loc), GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK);
-    _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_MEMBER,   loc), GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK);
-    _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_INITIATE, loc), GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK);
+    _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_VETERAN,  loc), GuildDefaultMemberRankRights());
+    _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_MEMBER,   loc), GuildDefaultMemberRankRights());
+    _CreateRank(trans, sObjectMgr->GetTrinityString(LANG_GUILD_INITIATE, loc), GuildDefaultMemberRankRights());
 }
 
 bool Guild::_CreateRank(CharacterDatabaseTransaction trans, std::string_view name, uint32 rights)
