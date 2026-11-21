@@ -21,7 +21,9 @@ CollectAndAddSourceFiles(
   ${CMAKE_CURRENT_SOURCE_DIR}
   EXCLUDE
   ${CMAKE_CURRENT_SOURCE_DIR}/tools
-  ${CMAKE_CURRENT_SOURCE_DIR}/headless)
+  ${CMAKE_CURRENT_SOURCE_DIR}/headless
+  # shell tests only; a "-" in a folder name is not allowed in the header file set name
+  ${CMAKE_CURRENT_SOURCE_DIR}/trinity-cli)
 
 # Tests of code that lives in the Playerbot V2 module's own sources (they call functions defined in the module's .cpp files, or include
 # headers that exist only under src/modules/PlayerbotV2). A build without the module has neither, so they are not compiled there.
