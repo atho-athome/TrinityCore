@@ -32,7 +32,9 @@ wurde gepusht.
    endet jeder Start erwartungsgemäß bei „Map file … does not exist“; bis dahin laufen alle DB-Updates und
    Prepared Statements.
    - Stufe 1, frische DB: sauber (DBErrors.log nur „Unknown database“ beim automatischen Anlegen).
-   - Stufe 2, frische DB: sauber, gleiche Meldungen wie Stufe 1, keine neuen Fehler.
+   - Stufe 2, frische DB: sauber, gleiche Meldungen wie Stufe 1, keine neuen Fehler. Danach stehen **alle** Custom-Dateien
+     regulär als angewendet in `updates` (Auth 46/46, Characters 15/15, World 844/844 inkl. Baselines, Hotfixes 88/88),
+     auch die sieben, die im Härtetest unten beim *erneuten* Einspielen scheitern.
    - **Upgrade** (Stufe-1-DB mit dem Stufe-2-Server): zuerst Abbruch bei upstream `characters/2026_10_05_00`
      (`DELIMITER ;;`, Fehler 1064). Behoben in d460115ef4, danach sauber.
    - **Regulärer Start nach dem Upgrade:** „Auth/Character/World/Hotfixes database is up-to-date“, `DBErrors.log` leer.
@@ -40,7 +42,10 @@ wurde gepusht.
      einzige Fehlermeldung (`Map file '…/0000_43_31.map' does not exist`, „Unable to load map and vmap data“) steht in
      beiden Läufen identisch und kommt von den fehlenden Client-Daten auf dieser Maschine.
    - Was davon nicht belegt ist: alles nach dem Laden der Karten (DB2-Stores, Hotfix-Tabellen laden, Scripts, Realm
-     öffnen). Das braucht die extrahierten Client-Daten und ist der erste Schritt der manuellen Checkliste.
+     öffnen). Auf dieser Maschine gibt es weder Client noch extrahierte Daten (gesucht: keine `.db2`/`.map`/vmap/mmap-
+     Dateien); der Classic-Client ist nicht frei beziehbar. Gefälschte Kartendateien hätten nichts belegt. Das ist der
+     erste Schritt der manuellen Checkliste: worldserver mit den echten `dbc`/`maps`/`vmaps`/`mmaps` starten und das
+     Startlog bis „World initialized“ auf neue Zeilen gegenüber einem forever-Build prüfen.
    - Zusätzlicher Härtetest, **kein regulärer Start**: alle `sql/custom`-Einträge aus `updates` gelöscht und mit dem
      Stufe-2-Server neu eingespielt (simuliert das Kaskaden-Reapply des Updaters). Auth, Characters, Hotfixes und World
      ohne Spaltenfehler; sieben Dateien sind von sich aus nicht wiederholbar (Tabelle unter „Nicht belegt / offene
