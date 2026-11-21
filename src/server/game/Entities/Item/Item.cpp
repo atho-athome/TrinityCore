@@ -663,7 +663,7 @@ static uint32 GetSpellChargesSlotForEffect(BonusData const& bonusData, uint32 ef
     return effectIndex < count ? slots[effectIndex] : effectIndex;
 }
 
-static uint32 FindSpellChargesSlot(BonusData const& bonusData, ItemEffectEntry const* effect)
+static uint32 FindSpellChargesEffectIndex(BonusData const& bonusData, ItemEffectEntry const* effect)
 {
     static constexpr uint32 MaxSpellChargesSlot = UF::size<decltype(UF::ItemData::SpellCharges)>();
 
@@ -672,16 +672,43 @@ static uint32 FindSpellChargesSlot(BonusData const& bonusData, ItemEffectEntry c
         // return fist effect that has charges
         for (uint32 i = 0; i < bonusData.EffectCount && i < MaxSpellChargesSlot; ++i)
             if (bonusData.Effects[i] && bonusData.Effects[i]->Charges != 0)
-                return GetSpellChargesSlotForEffect(bonusData, i);
+                return i;
 
         return MaxSpellChargesSlot;
     }
 
     for (uint32 i = 0; i < bonusData.EffectCount && i < MaxSpellChargesSlot; ++i)
         if (bonusData.Effects[i] == effect)
-            return GetSpellChargesSlotForEffect(bonusData, i);
+            return i;
 
     return MaxSpellChargesSlot;
+}
+
+static uint32 FindSpellChargesSlot(BonusData const& bonusData, ItemEffectEntry const* effect)
+{
+    static constexpr uint32 MaxSpellChargesSlot = UF::size<decltype(UF::ItemData::SpellCharges)>();
+
+    uint32 const effectIndex = FindSpellChargesEffectIndex(bonusData, effect);
+    return effectIndex < MaxSpellChargesSlot ? GetSpellChargesSlotForEffect(bonusData, effectIndex) : MaxSpellChargesSlot;
+}
+
+// Classic 1.60: the action bar count of a non-stackable consumable (healthstones, mana gems) stayed 0 with the stone in the bag, while
+// the use check reads the charge from the LegacySlotIndex slot (see above). The count is read from the slot of the effect's position,
+// as upstream writes it, so the charge also goes there when no other effect owns that slot. Only the client sees the copy: reads and
+// saves keep using the LegacySlotIndex slot.
+static uint32 GetSpellChargesMirrorSlot(BonusData const& bonusData, uint32 effectIndex)
+{
+    static constexpr uint32 MaxSpellChargesSlot = UF::size<decltype(UF::ItemData::SpellCharges)>();
+
+    uint32 const count = std::min<uint32>(uint32(bonusData.EffectCount), MaxSpellChargesSlot);
+    if (effectIndex >= count || GetSpellChargesSlotForEffect(bonusData, effectIndex) == effectIndex)
+        return MaxSpellChargesSlot;
+
+    for (uint32 i = 0; i < count; ++i)
+        if (GetSpellChargesSlotForEffect(bonusData, i) == effectIndex)
+            return MaxSpellChargesSlot;
+
+    return effectIndex;
 }
 
 int32 Item::GetSpellCharges(ItemEffectEntry const* effect /*= nullptr*/) const
@@ -695,9 +722,15 @@ int32 Item::GetSpellCharges(ItemEffectEntry const* effect /*= nullptr*/) const
 
 void Item::SetSpellCharges(ItemEffectEntry const* effect, int32 value)
 {
-    uint32 slot = FindSpellChargesSlot(_bonusData, effect);
-    if (slot < m_itemData->SpellCharges.size())
-        SetUpdateFieldValue(m_values.ModifyValue(&Item::m_itemData).ModifyValue(&UF::ItemData::SpellCharges, slot), value);
+    uint32 const effectIndex = FindSpellChargesEffectIndex(_bonusData, effect);
+    if (effectIndex >= m_itemData->SpellCharges.size())
+        return;
+
+    SetUpdateFieldValue(m_values.ModifyValue(&Item::m_itemData).ModifyValue(&UF::ItemData::SpellCharges, GetSpellChargesSlotForEffect(_bonusData, effectIndex)), value);
+
+    uint32 const mirrorSlot = GetSpellChargesMirrorSlot(_bonusData, effectIndex);
+    if (mirrorSlot < m_itemData->SpellCharges.size())
+        SetUpdateFieldValue(m_values.ModifyValue(&Item::m_itemData).ModifyValue(&UF::ItemData::SpellCharges, mirrorSlot), value);
 }
 
 void Item::SaveToDB(CharacterDatabaseTransaction trans)
@@ -1067,8 +1100,14 @@ bool Item::LoadFromDB(ObjectGuid::LowType guid, ObjectGuid ownerGuid, Field* fie
     // load charges after bonuses, they can add more item effects
     std::vector<std::string_view> tokens = Trinity::Tokenize(fields[6].GetStringView(), ' ', false);
     for (uint8 i = 0; i < m_itemData->SpellCharges.size() && i < _bonusData.EffectCount && i < tokens.size(); ++i)
-        SetUpdateFieldValue(m_values.ModifyValue(&Item::m_itemData).ModifyValue(&UF::ItemData::SpellCharges, GetSpellChargesSlotForEffect(_bonusData, i)),
-            Trinity::StringTo<int32>(tokens[i]).value_or(0));
+    {
+        int32 const charges = Trinity::StringTo<int32>(tokens[i]).value_or(0);
+        SetUpdateFieldValue(m_values.ModifyValue(&Item::m_itemData).ModifyValue(&UF::ItemData::SpellCharges, GetSpellChargesSlotForEffect(_bonusData, i)), charges);
+
+        uint32 const mirrorSlot = GetSpellChargesMirrorSlot(_bonusData, i);
+        if (mirrorSlot < m_itemData->SpellCharges.size())
+            SetUpdateFieldValue(m_values.ModifyValue(&Item::m_itemData).ModifyValue(&UF::ItemData::SpellCharges, mirrorSlot), charges);
+    }
 
     SetModifier(ITEM_MODIFIER_TRANSMOG_APPEARANCE_ALL_SPECS, fields[20].GetUInt32());
     SetModifier(ITEM_MODIFIER_TRANSMOG_APPEARANCE_SPEC_1, fields[21].GetUInt32());
