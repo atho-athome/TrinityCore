@@ -159,10 +159,30 @@ for bad in example.com actual.battle.net evil.actual.battle.net.example.com "a b
     expect_status "config --portal refuses '$bad'" 1 $?
 done
 expect_contains "a refused portal name leaves the saved one" "$(cat "$TC_CONFIG")" "LOGIN_HOST=friend-1.actual.battle.net"
+
 out=$(cli --dry-run hosts 203.0.113.7)
 expect_contains "hosts uses the portal name" "$out" "203.0.113.7 friend-1.actual.battle.net"
 out=$(cli --dry-run setup --portal friend-2.actual.battle.net)
 expect_contains "setup takes --portal" "$out" "portal friend-2.actual.battle.net"
+
+echo "account sign-up"
+reset; install_dist
+cli config >/dev/null
+expect_contains "sign-up is closed by default" "$(keys bnetserver.conf LoginREST.Registration.Enable LoginREST.Registration.InviteCode)" \
+    "LoginREST.Registration.Enable = 0" 'LoginREST.Registration.InviteCode = ""'
+cli -y config --signup on --invite "Forever 2026" >/dev/null
+expect_contains "config --signup on --invite opens it with a code" \
+    "$(keys bnetserver.conf LoginREST.Registration.Enable LoginREST.Registration.InviteCode)" \
+    "LoginREST.Registration.Enable = 1" 'LoginREST.Registration.InviteCode = "Forever 2026"'
+cli -y config >/dev/null
+expect_contains "the sign-up setting is remembered" "$(keys bnetserver.conf LoginREST.Registration.Enable)" "LoginREST.Registration.Enable = 1"
+cli -y config --invite "" --signup off >/dev/null
+expect_contains "config --signup off closes it" "$(keys bnetserver.conf LoginREST.Registration.Enable LoginREST.Registration.InviteCode)" \
+    "LoginREST.Registration.Enable = 0" 'LoginREST.Registration.InviteCode = ""'
+cli -y config --signup maybe >/dev/null 2>&1
+expect_status "config --signup refuses other values" 1 $?
+cli -y config --invite 'a"b' >/dev/null 2>&1
+expect_status "config --invite refuses a quote" 1 $?
 
 reset; install_dist
 DB_PREFIX=t1_ cli config >/dev/null

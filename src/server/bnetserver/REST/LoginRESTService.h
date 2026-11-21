@@ -18,9 +18,11 @@
 #ifndef TRINITYCORE_LOGIN_REST_SERVICE_H
 #define TRINITYCORE_LOGIN_REST_SERVICE_H
 
+#include "AccountRegistration.h"
 #include "HttpService.h"
 #include "Login.pb.h"
 #include "LoginHttpSession.h"
+#include <mutex>
 
 namespace Battlenet
 {
@@ -77,6 +79,8 @@ private:
     RequestHandlerResult HandlePostLauncherRemember(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandlePostLauncherLogin(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandlePostLauncherForget(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
+    RequestHandlerResult HandleGetRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
+    RequestHandlerResult HandlePostRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context);
 
     static std::unique_ptr<Trinity::Crypto::SRP::BnetSRP6Base> CreateSrpImplementation(SrpVersion version, SrpHashFunction hashFunction,
         std::string const& username, Trinity::Crypto::SRP::Salt const& salt, Trinity::Crypto::SRP::Verifier const& verifier);
@@ -90,6 +94,9 @@ private:
     std::vector<boost::asio::ip::address> _addresses;
     std::size_t _firstLocalAddressIndex; // index inside _addresses where the first local address can be found
     uint32 _loginTicketDuration;
+    Trinity::AccountRegistration::Settings _registration;
+    Trinity::AccountRegistration::RateLimiter _signups;
+    std::mutex _registrationLock;
 };
 }
 

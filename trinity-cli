@@ -11,7 +11,7 @@ TC_CONFIG="${TC_CONFIG:-$TC_SRC/.trinity-cli.conf}"
 # ---------------------------------------------------------------------------
 SETTING_KEYS=(BUILD_DIR INSTALL_DIR BUILD_TYPE TOOLS JOBS CMAKE_EXTRA
               DB_HOST DB_PORT DB_USER DB_PASS DB_PREFIX MYSQL_ADMIN
-              PUBLIC_IP LOGIN_HOST SESSION_PREFIX TDB_URL)
+              PUBLIC_IP LOGIN_HOST SIGNUP SIGNUP_INVITE SESSION_PREFIX TDB_URL)
 
 declare -A ENV_SET=()
 for k in "${SETTING_KEYS[@]}"; do
@@ -32,6 +32,8 @@ DB_PREFIX=""
 MYSQL_ADMIN=""
 PUBLIC_IP=""
 LOGIN_HOST="trinity.actual.battle.net"   # portal name: the client logs in to it; the certificate is made for it
+SIGNUP=0                # 1: launchers may create accounts (LoginREST.Registration.Enable)
+SIGNUP_INVITE=""        # code a sign-up needs (empty: none)
 SESSION_PREFIX="tc"
 TDB_URL="https://github.com/Karrz1/TrinityCore/releases/download/forever-tdb-2026-10-14/TDB_full_forever_2026_10_14.7z"
 
@@ -270,6 +272,17 @@ cmd_config() {
             --public) [[ $# -ge 2 ]] || die "--public needs the server's public IP"; save_setting PUBLIC_IP "$2"; shift ;;
             --local)  save_setting PUBLIC_IP "" ;;
             --portal) [[ $# -ge 2 ]] || die "--portal needs a name ending in .actual.battle.net"; set_login_host "$2"; shift ;;
+            --signup)
+                case "${2:-}" in
+                    on|1) save_setting SIGNUP 1 ;;
+                    off|0) save_setting SIGNUP 0 ;;
+                    *) die "--signup needs on or off" ;;
+                esac
+                shift ;;
+            --invite)
+                [[ $# -ge 2 ]] || die "--invite needs a code (\"\" for none)"
+                [[ "$2" != *[\"\\]* ]] || die "the invitation code must not contain \" or \\"
+                save_setting SIGNUP_INVITE "$2"; shift ;;
             *) die "config: unknown option $1" ;;
         esac
         shift
@@ -310,6 +323,9 @@ cmd_config() {
     setkey "$bnet" Realm.CfgContentSetID 137
     setkey "$bnet" Realm.SuperDistrictID 2
     setkey "$bnet" Realm.AlsoAcceptBuilds "\"$(accepted_client_builds)\""
+    # account sign-up from launchers (off unless config --signup on)
+    setkey "$bnet" LoginREST.Registration.Enable "$SIGNUP"
+    setkey "$bnet" LoginREST.Registration.InviteCode "\"$SIGNUP_INVITE\""
 
     # worldserver: what the Classic client needs (README), paths, the database updater
     setkey "$world" LoginDatabaseInfo "$(dbinfo auth)"
@@ -566,6 +582,13 @@ cmd_launcher() {
     cert_matches_login_host || warn "the login certificate is not for $LOGIN_HOST: ./trinity-cli -y cert, then ./trinity-cli restart bnet"
     step "Hosts line on the player's PC (the launcher offers to add it)"
     info "$address $LOGIN_HOST"
+    step "Account sign-up in the launcher"
+    if [[ "$(conf_value "$bnet" LoginREST.Registration.Enable 0)" == 1 ]]; then
+        local code; code="$(conf_value "$bnet" LoginREST.Registration.InviteCode "")"; code="${code//\"/}"
+        info "open${code:+, invitation code: $code} (./trinity-cli config --signup off to close it)"
+    else
+        info "closed: accounts only with ./trinity-cli account create (./trinity-cli config --signup on to open it)"
+    fi
     [[ "$group" =~ ^([2-9]|1[0-2])$ && "$group" != 9 ]] || warn "the launcher only takes region group 2-12 except 9; set Network.EnterEncryptedModeRegionGroup (Classic: 8)"
 }
 
@@ -937,8 +960,10 @@ ${C_B}Setup steps (setup runs these)${C_0}
   db update                import / update all databases, then exit (worldserver -u)
   db shell [auth|world|characters|hotfixes]
   db realm                 point the realm at the public address (setup does it; needed after config --public)
-  config [--public IP] [--portal NAME]
+  config [--public IP] [--portal NAME] [--signup on|off] [--invite CODE]
                            write bnetserver.conf and worldserver.conf from the .dist files.
+                           --signup on: players can create their account in the launcher (3 per address and hour);
+                           --invite: a code they need for it ("" = none)
                            --portal: the login name players use (default trinity.actual.battle.net). Give every
                            server its own name under .actual.battle.net (e.g. myserver.actual.battle.net), so a
                            player can join several servers: one hosts line and one trusted CA per server

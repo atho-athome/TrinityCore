@@ -142,6 +142,18 @@ bool LoginRESTService::StartNetwork(Trinity::Asio::IoContext& ioContext, std::st
         return HandlePostLauncherForget(std::move(session), context);
     }, RequestHandlerFlag::DoNotLogRequestContent);
 
+    // Account sign-up from a launcher (off unless LoginREST.Registration.Enable = 1): GET says whether it is open and needs an
+    // invitation code, POST creates the battle.net account with its first game account, as ".bnetaccount create" does
+    RegisterHandler(boost::beast::http::verb::get, "/bnetserver/register/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandleGetRegister(std::move(session), context);
+    });
+
+    RegisterHandler(boost::beast::http::verb::post, "/bnetserver/register/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandlePostRegister(std::move(session), context);
+    }, RequestHandlerFlag::DoNotLogRequestContent);
+
     RegisterHandler(boost::beast::http::verb::post, "/bnetserver/refreshLoginTicket/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
     {
         return HandlePostRefreshLoginTicket(std::move(session), context);
@@ -170,6 +182,14 @@ bool LoginRESTService::StartNetwork(Trinity::Asio::IoContext& ioContext, std::st
     input->set_label("Log In");
 
     _loginTicketDuration = sConfigMgr->GetIntDefault("LoginREST.TicketDuration"sv, 3600);
+
+    _registration.Enabled = sConfigMgr->GetBoolDefault("LoginREST.Registration.Enable"sv, false);
+    _registration.MinPasswordLength = std::max(4, sConfigMgr->GetIntDefault("LoginREST.Registration.MinPasswordLength"sv, 8));
+    _registration.PerIpPerHour = std::max(0, sConfigMgr->GetIntDefault("LoginREST.Registration.PerIpPerHour"sv, 3));
+    _registration.InviteCode = sConfigMgr->GetStringDefault("LoginREST.Registration.InviteCode"sv, "");
+    if (_registration.Enabled)
+        TC_LOG_INFO("server.http.login", "Account sign-up from launchers is open ({} per address and hour{})", _registration.PerIpPerHour,
+            _registration.InviteCode.empty() ? "" : ", invitation code needed");
 
     MigrateLegacyPasswordHashes();
 
@@ -605,6 +625,94 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandlePostLauncherForge
 
     LoginDatabase.DirectPExecute("DELETE FROM battlenet_launcher_tokens WHERE token_hash = '{}'", ByteArrayToHexStr(Trinity::Crypto::SHA256::GetDigestOf(token)));
     SendJson(*session, context, R"({"ok":true})");
+    return RequestHandlerResult::Handled;
+}
+
+LoginRESTService::RequestHandlerResult LoginRESTService::HandleGetRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const
+{
+    SendJson(*session, context, Trinity::StringFormat(R"({{"enabled":{},"invite":{},"min_password":{}}})", _registration.Enabled,
+        !_registration.InviteCode.empty(), _registration.MinPasswordLength));
+    return RequestHandlerResult::Handled;
+}
+
+LoginRESTService::RequestHandlerResult LoginRESTService::HandlePostRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+{
+    using namespace Trinity::AccountRegistration;
+    auto fail = [&](Error error, boost::beast::http::status status)
+    {
+        SendJson(*session, context, Trinity::StringFormat(R"({{"error":"{}"}})", ErrorCode(error)), status);
+        return RequestHandlerResult::Handled;
+    };
+
+    if (!_registration.Enabled)
+        return fail(Error::Disabled, boost::beast::http::status::forbidden);
+
+    std::string_view const body = context.request.body();
+    Optional<std::string> email = JsonStringMember(body, "email");
+    Optional<std::string> password = JsonStringMember(body, "password");
+    std::string invite = JsonStringMember(body, "invite").value_or("");
+    if (!email || !password)
+        return fail(Error::BadRequest, boost::beast::http::status::bad_request);
+    // the same name the login screen turns "name" into (name@local)
+    NormalizeLoginName(*email);
+
+    if (Error error = CheckInput(_registration, *email, *password, invite); error != Error::None)
+        return fail(error, error == Error::BadInvite ? boost::beast::http::status::forbidden : boost::beast::http::status::bad_request);
+
+    std::string const address = session->GetRemoteIpAddress().to_string();
+    NewAccount account = MakeBnetAccount(*email, *password);
+
+    // one sign-up at a time: the existence check and the insert must not interleave
+    std::scoped_lock lock(_registrationLock);
+
+    LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_BNET_ACCOUNT_ID_BY_EMAIL);
+    stmt->setString(0, account.Email);
+    if (LoginDatabase.Query(stmt))
+        return fail(Error::Exists, boost::beast::http::status::conflict);
+
+    // counted only for sign-ups that would succeed, so typing errors do not lock anyone out
+    if (!_signups.TryAcquire(address, time(nullptr), _registration.PerIpPerHour))
+    {
+        TC_LOG_WARN("server.http.login", "[{}] sign-up refused: more than {} from this address within an hour", session->GetClientInfo(),
+            _registration.PerIpPerHour);
+        return fail(Error::RateLimited, boost::beast::http::status::too_many_requests);
+    }
+
+    stmt = LoginDatabase.GetPreparedStatement(LOGIN_INS_BNET_ACCOUNT);
+    stmt->setString(0, account.Email);
+    stmt->setInt8(1, AsUnderlyingType(SrpVersion::v2));
+    stmt->setBinary(2, account.BnetSalt);
+    stmt->setBinary(3, std::move(account.BnetVerifier));
+    LoginDatabase.DirectExecute(stmt);
+
+    stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_BNET_ACCOUNT_ID_BY_EMAIL);
+    stmt->setString(0, account.Email);
+    PreparedQueryResult created = LoginDatabase.Query(stmt);
+    if (!created)
+    {
+        TC_LOG_ERROR("server.http.login", "[{}] sign-up of {} failed: the battle.net account was not stored", session->GetClientInfo(), account.Email);
+        return fail(Error::BadRequest, boost::beast::http::status::internal_server_error);
+    }
+    uint32 const bnetId = (*created)[0].GetUInt32();
+
+    // the first game account, as Battlenet::AccountMgr::CreateBattlenetAccount makes it: "<id>#1", password = the first 16
+    // characters in upper case
+    std::string const gameAccount = Trinity::StringFormat("{}#1", bnetId);
+    auto [gameSalt, gameVerifier] = MakeGameAccount(gameAccount, account.GameAccountPassword);
+    stmt = LoginDatabase.GetPreparedStatement(LOGIN_INS_ACCOUNT);
+    stmt->setString(0, gameAccount);
+    stmt->setBinary(1, gameSalt);
+    stmt->setBinary(2, std::move(gameVerifier));
+    stmt->setString(3, account.Email);
+    stmt->setString(4, account.Email);
+    stmt->setUInt32(5, bnetId);
+    stmt->setUInt8(6, 1);
+    LoginDatabase.DirectExecute(stmt);
+    LoginDatabase.Execute(LoginDatabase.GetPreparedStatement(LOGIN_INS_REALM_CHARACTERS_INIT));
+
+    TC_LOG_INFO("server.http.login", "[{}] signed up {} (battle.net account {}, game account {})", session->GetClientInfo(), account.Email,
+        bnetId, gameAccount);
+    SendJson(*session, context, Trinity::StringFormat(R"({{"ok":true,"account_id":{},"game_account":"WoW1"}})", bnetId));
     return RequestHandlerResult::Handled;
 }
 
