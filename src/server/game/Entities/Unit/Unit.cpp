@@ -9313,6 +9313,11 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
     float min_speed       = 0.01f;
     float max_speed       = 100.0f;
 
+    // Classic 1.60: the stacking speed auras multiply with each other and with the main speed aura, as before the upstream merge
+    // (upstream a1845983e3 adds them all up: a 60% mount with +4% spurs and +3% carrot went from 171.4% to 167%, Sprint with the +8%
+    // boot enchant from 183.6% to 178%). stack_bonus stays in percent: the product of the auras, minus 100.
+    auto stackingPct = [this](AuraType auraType) { return (GetTotalAuraMultiplier(auraType) - 1.0f) * 100.0f; };
+
     switch (mtype)
     {
         // Only apply debuffs
@@ -9326,19 +9331,18 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
             if (IsMounted()) // Use on mount auras
             {
                 main_speed_mod  = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_MOUNTED_SPEED);
-                stack_bonus     = GetTotalAuraModifier(SPELL_AURA_MOD_MOUNTED_SPEED_ALWAYS);
+                stack_bonus     = stackingPct(SPELL_AURA_MOD_MOUNTED_SPEED_ALWAYS);
                 non_stack_bonus = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_MOUNTED_SPEED_NOT_STACK);
             }
             else
             {
                 main_speed_mod  = std::max(GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_SPEED),
                                            GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_SPEED_NO_CONTROL));
-                stack_bonus     = GetTotalAuraModifier(SPELL_AURA_MOD_SPEED_ALWAYS);
+                stack_bonus     = stackingPct(SPELL_AURA_MOD_SPEED_ALWAYS);
                 non_stack_bonus = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_SPEED_NOT_STACK);
 
                 // Classic 1.60 Legacy perk The Quick and the Dead 1225500: movement speed while dead (ghost), a multiplier on the
-                // stacking bonus (the ghost aura's SPEED_ALWAYS); upstream now adds the bonus in percent, so the factor is applied to
-                // (100 + bonus) as before the merge
+                // stacking bonus (the ghost aura's SPEED_ALWAYS), applied to (100 + bonus) as before the merge
                 if (Player const* player = ToPlayer(); player && HasAuraType(SPELL_AURA_GHOST))
                     if (int32 ghostSpeed = player->GetClassicLegacyPerkAmount(1225500, EFFECT_0))
                         stack_bonus = (100.0f + stack_bonus) * (1.0f + ghostSpeed / 100.0f) - 100.0f;
@@ -9368,13 +9372,13 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
             if (IsMounted())
             {
                 main_speed_mod  = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED);
-                stack_bonus     = GetTotalAuraModifier(SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED_ALWAYS);
+                stack_bonus     = stackingPct(SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED_ALWAYS);
                 non_stack_bonus = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_MOUNTED_FLIGHT_SPEED_NOT_STACK);
             }
             else
             {
                 main_speed_mod  = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_FLIGHT_SPEED);
-                stack_bonus     = GetTotalAuraModifier(SPELL_AURA_MOD_INCREASE_FLIGHT_SPEED_ALWAYS);
+                stack_bonus     = stackingPct(SPELL_AURA_MOD_INCREASE_FLIGHT_SPEED_ALWAYS);
                 non_stack_bonus = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_INCREASE_FLIGHT_SPEED_NOT_STACK);
             }
             break;
@@ -9384,9 +9388,10 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
             return;
     }
 
-    // now we ready for speed calculation
-    float speed = 1.0f;
-    AddPct(speed, main_speed_mod + std::max(non_stack_bonus, stack_bonus));
+    // now we ready for speed calculation (Classic 1.60: the larger bonus times the main speed aura, see stackingPct above)
+    float speed = 1.0f + std::max(non_stack_bonus, stack_bonus) / 100.0f;
+    if (main_speed_mod)
+        AddPct(speed, main_speed_mod);
 
     switch (mtype)
     {
@@ -9396,11 +9401,15 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
         case MOVE_FLIGHT:
         {
             // Set creature speed rate
-            float baseSpeedRate = 1.0f;
-            if (mtype == MOVE_RUN && GetTypeId() == TYPEID_UNIT && !GetOwnerGUID().IsPlayer() && !IsHunterPet())
-                baseSpeedRate = ToCreature()->GetCreatureTemplate()->speed_run;
+            // Classic 1.60: creature_template.speed_run scales run, swim and flight speed of every creature, pets and minions included,
+            // as before the upstream merge (upstream a1845983e3 applies it to run speed only and not to player pets: the warlock
+            // minions and hunter pets, speed_run 1.14286, fell from 8 to 7 yd/s behind the mobs they chase, swimming mobs slowed down)
+            if (mtype != MOVE_RUN_BACK && GetTypeId() == TYPEID_UNIT)
+                speed *= ToCreature()->GetCreatureTemplate()->speed_run;
 
-            speed *= baseSpeedRate;
+            float baseSpeedRate = 1.0f;
+            if (GetTypeId() == TYPEID_UNIT && !GetOwnerGUID().IsPlayer() && !IsHunterPet())
+                baseSpeedRate = ToCreature()->GetCreatureTemplate()->speed_run;
 
             if (float min_speed_aura = GetMaxPositiveAuraModifier(SPELL_AURA_SPEED_LIMIT_MIN_PCT))
                 min_speed = CalculatePct(baseSpeedRate, min_speed_aura);
@@ -9423,7 +9432,9 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
                             break;
 
                 // Use speed from aura
-                max_speed = max_speed_aura / (IsControlledByPlayer() ? playerBaseMoveSpeed[mtype] : baseMoveSpeed[mtype]);
+                // Classic 1.60: the limit caps the speed before slows and the pet catch-up, as before the upstream merge (upstream
+                // clamps at the end, after the slow, so a slowed flag carrier ran faster than before)
+                speed = std::min(speed, max_speed_aura / (IsControlledByPlayer() ? playerBaseMoveSpeed[mtype] : baseMoveSpeed[mtype]));
             }
             break;
         }
