@@ -20,6 +20,7 @@
 #include "Item.h"
 #include "Player.h"
 #include "ClassicManaRegen.h"
+#include "ClassicOpcodes.h"
 #include "ClassicSpellValue.h"
 #include "Pet.h"
 #include "GameTables.h"
@@ -1016,7 +1017,6 @@ void Player::UpdatePowerRegen(Powers power)
     if (powerIndex >= MAX_POWERS_PER_CLASS)
         return;
 
-    // TODO: updating haste should update UnitData::PowerRegenFlatModifier for certain power types
     PowerTypeEntry const* powerType = sDB2Manager.GetPowerTypeEntry(power);
     if (!powerType)
         return;
@@ -1047,20 +1047,16 @@ void Player::UpdatePowerRegen(Powers power)
             result_regen_interrupted    = CalculatePct(spiritRegen, regenWhileCasting);
             break;
         }
-        case POWER_RUNES:
-        {
-            float base_regen            = float(1 * IN_MILLISECONDS) / float(GetRuneBaseCooldown());
-
-            result_regen                = base_regen;
-            result_regen_interrupted    = base_regen;
-            break;
-        }
         default:
             break;
     }
 
     if (PowerRegenInfo[AsUnderlyingType(power)])
         pct_modifier *= sWorld->getRate(*PowerRegenInfo[AsUnderlyingType(power)]); // Config rate
+
+    // Classic 1.60: power regeneration is not hasted (as before upstream e3916b2adc); the Classic PowerType flags are not verified
+    if (!ClassicOpcodes::IsClassicClient() && powerType->GetFlags().HasFlag(PowerTypeFlags::RegenAffectedByHaste))
+        pct_modifier /= m_unitData->ModHasteRegen;
 
     pct_modifier                *= GetTotalAuraMultiplierByMiscValue(SPELL_AURA_MOD_POWER_REGEN_PERCENT, AsUnderlyingType(power));
     flat_modifier               += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_POWER_REGEN, AsUnderlyingType(power)) / 5.f;

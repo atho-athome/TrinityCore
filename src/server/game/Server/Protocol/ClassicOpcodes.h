@@ -50,6 +50,11 @@ namespace ClassicOpcodes
 
     /// server opcodes whose Classic layout differs and for which a fixed placeholder payload is sent instead (nullptr if none)
     TC_GAME_API std::vector<uint8> const* GetServerStubPayload(uint32 coreOpcode);
+
+    /// Build switch for upstream (retail) packet layout and behavior changes made after the fork point: every client this server
+    /// accepts is a Classic 1.60.1 build (any build_info row / Realm.AlsoAcceptBuilds entry), whose client did not change with them, so
+    /// a Classic client keeps the previous format. The upstream path stays next to it, so the next merge sees what upstream does.
+    constexpr bool IsClassicClient(uint32 /*clientBuild*/ = 0) { return true; }
 }
 
 #endif // TRINITYCORE_CLASSIC_OPCODES_H

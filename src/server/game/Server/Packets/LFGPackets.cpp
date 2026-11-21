@@ -16,6 +16,7 @@
  */
 
 #include "LFGPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::LFG
@@ -389,13 +390,28 @@ WorldPacket const* LFGProposalUpdate::Write()
     _worldPacket << uint32(EncounterMask);
     _worldPacket << Size<uint32>(Players);
     _worldPacket << uint8(PromisedShortageRolePriority);
+
+    // Classic 1.60: the client reads the flag bits before the players (layout before upstream 69e5a228a8, "for 12.1.0")
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket << Bits<1>(ValidCompletedMask);
+        _worldPacket << Bits<1>(ProposalSilent);
+        _worldPacket << Bits<1>(FailedByMyParty);
+        _worldPacket.FlushBits();
+
+        for (LFGProposalUpdatePlayer const& player : Players)
+            _worldPacket << player;
+
+        return &_worldPacket;
+    }
+
+    for (LFGProposalUpdatePlayer const& player : Players)
+        _worldPacket << player;
+
     _worldPacket << Bits<1>(ValidCompletedMask);
     _worldPacket << Bits<1>(ProposalSilent);
     _worldPacket << Bits<1>(FailedByMyParty);
     _worldPacket.FlushBits();
-
-    for (LFGProposalUpdatePlayer const& player : Players)
-        _worldPacket << player;
 
     return &_worldPacket;
 }

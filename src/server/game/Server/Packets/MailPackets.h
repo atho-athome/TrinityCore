@@ -112,8 +112,10 @@ namespace WorldPackets
                 int64 SendMoney = 0;
                 int64 Cod = 0;
                 std::string Target;
-                std::string Subject;
-                std::string Body;
+                // Classic 1.60: length caps from upstream, but no hyperlink rejection: the fork accepted links in mail before the merge
+                // and it is not verified that the Classic client never sends them
+                String<256> Subject;
+                String<2000> Body;
                 std::vector<MailAttachment> Attachments;
             };
 

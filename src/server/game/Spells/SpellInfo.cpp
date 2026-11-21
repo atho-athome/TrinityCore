@@ -16,6 +16,7 @@
  */
 
 #include "SpellInfo.h"
+#include "ClassicOpcodes.h"
 #include "Battleground.h"
 #include "Containers.h"
 #include "Corpse.h"
@@ -2056,6 +2057,13 @@ bool SpellInfo::IsMoveAllowedChannel() const
 bool SpellInfo::IsNextMeleeSwingSpell() const
 {
     return HasAttribute(SpellAttr0(SPELL_ATTR0_ON_NEXT_SWING_NO_DAMAGE | SPELL_ATTR0_ON_NEXT_SWING));
+}
+
+bool SpellInfo::IsAutoShot() const
+{
+    // Classic 1.60: the fork checked Auto Shot by its id (75) before upstream switched to SpellFamilyFlags; the Classic client data is
+    // not verified to carry the hunter family flag on 75, so the id keeps matching
+    return Id == 75 || (IsAffected(SPELLFAMILY_HUNTER, { 0x1 }) && IsAutoRepeatRangedSpell());
 }
 
 bool SpellInfo::IsRangedWeaponSpell() const
@@ -4319,8 +4327,10 @@ uint32 SpellInfo::CalcCastTime(Spell* spell /*= nullptr*/) const
     if (spell)
         spell->GetCaster()->ModSpellCastTime(this, castTime, spell);
 
-    if (HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) && !IsAutoRepeatRangedSpell() && !HasAttribute(SPELL_ATTR9_COOLDOWN_IGNORES_RANGED_WEAPON))
-        castTime += 500;
+    // Classic 1.60: ranged-slot spells with a cast time keep the extra half second the fork had (upstream removed it in 8b54039f30)
+    if (ClassicOpcodes::IsClassicClient())
+        if (HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) && !IsAutoRepeatRangedSpell() && !HasAttribute(SPELL_ATTR9_COOLDOWN_IGNORES_RANGED_WEAPON))
+            castTime += 500;
 
     return (castTime > 0) ? uint32(castTime) : 0;
 }
@@ -5163,9 +5173,13 @@ bool _isPositiveEffectImpl(SpellInfo const* spellInfo, SpellEffectInfo const& ef
             case SPELL_AURA_MOD_SPELL_HIT_CHANCE:
             case SPELL_AURA_MOD_SPELL_CRIT_CHANCE:
             case SPELL_AURA_MOD_RANGED_HASTE:
+            case SPELL_AURA_MOD_RANGED_HASTE_NO_REGEN:
             case SPELL_AURA_MOD_MELEE_RANGED_HASTE:
-            case SPELL_AURA_MOD_CASTING_SPEED_NOT_STACK:
-            case SPELL_AURA_HASTE_SPELLS:
+            case SPELL_AURA_MOD_MELEE_RANGED_HASTE_NO_REGEN:
+            case SPELL_AURA_MOD_CASTING_SPEED:
+            case SPELL_AURA_MOD_CASTING_SLOW_NO_STACK:
+            case SPELL_AURA_MOD_RANGED_SLOW_NO_STACK:
+            case SPELL_AURA_MOD_SPELL_SLOW_NO_STACK:
             case SPELL_AURA_MOD_RECOVERY_RATE_BY_SPELL_LABEL:
             case SPELL_AURA_MOD_DETECT_RANGE:
             case SPELL_AURA_MOD_INCREASE_HEALTH_PERCENT:
@@ -5179,8 +5193,8 @@ bool _isPositiveEffectImpl(SpellInfo const* spellInfo, SpellEffectInfo const& ef
                 break;
             case SPELL_AURA_MOD_ATTACKSPEED:            // some buffs have negative bp, check both target and bp
             case SPELL_AURA_MOD_MELEE_HASTE:
-            case SPELL_AURA_MOD_MELEE_HASTE_2:
-            case SPELL_AURA_MOD_MELEE_HASTE_3:          // Classic 1.60 Thunder Clap: -20% attack speed on enemies
+            case SPELL_AURA_MOD_MELEE_SLOW_NO_STACK:    // Classic 1.60 (was MOD_MELEE_HASTE_2): checked by target and bp, as before the merge
+            case SPELL_AURA_MOD_MELEE_HASTE_NO_REGEN:   // Classic 1.60 Thunder Clap: -20% attack speed on enemies
             case SPELL_AURA_MOD_DAMAGE_DONE:
             case SPELL_AURA_MOD_RESISTANCE:
             case SPELL_AURA_MOD_RESISTANCE_PCT:
@@ -5188,8 +5202,8 @@ bool _isPositiveEffectImpl(SpellInfo const* spellInfo, SpellEffectInfo const& ef
             case SPELL_AURA_MOD_ATTACK_POWER:
             case SPELL_AURA_MOD_RANGED_ATTACK_POWER:
             case SPELL_AURA_MOD_DAMAGE_PERCENT_DONE:
-            case SPELL_AURA_MOD_SPEED_SLOW_ALL:
-            case SPELL_AURA_MELEE_SLOW:
+            case SPELL_AURA_MOD_MELEE_RANGED_CASTING_SLOW_NO_STACK:
+            case SPELL_AURA_MOD_MELEE_RANGED_CASTING_HASTE:
             case SPELL_AURA_MOD_ATTACK_POWER_PCT:
             case SPELL_AURA_MOD_HEALING_DONE_PERCENT:
             case SPELL_AURA_MOD_HEALING_PCT:
