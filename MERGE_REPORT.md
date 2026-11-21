@@ -35,8 +35,16 @@ wurde gepusht.
    - Stufe 2, frische DB: sauber, gleiche Meldungen wie Stufe 1, keine neuen Fehler.
    - **Upgrade** (Stufe-1-DB mit dem Stufe-2-Server): zuerst Abbruch bei upstream `characters/2026_10_05_00`
      (`DELIMITER ;;`, Fehler 1064). Behoben in d460115ef4, danach sauber.
-   - Erneutes Einspielen aller `sql/custom`-Dateien (außer World-Baselines) über den Forever-Updater: Auth, Characters,
-     Hotfixes fehlerfrei; World s. „Nicht belegt / offene Punkte“.
+   - **Regulärer Start nach dem Upgrade:** „Auth/Character/World/Hotfixes database is up-to-date“, `DBErrors.log` leer.
+     Alle Fehlerzeilen des Startlogs mit denen des Starts vor 12.1.5 (Stufe 1) verglichen: **keine neue Zeile**. Die
+     einzige Fehlermeldung (`Map file '…/0000_43_31.map' does not exist`, „Unable to load map and vmap data“) steht in
+     beiden Läufen identisch und kommt von den fehlenden Client-Daten auf dieser Maschine.
+   - Was davon nicht belegt ist: alles nach dem Laden der Karten (DB2-Stores, Hotfix-Tabellen laden, Scripts, Realm
+     öffnen). Das braucht die extrahierten Client-Daten und ist der erste Schritt der manuellen Checkliste.
+   - Zusätzlicher Härtetest, **kein regulärer Start**: alle `sql/custom`-Einträge aus `updates` gelöscht und mit dem
+     Stufe-2-Server neu eingespielt (simuliert das Kaskaden-Reapply des Updaters). Auth, Characters, Hotfixes und World
+     ohne Spaltenfehler; sieben Dateien sind von sich aus nicht wiederholbar (Tabelle unter „Nicht belegt / offene
+     Punkte“). Das hat mit dem Merge nichts zu tun und erscheint beim normalen Update nicht.
 
 ## Konfliktdateien und Entscheidungen
 
