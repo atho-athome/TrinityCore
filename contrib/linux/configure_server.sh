@@ -1,4 +1,6 @@
 #!/bin/sh
+# Superseded by "./trinity-cli config --public <ip>" in the source folder, which also sets the paths and the updater;
+# this script stays for existing setups (it also turns on the repack gameplay settings below).
 # Creates bnetserver.conf and worldserver.conf for a public Forever server (one realm, Normal ruleset)
 # from the installed .conf.dist files. Only the keys a public Classic server needs are changed.
 #

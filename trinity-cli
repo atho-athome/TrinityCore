@@ -1,0 +1,924 @@
+#!/usr/bin/env bash
+# trinity-cli: build, set up and run a ForeverCore server on Linux with one command per step.
+# Run "./trinity-cli help" for the commands. Settings: ./trinity-cli settings.
+set -euo pipefail
+
+TC_SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TC_CONFIG="${TC_CONFIG:-$TC_SRC/.trinity-cli.conf}"
+
+# ---------------------------------------------------------------------------
+# Settings. Defaults below, saved values in $TC_CONFIG, environment wins over both.
+# ---------------------------------------------------------------------------
+SETTING_KEYS=(BUILD_DIR INSTALL_DIR BUILD_TYPE TOOLS JOBS CMAKE_EXTRA
+              DB_HOST DB_PORT DB_USER DB_PASS DB_PREFIX MYSQL_ADMIN
+              PUBLIC_IP SESSION_PREFIX TDB_URL)
+
+declare -A ENV_SET=()
+for k in "${SETTING_KEYS[@]}"; do
+    [[ -n "${!k+x}" ]] && ENV_SET[$k]="${!k}"
+done
+
+BUILD_DIR="$TC_SRC/build"
+INSTALL_DIR="$TC_SRC/server"
+BUILD_TYPE="RelWithDebInfo"
+TOOLS=0
+JOBS=""
+CMAKE_EXTRA=""
+DB_HOST="127.0.0.1"
+DB_PORT="3306"
+DB_USER="trinity"
+DB_PASS=""
+DB_PREFIX=""
+MYSQL_ADMIN=""
+PUBLIC_IP=""
+SESSION_PREFIX="tc"
+TDB_URL="https://github.com/Karrz1/TrinityCore/releases/download/forever-tdb-2026-10-14/TDB_full_forever_2026_10_14.7z"
+
+if [[ -f "$TC_CONFIG" ]]; then
+    # shellcheck disable=SC1090
+    source "$TC_CONFIG"
+fi
+for k in "${!ENV_SET[@]}"; do
+    printf -v "$k" '%s' "${ENV_SET[$k]}"
+done
+
+DRY_RUN=0
+ASSUME_YES=0
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+if [[ -t 1 ]]; then C_B=$'\e[1m'; C_G=$'\e[32m'; C_Y=$'\e[33m'; C_R=$'\e[31m'; C_0=$'\e[0m'
+else C_B=""; C_G=""; C_Y=""; C_R=""; C_0=""; fi
+
+step() { printf '%s==> %s%s\n' "$C_B" "$*" "$C_0"; }
+info() { printf '    %s\n' "$*"; }
+warn() { printf '%swarning:%s %s\n' "$C_Y" "$C_0" "$*" >&2; }
+die()  { printf '%serror:%s %s\n' "$C_R" "$C_0" "$*" >&2; exit 1; }
+
+# run <cmd...>: runs a command, or prints it with --dry-run
+run() {
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ %s\n' "$*"
+    else
+        "$@"
+    fi
+}
+
+# run_in <dir> <cmd...>: runs a command inside <dir>
+run_in() {
+    local dir="$1"; shift
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ (cd %s) %s\n' "$dir" "$*"
+    else
+        (cd "$dir" && "$@")
+    fi
+}
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+confirm() {
+    [[ $ASSUME_YES -eq 1 || $DRY_RUN -eq 1 ]] && return 0
+    [[ -t 0 ]] || return 1   # no one to ask (script, cron): only -y says yes
+    local answer
+    read -r -p "$1 [y/N] " answer
+    [[ "$answer" == [yY]* ]]
+}
+
+# save_setting <key> <value>: stores a setting in $TC_CONFIG (readable by the owner only, it holds the DB password)
+save_setting() {
+    local key="$1" value="$2" tmp
+    printf -v "$key" '%s' "$value"
+    [[ $DRY_RUN -eq 1 ]] && return 0
+    tmp="$(mktemp)"
+    if [[ -f "$TC_CONFIG" ]]; then
+        grep -v "^$key=" "$TC_CONFIG" > "$tmp" || true
+    else
+        echo "# trinity-cli settings (written by ./trinity-cli, see ./trinity-cli settings)" > "$tmp"
+    fi
+    printf '%s=%q\n' "$key" "$value" >> "$tmp"
+    install -m 600 "$tmp" "$TC_CONFIG"
+    rm -f "$tmp"
+}
+
+# Parallel compile jobs: one per core, but at most one per 2 GB RAM (the big files need that much each)
+default_jobs() {
+    local cores mem_kb by_mem
+    cores="$(nproc 2>/dev/null || echo 2)"
+    mem_kb="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+    by_mem=$(( mem_kb / (2 * 1024 * 1024) ))
+    [[ $by_mem -lt 1 ]] && by_mem=1
+    [[ $by_mem -lt $cores ]] && cores=$by_mem
+    echo "$cores"
+}
+
+jobs_count() { echo "${JOBS:-$(default_jobs)}"; }
+
+# ---------------------------------------------------------------------------
+# configure / build
+# ---------------------------------------------------------------------------
+# add_cmake_option <saved options> <-DNAME=VALUE>: the saved options with NAME set to the new value
+add_cmake_option() {
+    local name="${2%%=*}" o out=()
+    name="${name%%:*}"
+    for o in $1; do
+        [[ "${o%%=*}" == "$name" || "${o%%:*}" == "$name" ]] || out+=("$o")
+    done
+    out+=("$2")
+    echo "${out[*]}"
+}
+
+cmd_configure() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --debug)    save_setting BUILD_TYPE Debug ;;
+            --release)  save_setting BUILD_TYPE Release ;;
+            --relwithdebinfo) save_setting BUILD_TYPE RelWithDebInfo ;;
+            --tools)    save_setting TOOLS 1 ;;
+            --no-tools) save_setting TOOLS 0 ;;
+            -D*)        save_setting CMAKE_EXTRA "$(add_cmake_option "$CMAKE_EXTRA" "$1")" ;;
+            *) die "configure: unknown option $1 (see ./trinity-cli help)" ;;
+        esac
+        shift
+    done
+
+    have cmake || die "cmake not found, run: ./trinity-cli deps"
+    local args=(-S "$TC_SRC" -B "$BUILD_DIR")
+
+    # Keep the generator of an existing build folder, else prefer Ninja
+    if [[ ! -f "$BUILD_DIR/CMakeCache.txt" ]] && have ninja; then
+        args+=(-G Ninja)
+    fi
+    have ccache && args+=(-DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache)
+
+    # The install folder is compiled in (library path, default config folder): CONF_DIR is cached, so set both
+    args+=(-DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DCMAKE_INSTALL_PREFIX="$INSTALL_DIR" -DCONF_DIR="$INSTALL_DIR/etc"
+           -DSERVERS=1 -DSCRIPTS=static -DTOOLS="$TOOLS" -DWITH_WARNINGS=0)
+    local extra
+    # shellcheck disable=SC2206
+    extra=($CMAKE_EXTRA)
+    args+=("${extra[@]}")
+
+    step "Configuring ($BUILD_TYPE, tools $([[ $TOOLS == 1 ]] && echo on || echo off)) in $BUILD_DIR"
+    run cmake "${args[@]}"
+}
+
+# cached_prefix: the install folder the build folder was configured for (empty when not configured)
+cached_prefix() {
+    sed -n 's/^CMAKE_INSTALL_PREFIX:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null || true
+}
+
+cmd_build() {
+    local prefix
+    prefix="$(cached_prefix)"
+    if [[ ! -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+        cmd_configure
+    elif [[ "$prefix" != "$INSTALL_DIR" ]]; then
+        info "$BUILD_DIR was configured for $prefix, configuring it for $INSTALL_DIR"
+        cmd_configure
+    fi
+    local args=(--build "$BUILD_DIR" --config "$BUILD_TYPE" -j "$(jobs_count)")
+    if [[ $# -gt 0 ]]; then
+        step "Building $* ($(jobs_count) jobs)"
+        run cmake "${args[@]}" --target "$@"
+        info "Only the named targets were built; run ./trinity-cli build (no targets) to install."
+        return
+    fi
+    step "Building ($(jobs_count) jobs, the first build takes a while)"
+    run cmake "${args[@]}"
+    step "Installing into $INSTALL_DIR"
+    run cmake --install "$BUILD_DIR" --config "$BUILD_TYPE"
+}
+
+cmd_update() {
+    step "Updating the source"
+    run git -C "$TC_SRC" pull --ff-only
+    cmd_build
+    info "Database changes are applied on the next worldserver start (or now: ./trinity-cli db update)."
+}
+
+cmd_clean() {
+    confirm "Delete $BUILD_DIR?" || return 0
+    run rm -rf "$BUILD_DIR"
+}
+
+# ---------------------------------------------------------------------------
+# config
+# ---------------------------------------------------------------------------
+LOGIN_HOST="trinity.actual.battle.net"   # the client logs in to this name; the certificate is made for it
+REALM_ID=70                              # the Classic client only accepts realm 70
+
+db_name() { echo "${DB_PREFIX}$1"; }
+
+bind_ip() {
+    if [[ -n "$PUBLIC_IP" && "$PUBLIC_IP" != 127.* ]]; then echo "0.0.0.0"; else echo "127.0.0.1"; fi
+}
+
+ensure_db_pass() {
+    if [[ -n "$DB_PASS" ]]; then
+        # it goes into "host;port;user;password;database" strings in the configs
+        [[ "$DB_PASS" != *[\;\"\'\\]* ]] || die "DB_PASS must not contain ; \" ' or \\"
+        return 0
+    fi
+    have openssl || die "openssl not found, run: ./trinity-cli deps"
+    save_setting DB_PASS "$(openssl rand -hex 16)"
+}
+
+# setkey <file> <key> <value>: replaces "key = ..." or appends it when the .dist has no such line
+setkey() {
+    local file="$1" key="$2" value="$3" escaped
+    if grep -qE "^${key//./\\.}[[:space:]]*=" "$file"; then
+        escaped="$(printf '%s' "$value" | sed 's/[\\|&]/\\&/g')"
+        sed -i -E "s|^${key//./\\.}[[:space:]]*=.*|$key = $escaped|" "$file"
+    else
+        printf '\n%s = %s\n' "$key" "$value" >> "$file"
+    fi
+}
+
+# write_conf <name>: copies etc/<name>.dist to etc/<name> (keeping a .bak of an existing one)
+write_conf() {
+    local etc="$INSTALL_DIR/etc" name="$1"
+    [[ -f "$etc/$name.dist" ]] || die "$etc/$name.dist not found. Build and install first: ./trinity-cli build"
+    [[ -f "$etc/$name" ]] && cp -p "$etc/$name" "$etc/$name.bak"
+    install -m 600 "$etc/$name.dist" "$etc/$name"
+}
+
+dbinfo() { echo "\"$DB_HOST;$DB_PORT;$DB_USER;$DB_PASS;$(db_name "$1")\""; }
+
+cmd_config() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --public) [[ $# -ge 2 ]] || die "--public needs the server's public IP"; save_setting PUBLIC_IP "$2"; shift ;;
+            --local)  save_setting PUBLIC_IP "" ;;
+            *) die "config: unknown option $1" ;;
+        esac
+        shift
+    done
+
+    local etc="$INSTALL_DIR/etc" world="$INSTALL_DIR/etc/worldserver.conf" bnet="$INSTALL_DIR/etc/bnetserver.conf"
+    [[ -f "$etc/worldserver.conf.dist" || $DRY_RUN -eq 1 ]] || die "no installed server in $INSTALL_DIR. Build first: ./trinity-cli build"
+    if [[ -f "$world" || -f "$bnet" ]]; then
+        confirm "Overwrite the configs in $etc (the old ones are kept as .bak)?" \
+            || die "configs left unchanged (use -y to overwrite)"
+    fi
+    step "Writing $bnet and $world"
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ write %s and %s\n' "$bnet" "$world"
+        return
+    fi
+    ensure_db_pass
+
+    local mysql_bin ip
+    mysql_bin="$(command -v mysql || true)"
+    ip="$(bind_ip)"
+    write_conf bnetserver.conf
+    write_conf worldserver.conf
+    mkdir -p "$INSTALL_DIR/logs" "$INSTALL_DIR/data"
+
+    # bnetserver: the client is always told the host name (the TLS certificate is for that name).
+    # bnetserver must be able to resolve both LoginREST names itself (./trinity-cli hosts).
+    setkey "$bnet" LoginDatabaseInfo "$(dbinfo auth)"
+    setkey "$bnet" BindIP "\"$ip\""
+    setkey "$bnet" LoginREST.ExternalAddress "$LOGIN_HOST"
+    setkey "$bnet" LoginREST.LocalAddress "$LOGIN_HOST"
+    setkey "$bnet" CertificatesFile '"./forever.cert.pem"'
+    setkey "$bnet" PrivateKeyFile '"./forever.key.pem"'
+    setkey "$bnet" LogsDir "\"$INSTALL_DIR/logs\""
+    setkey "$bnet" SourceDirectory "\"$TC_SRC\""
+    setkey "$bnet" MySQLExecutable "\"$mysql_bin\""
+    setkey "$bnet" Realm.CfgContentSetID 137
+    setkey "$bnet" Realm.SuperDistrictID 2
+
+    # worldserver: what the Classic client needs (README), paths, the database updater
+    setkey "$world" LoginDatabaseInfo "$(dbinfo auth)"
+    setkey "$world" WorldDatabaseInfo "$(dbinfo world)"
+    setkey "$world" CharacterDatabaseInfo "$(dbinfo characters)"
+    setkey "$world" HotfixDatabaseInfo "$(dbinfo hotfixes)"
+    setkey "$world" RealmID "$REALM_ID"
+    setkey "$world" BindIP "\"$ip\""
+    setkey "$world" DataDir "\"$INSTALL_DIR/data\""
+    setkey "$world" LogsDir "\"$INSTALL_DIR/logs\""
+    setkey "$world" SourceDirectory "\"$TC_SRC\""
+    setkey "$world" MySQLExecutable "\"$mysql_bin\""
+    setkey "$world" Network.SkipBuildAuthKeyCheck 1
+    setkey "$world" Network.EnterEncryptedModeRegionGroup 8
+    setkey "$world" Realm.CfgContentSetID 137
+    setkey "$world" Realm.SuperDistrictID 2
+    setkey "$world" Updates.EnableDatabases 15
+    setkey "$world" Updates.AutoSetup 1
+    # movement maps are optional; path finding only when they were extracted
+    setkey "$world" mmap.enablePathFinding "$([[ -d "$INSTALL_DIR/data/mmaps" ]] && echo 1 || echo 0)"
+    # about a million DB warnings on every start (retail rows the Classic data does not have): file only
+    setkey "$world" Logger.sql.sql 5,DBErrors
+    setkey "$world" Ra.Enable 0
+    setkey "$world" SOAP.Enabled 0
+
+    info "Database password saved in $TC_CONFIG"
+    if [[ "$ip" == 0.0.0.0 ]]; then
+        info "Public server on $PUBLIC_IP. Also needed:"
+        info "  - on this server and every player's PC: hosts entry \"$PUBLIC_IP $LOGIN_HOST\" (./trinity-cli hosts)"
+        info "  - open TCP 1119 (bnet), 8081 (login) and 8085 (world) in the firewall; keep 3306 closed"
+        info "  - players trust $INSTALL_DIR/certs/forever_root_ca.crt (./trinity-cli cert)"
+        info "  - the realm address is set to $PUBLIC_IP by ./trinity-cli db update"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# databases
+# ---------------------------------------------------------------------------
+# the release files worldserver imports into empty world / hotfixes databases (names compiled in from here)
+mapfile -t TDB_FILES < <(sed -n -E 's/^#define DATABASE_(FULL|HOTFIXES)_DATABASE[[:space:]]+"([^"]+)".*/\2/p' \
+    "$TC_SRC/revision_data.h.in.cmake")
+DATABASES=(auth world characters hotfixes)
+
+# as_root <cmd...>: runs a command as root (sudo when needed)
+as_root() {
+    if [[ $(id -u) -eq 0 ]]; then run "$@"; else run sudo "$@"; fi
+}
+
+mysql_admin_cmd() {
+    if [[ -n "$MYSQL_ADMIN" ]]; then echo "$MYSQL_ADMIN"
+    elif [[ $(id -u) -eq 0 ]]; then echo "mysql"
+    else echo "sudo mysql"; fi
+}
+
+# db_client <mysql args...>: the mysql client logged in as the server's user (password via the environment, not ps)
+db_client() {
+    MYSQL_PWD="$DB_PASS" mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$@"
+}
+
+# db_exec <database> <sql>: runs SQL as the server's MySQL user
+db_exec() {
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ mysql %s: %s\n' "$(db_name "$1")" "$2"
+        return
+    fi
+    db_client "$(db_name "$1")" -e "$2"
+}
+
+sql_quote() { printf '%s' "$1" | sed "s/[\\\\']/\\\\&/g"; }
+
+cmd_db_init() {
+    ensure_db_pass
+    local admin sql db user
+    admin="$(mysql_admin_cmd)"
+    user="'$(sql_quote "$DB_USER")'@'localhost'"
+    # An existing user keeps its password (other setups may use it); the check below says what to do
+    sql="CREATE USER IF NOT EXISTS $user IDENTIFIED BY '$(sql_quote "$DB_PASS")';"
+    # Created here (empty), worldserver fills them on its first start without asking
+    for db in "${DATABASES[@]}"; do
+        sql+="
+CREATE DATABASE IF NOT EXISTS \`$(db_name "$db")\` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+GRANT ALL PRIVILEGES ON \`$(db_name "$db")\`.* TO $user;"
+    done
+    step "Creating the MySQL user $DB_USER and the databases ($admin)"
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ %s <<SQL\n%s\nSQL\n' "$admin" "${sql//"$(sql_quote "$DB_PASS")"/********}"
+        return
+    fi
+    # the SQL (with the password) goes through stdin, not the command line
+    # shellcheck disable=SC2086
+    printf '%s\n' "$sql" | $admin
+    if ! db_client -e "SELECT 1" "$(db_name auth)" >/dev/null 2>&1; then
+        die "MySQL user $DB_USER already exists with another password. Save its password with
+       DB_PASS=<its password> ./trinity-cli -y config, or use your own user: DB_USER=forever ./trinity-cli db init"
+    fi
+}
+
+sevenzip_cmd() { command -v 7z || command -v 7zz || command -v 7za || true; }
+
+cmd_db_download() {
+    local bin="$INSTALL_DIR/bin" archive missing=0 f sevenzip
+    for f in "${TDB_FILES[@]}"; do [[ -f "$bin/$f" ]] || missing=1; done
+    step "Getting the Forever database release"
+    if [[ $missing -eq 0 ]]; then
+        info "already in $bin"
+        return
+    fi
+    sevenzip="$(sevenzip_cmd)"
+    [[ -n "$sevenzip" || $DRY_RUN -eq 1 ]] || die "7z not found, run: ./trinity-cli deps"
+    have curl || [[ $DRY_RUN -eq 1 ]] || die "curl not found, run: ./trinity-cli deps"
+    archive="$bin/${TDB_URL##*/}"
+    [[ $DRY_RUN -eq 1 ]] || mkdir -p "$bin"
+    run curl -L --fail --progress-bar -o "$archive" "$TDB_URL"
+    run "${sevenzip:-7z}" x -y -o"$bin" "$archive"
+    run rm -f "$archive"
+}
+
+set_realm_address() {
+    [[ -n "$PUBLIC_IP" ]] || return 0
+    step "Pointing realm $REALM_ID at $PUBLIC_IP"
+    db_exec auth "UPDATE realmlist SET address='$(sql_quote "$PUBLIC_IP")' WHERE id=$REALM_ID;"
+}
+
+cmd_db_update() {
+    local bin="$INSTALL_DIR/bin" conf="$INSTALL_DIR/etc/worldserver.conf"
+    [[ -f "$conf" || $DRY_RUN -eq 1 ]] || die "$conf not found. Write the configs first: ./trinity-cli config"
+    [[ -x "$bin/worldserver" || $DRY_RUN -eq 1 ]] || die "$bin/worldserver not found. Build first: ./trinity-cli build"
+    if server_pid worldserver >/dev/null; then die "worldserver is running; it updates the databases itself on start"; fi
+    step "Importing and updating the databases (the first import takes several minutes)"
+    run_in "$bin" ./worldserver -c "$conf" -u
+    set_realm_address
+}
+
+cmd_db_shell() {
+    local db="${1:-world}"
+    [[ " ${DATABASES[*]} " == *" $db "* ]] || die "db shell: one of ${DATABASES[*]}"
+    MYSQL_PWD="$DB_PASS" exec mysql -h "$DB_HOST" -P "$DB_PORT" -u "$DB_USER" "$(db_name "$db")"
+}
+
+cmd_db() {
+    local sub="${1:-}"
+    [[ $# -gt 0 ]] && shift
+    case "$sub" in
+        init)     cmd_db_init ;;
+        download) cmd_db_download ;;
+        update)   cmd_db_update ;;
+        shell)    cmd_db_shell "$@" ;;
+        realm)    set_realm_address ;;
+        *) die "db: init, download, update, shell or realm" ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# certificate, hosts, accounts, client data
+# ---------------------------------------------------------------------------
+cmd_cert() {
+    local c="$INSTALL_DIR/certs" bin="$INSTALL_DIR/bin" tmp
+    have openssl || die "openssl not found, run: ./trinity-cli deps"
+    if [[ -f "$bin/forever.cert.pem" ]]; then
+        confirm "Replace the login certificate in $bin?" || die "certificate left unchanged (use -y to replace)"
+    fi
+    step "Making the login certificate for $LOGIN_HOST"
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ openssl: root CA in %s, certificate in %s\n' "$c" "$bin"
+        return
+    fi
+    mkdir -p "$c" "$bin"
+    chmod 700 "$c"
+    tmp="$(mktemp -d)"
+
+    if [[ ! -f "$c/forever_root_ca.key" || ! -f "$c/forever_root_ca.crt" ]]; then
+        # Own root CA, only allowed to sign *.actual.battle.net, so trusting it cannot hurt anything else
+        openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes -subj "/CN=ForeverCore root CA" \
+            -keyout "$c/forever_root_ca.key" -out "$c/forever_root_ca.crt" \
+            -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" \
+            -addext "nameConstraints=critical,permitted;DNS:actual.battle.net" 2>/dev/null
+        chmod 600 "$c/forever_root_ca.key"
+        info "new root CA: $c/forever_root_ca.crt"
+    else
+        info "keeping the root CA in $c"
+    fi
+
+    printf '%s\n' basicConstraints=CA:FALSE keyUsage=critical,digitalSignature,keyEncipherment extendedKeyUsage=serverAuth \
+        "subjectAltName=DNS:$LOGIN_HOST,DNS:*.actual.battle.net" > "$tmp/ext.cnf"
+    openssl req -newkey rsa:2048 -nodes -subj "/CN=$LOGIN_HOST" -keyout "$tmp/server.key" -out "$tmp/server.csr" 2>/dev/null
+    openssl x509 -req -in "$tmp/server.csr" -CA "$c/forever_root_ca.crt" -CAkey "$c/forever_root_ca.key" \
+        -CAcreateserial -CAserial "$c/forever_root_ca.srl" -days 825 -sha256 -extfile "$tmp/ext.cnf" -out "$tmp/server.crt" 2>/dev/null
+    cat "$tmp/server.crt" "$c/forever_root_ca.crt" > "$bin/forever.cert.pem"
+    install -m 600 "$tmp/server.key" "$bin/forever.key.pem"
+    rm -rf "$tmp"
+    info "login certificate: $bin/forever.cert.pem (+ forever.key.pem)"
+    info "Every player's PC must trust $c/forever_root_ca.crt (import it as a trusted root CA)."
+    info "Never hand out $c/forever_root_ca.key."
+}
+
+# a hosts line (not commented out) for the login name
+HOSTS_LINE_RE="^[^#]*[[:space:]]${LOGIN_HOST//./\\.}([[:space:]].*)?$"
+
+has_hosts_entry() { grep -qE "$HOSTS_LINE_RE" /etc/hosts 2>/dev/null; }
+
+cmd_hosts() {
+    local ip="${1:-${PUBLIC_IP:-127.0.0.1}}" line
+    [[ "$ip" =~ ^[0-9A-Fa-f.:]+$ ]] || die "hosts: '$ip' is not an IP address"
+    line="$ip $LOGIN_HOST"
+    step "Adding \"$line\" to /etc/hosts"
+    if has_hosts_entry; then
+        as_root sed -i -E "s|$HOSTS_LINE_RE|$line|" /etc/hosts
+    else
+        # shellcheck disable=SC2016
+        as_root sh -c 'printf "%s\n" "$1" >> /etc/hosts' _ "$line"
+    fi
+    info "Players need the same line in their hosts file (Windows: C:\\Windows\\System32\\drivers\\etc\\hosts)."
+}
+
+cmd_account() {
+    [[ "${1:-}" == create && $# -ge 3 ]] || die "usage: ./trinity-cli account create <email> <password> [gm level 0-3]"
+    local bin="$INSTALL_DIR/bin" conf="$INSTALL_DIR/etc/worldserver.conf"
+    [[ -f "$conf" || $DRY_RUN -eq 1 ]] || die "$conf not found. Run ./trinity-cli setup first"
+    step "Creating the account $2"
+    run_in "$bin" ./worldserver -c "$conf" --create-account "$2" --account-password "$3" --account-gm-level "${4:-0}"
+}
+
+cmd_extract() {
+    local client="" mmaps=0 bin="$INSTALL_DIR/bin" data="$INSTALL_DIR/data" d
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --mmaps) mmaps=1 ;;
+            -*) die "extract: unknown option $1" ;;
+            *) client="$1" ;;
+        esac
+        shift
+    done
+    [[ -n "$client" ]] || die "usage: ./trinity-cli extract [--mmaps] <World of Warcraft folder (holds .build.info and _forever_)>"
+    if [[ ! -x "$bin/mapextractor" && $DRY_RUN -eq 0 ]]; then
+        die "the map extractors are not built. Run: ./trinity-cli configure --tools && ./trinity-cli build"
+    fi
+    step "Extracting the client data from $client"
+    local args=(--client-path "$client" --output-path "$bin")
+    [[ $mmaps -eq 1 ]] || args+=(--skip-mmaps)
+    run "$TC_SRC/tools/extract_client_data.sh" "${args[@]}"
+
+    step "Moving the data to $data"
+    [[ $DRY_RUN -eq 1 ]] || mkdir -p "$data"
+    for d in dbc gt maps vmaps mmaps cameras; do
+        if [[ -d "$bin/$d" || $DRY_RUN -eq 1 ]]; then
+            run rm -rf "${data:?}/$d"
+            run mv "$bin/$d" "$data/$d"
+        fi
+    done
+    run rm -rf "$bin/Buildings" "$bin/dir_bin"
+    if [[ -f "$INSTALL_DIR/etc/worldserver.conf" && -d "$data/mmaps" && $DRY_RUN -eq 0 ]]; then
+        setkey "$INSTALL_DIR/etc/worldserver.conf" mmap.enablePathFinding 1
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# deps, doctor, setup
+# ---------------------------------------------------------------------------
+APT_PACKAGES=(git cmake ninja-build ccache gcc g++ make libssl-dev libbz2-dev libreadline-dev
+              libncurses-dev libboost-all-dev p7zip-full screen openssl curl)
+
+cmd_deps() {
+    if ! have apt-get; then
+        warn "only apt (Debian/Ubuntu) is automated. Install the equivalents of: ${APT_PACKAGES[*]}"
+        warn "versions needed: CMake 3.24+, GCC 11+ or Clang 15+, Boost 1.78+, MySQL 8, OpenSSL 3"
+        return 1
+    fi
+    step "Installing build tools, libraries, MySQL and screen"
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get update
+    local db_packages=(mysql-server libmysqlclient-dev)
+    # Debian ships MariaDB instead of MySQL
+    apt-cache show mysql-server >/dev/null 2>&1 || db_packages=(default-mysql-server default-libmysqlclient-dev)
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${APT_PACKAGES[@]}" "${db_packages[@]}"
+}
+
+cmd_doctor() {
+    local problems=0 t bin="$INSTALL_DIR/bin" etc="$INSTALL_DIR/etc" data="$INSTALL_DIR/data" d
+    check() {   # check <ok?> <what> <fix>
+        if [[ "$1" == 1 ]]; then printf '  %sok%s       %s\n' "$C_G" "$C_0" "$2"
+        else printf '  %smissing%s  %s -> %s\n' "$C_R" "$C_0" "$2" "$3"; problems=$((problems + 1)); fi
+    }
+    yes_if() { if "$@"; then echo 1; else echo 0; fi; }
+
+    step "Tools"
+    for t in cmake git mysql screen openssl curl; do
+        check "$(yes_if have "$t")" "$t" "./trinity-cli deps"
+    done
+    check "$(yes_if test -n "$(sevenzip_cmd)")" "7z" "./trinity-cli deps"
+
+    step "Build and install ($INSTALL_DIR)"
+    check "$(yes_if test -f "$BUILD_DIR/CMakeCache.txt")" "configured build in $BUILD_DIR" "./trinity-cli configure"
+    check "$(yes_if test -x "$bin/worldserver")" "worldserver" "./trinity-cli build"
+    check "$(yes_if test -x "$bin/bnetserver")" "bnetserver" "./trinity-cli build"
+    check "$(yes_if test -f "$etc/worldserver.conf" -a -f "$etc/bnetserver.conf")" "configs" "./trinity-cli config"
+    check "$(yes_if test -f "$bin/forever.cert.pem" -a -f "$bin/forever.key.pem")" "login certificate" "./trinity-cli cert"
+
+    step "Databases"
+    local db_ok=0
+    if [[ -n "$DB_PASS" ]] && have mysql && db_client -e "SELECT 1" "$(db_name auth)" >/dev/null 2>&1; then
+        db_ok=1
+    fi
+    check "$db_ok" "MySQL login as $DB_USER" "./trinity-cli db init"
+    local tdb=1
+    for t in "${TDB_FILES[@]}"; do [[ -f "$bin/$t" ]] || tdb=0; done
+    check "$tdb" "Forever database release in bin" "./trinity-cli db download"
+    if [[ $db_ok -eq 1 ]]; then
+        local tables
+        tables="$(db_client -N -e "SELECT COUNT(*) FROM information_schema.tables
+                                   WHERE table_schema='$(db_name world)'" 2>/dev/null || echo 0)"
+        check "$(yes_if test "${tables:-0}" -gt 0)" "world database imported" "./trinity-cli db update"
+    fi
+
+    step "Client data ($data)"
+    for d in dbc gt maps vmaps; do
+        check "$(yes_if test -d "$data/$d")" "$d" "./trinity-cli extract <client folder>"
+    done
+
+    step "Login"
+    check "$(yes_if has_hosts_entry)" "/etc/hosts entry for $LOGIN_HOST" "./trinity-cli hosts"
+
+    echo
+    if [[ $problems -eq 0 ]]; then
+        printf '%sAll set.%s Start with: ./trinity-cli start\n' "$C_G" "$C_0"
+    else
+        printf '%s%d thing(s) to do%s (in the order listed).\n' "$C_Y" "$problems" "$C_0"
+        return 1
+    fi
+}
+
+cmd_setup() {
+    local config_args=()
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --public) [[ $# -ge 2 ]] || die "--public needs the server's public IP"; config_args=(--public "$2"); shift ;;
+            --tools)  save_setting TOOLS 1 ;;
+            *) die "setup: unknown option $1" ;;
+        esac
+        shift
+    done
+
+    cmd_build
+    cmd_db_init
+    cmd_db_download
+    if [[ -f "$INSTALL_DIR/etc/worldserver.conf" && ${#config_args[@]} -eq 0 ]]; then
+        step "Writing the configs"
+        info "kept the existing configs in $INSTALL_DIR/etc (rewrite them with ./trinity-cli -y config)"
+    else
+        cmd_config "${config_args[@]}"
+    fi
+    if [[ -f "$INSTALL_DIR/bin/forever.cert.pem" ]]; then
+        step "Making the login certificate"
+        info "kept the existing certificate"
+    else
+        cmd_cert
+    fi
+    cmd_db_update
+
+    echo
+    step "Done. Next:"
+    info "1. Client data: ./trinity-cli configure --tools && ./trinity-cli build"
+    info "               ./trinity-cli extract \"/path/to/World of Warcraft\""
+    info "   (or copy dbc, gt, maps, vmaps, cameras from another PC into $INSTALL_DIR/data)"
+    info "2. Login name:  ./trinity-cli hosts"
+    info "3. Account:     ./trinity-cli account create you@example.com <password> 3"
+    info "4. Start:       ./trinity-cli start   (status, console, logs, stop)"
+    info "Check everything any time with: ./trinity-cli doctor"
+}
+
+# ---------------------------------------------------------------------------
+# start / stop / status: each server runs in its own screen session, its pid in $INSTALL_DIR/run
+# ---------------------------------------------------------------------------
+STOP_TIMEOUT="${STOP_TIMEOUT:-120}"
+
+# server_name <world|bnet|worldserver|bnetserver>
+server_name() {
+    case "$1" in
+        world|worldserver) echo worldserver ;;
+        bnet|bnetserver|auth) echo bnetserver ;;
+        *) die "unknown server '$1' (world or bnet)" ;;
+    esac
+}
+
+# servers_for <world|bnet|all|"">: the servers in start order (worldserver first, it creates the realm)
+servers_for() {
+    case "${1:-all}" in
+        all) echo worldserver bnetserver ;;
+        *)   server_name "$1" ;;
+    esac
+}
+
+session_of() { echo "$SESSION_PREFIX-$1"; }
+pidfile_of() { echo "$INSTALL_DIR/run/$1.pid"; }
+
+server_pid() {
+    local pf pid
+    pf="$(pidfile_of "$1")"
+    [[ -f "$pf" ]] || return 1
+    pid="$(cat "$pf")"
+    # alive, and still the server (not another program that got the pid after a crash)
+    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == "$1" ]] && echo "$pid"
+}
+
+start_server() {
+    local name="$1" bin="$INSTALL_DIR/bin" conf="$INSTALL_DIR/etc/$1.conf" session pid
+    session="$(session_of "$name")"
+    [[ -x "$bin/$name" || $DRY_RUN -eq 1 ]] || die "$bin/$name not found. Build first: ./trinity-cli build"
+    [[ -f "$conf" ]] || die "$conf not found. Write the configs first: ./trinity-cli config"
+    if [[ $name == bnetserver && ! ( -f "$bin/forever.cert.pem" && -f "$bin/forever.key.pem" ) ]]; then
+        warn "bnetserver needs the login certificate in $bin. Make it with: ./trinity-cli cert"
+        return 1
+    fi
+    if pid="$(server_pid "$name")"; then
+        info "$name is already running (pid $pid)"
+        return 0
+    fi
+    have screen || die "screen not found, run: ./trinity-cli deps"
+    if [[ $name == worldserver && ! -d "$INSTALL_DIR/data/maps" ]]; then
+        warn "no client data in $INSTALL_DIR/data: worldserver will stop after loading the databases."
+        warn "extract it with ./trinity-cli extract <client folder> (or copy dbc, gt, maps, vmaps, cameras there)"
+    fi
+
+    step "Starting $name (console: ./trinity-cli console ${name%server})"
+    local pf
+    pf="$(pidfile_of "$name")"
+    [[ $DRY_RUN -eq 1 ]] || mkdir -p "$INSTALL_DIR/run" "$INSTALL_DIR/logs"
+    # bash -c '... exec': the pid written is the server's own pid
+    # shellcheck disable=SC2016
+    run screen -dmS "$session" -L -Logfile "$INSTALL_DIR/logs/$name-console.log" \
+        bash -c 'cd "$1" && echo $$ > "$2" && exec ./"$3" -c "$4"' _ "$bin" "$pf" "$name" "$conf"
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+   (cd %s) ./%s -c %s\n' "$bin" "$name" "$conf"
+        return
+    fi
+    sleep 2
+    server_pid "$name" >/dev/null || die "$name stopped right away. See: ./trinity-cli logs ${name%server} (and $INSTALL_DIR/logs/$name-console.log)"
+}
+
+stop_server() {
+    local name="$1" pid session i
+    session="$(session_of "$name")"
+    if ! pid="$(server_pid "$name")"; then
+        info "$name is not running"
+        return 0
+    fi
+    step "Stopping $name (pid $pid)"
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ stop %s\n' "$pid"
+        return
+    fi
+    if [[ $name == worldserver ]]; then
+        # through its console, so it saves the players and shuts down cleanly
+        screen -S "$session" -p 0 -X stuff $'server shutdown 1\r' 2>/dev/null \
+            || kill -TERM "$pid"
+    else
+        kill -TERM "$pid"
+    fi
+    for ((i = 0; i < STOP_TIMEOUT; i++)); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+    done
+    if kill -0 "$pid" 2>/dev/null; then
+        warn "$name did not stop within ${STOP_TIMEOUT}s, killing it"
+        kill -KILL "$pid" 2>/dev/null || true
+    fi
+    rm -f "$(pidfile_of "$name")"
+    screen -S "$session" -X quit >/dev/null 2>&1 || true
+}
+
+cmd_start() {
+    local s rc=0
+    local servers
+    servers="$(servers_for "${1:-all}")"
+    for s in $servers; do start_server "$s" || rc=1; done
+    return $rc
+}
+
+cmd_stop() {
+    local s servers
+    servers="$(servers_for "${1:-all}")"
+    # stop in reverse start order
+    for s in $(echo "$servers" | tr ' ' '\n' | tac); do stop_server "$s"; done
+}
+
+cmd_restart() { cmd_stop "${1:-all}"; cmd_start "${1:-all}"; }
+
+cmd_status() {
+    local s pid
+    for s in worldserver bnetserver; do
+        if pid="$(server_pid "$s")"; then
+            printf '%-12s running (pid %s, screen %s)\n' "$s" "$pid" "$(session_of "$s")"
+        else
+            printf '%-12s stopped\n' "$s"
+        fi
+    done
+    if have ss; then
+        local ports
+        ports="$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ':(1119|8081|8085)$' | sort -u | tr '\n' ' ' || true)"
+        printf 'listening    %s\n' "${ports:-none of 1119, 8081, 8085}"
+    fi
+}
+
+cmd_console() {
+    local name
+    name="$(server_name "${1:-world}")"
+    server_pid "$name" >/dev/null || die "$name is not running (./trinity-cli start ${name%server})"
+    info "Leave the console with Ctrl+A then D (the server keeps running). Ctrl+C would stop it."
+    exec screen -r "$(session_of "$name")"
+}
+
+cmd_logs() {
+    local file
+    case "${1:-world}" in
+        world|worldserver) file=Server.log ;;
+        bnet|bnetserver)   file=Bnet.log ;;
+        db|sql)            file=DBErrors.log ;;
+        *) die "logs: world, bnet or db" ;;
+    esac
+    [[ -f "$INSTALL_DIR/logs/$file" ]] || die "$INSTALL_DIR/logs/$file does not exist yet"
+    exec tail -n 100 -F "$INSTALL_DIR/logs/$file"
+}
+
+# ---------------------------------------------------------------------------
+# help / settings / dispatch
+# ---------------------------------------------------------------------------
+cmd_help() {
+    cat <<EOF
+${C_B}trinity-cli${C_0} - build, set up and run a ForeverCore server (Linux)
+
+${C_B}Usage:${C_0} ./trinity-cli [--dry-run] [-y] <command> [options]
+
+${C_B}First time${C_0}
+  deps                     install the build tools, libraries, MySQL and screen (apt, needs sudo)
+  setup [--public IP]      configure, build, install, databases, configs and certificate in one go
+
+${C_B}Build${C_0}
+  configure [options]      run cmake. Options are saved for later runs:
+                             --release | --debug | --relwithdebinfo (default)
+                             --tools | --no-tools (map extractors, default off)
+                             -DNAME=VALUE (any extra cmake option)
+  build [target...]        compile and install into the server folder (only the named targets: no install)
+  update                   git pull, then build and install
+  clean                    delete the build folder
+
+${C_B}Server${C_0}
+  start [world|bnet|all]   start in the background (screen sessions), default all
+  stop [world|bnet|all]    stop cleanly (worldserver saves first)
+  restart [world|bnet|all]
+  status                   what runs, and the ports
+  console [world|bnet]     attach to the server console (leave with Ctrl+A then D)
+  logs [world|bnet|db]     follow a log file
+
+${C_B}Setup steps (setup runs these)${C_0}
+  db init                  create the MySQL user and the four databases
+  db download              get the Forever database release into the server's bin folder
+  db update                import / update all databases, then exit (worldserver -u)
+  db shell [auth|world|characters|hotfixes]
+  db realm                 point the realm at the public address (setup does it; needed after config --public)
+  config [--public IP]     write bnetserver.conf and worldserver.conf from the .dist files
+  cert                     make a root CA and the login certificate for trinity.actual.battle.net
+  extract [--mmaps] <client folder>
+                           extract dbc, maps and vmaps from the game client (needs a --tools build);
+                           --mmaps also makes the movement maps (takes hours)
+  hosts [IP]               add "IP trinity.actual.battle.net" to /etc/hosts (needs sudo)
+  account create <email> <password> [gm level 0-3]
+
+${C_B}Other${C_0}
+  doctor                   check the setup and say what is missing
+  settings                 show the settings (stored in $TC_CONFIG)
+  help
+
+${C_B}Options${C_0}
+  --dry-run   print the commands instead of running them
+  -y          answer yes to every question
+
+Every setting can also be given as an environment variable, e.g. INSTALL_DIR=/srv/forever ./trinity-cli build
+EOF
+}
+
+cmd_settings() {
+    local k v
+    printf 'settings file: %s\n' "$TC_CONFIG"
+    for k in "${SETTING_KEYS[@]}"; do
+        v="${!k}"
+        [[ $k == DB_PASS && -n "$v" ]] && v="(set)"
+        printf '  %-15s %s\n' "$k" "$v"
+    done
+    printf '  %-15s %s (computed)\n' "jobs" "$(jobs_count)"
+}
+
+main() {
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --dry-run) DRY_RUN=1 ;;
+            -y|--yes)  ASSUME_YES=1 ;;
+            *) break ;;
+        esac
+        shift
+    done
+
+    local cmd="${1:-help}" k
+    [[ $# -gt 0 ]] && shift
+    # Folders and the database login from the environment are kept for the next runs (JOBS etc. are one-off)
+    if [[ $cmd != help && $cmd != -h && $cmd != --help && $cmd != settings ]]; then
+        for k in BUILD_DIR INSTALL_DIR DB_HOST DB_PORT DB_USER DB_PASS DB_PREFIX MYSQL_ADMIN; do
+            [[ -n "${ENV_SET[$k]+x}" ]] && save_setting "$k" "${ENV_SET[$k]}"
+        done
+    fi
+    case "$cmd" in
+        configure)        cmd_configure "$@" ;;
+        build)            cmd_build "$@" ;;
+        update)           cmd_update ;;
+        clean)            cmd_clean ;;
+        config)           cmd_config "$@" ;;
+        start)            cmd_start "$@" ;;
+        stop)             cmd_stop "$@" ;;
+        restart)          cmd_restart "$@" ;;
+        status)           cmd_status ;;
+        console|attach)   cmd_console "$@" ;;
+        logs|log)         cmd_logs "$@" ;;
+        db)               cmd_db "$@" ;;
+        cert)             cmd_cert ;;
+        hosts)            cmd_hosts "$@" ;;
+        account)          cmd_account "$@" ;;
+        extract)          cmd_extract "$@" ;;
+        deps)             cmd_deps ;;
+        doctor)           cmd_doctor ;;
+        setup)            cmd_setup "$@" ;;
+        settings)         cmd_settings ;;
+        help|-h|--help)   cmd_help ;;
+        *) printf 'unknown command: %s\n\n' "$cmd" >&2; cmd_help >&2; exit 2 ;;
+    esac
+}
+
+main "$@"

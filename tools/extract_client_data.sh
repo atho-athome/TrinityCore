@@ -17,6 +17,7 @@
 #       --client-path "/path/to/_retail_" \
 #       --output-path "/path/to/build/bin" \
 #       [--maps-only] \
+#       [--skip-mmaps] \
 #       [--threads N] \
 #       [--locale enUS]
 
@@ -25,6 +26,7 @@ set -euo pipefail
 CLIENT_PATH=""
 OUTPUT_PATH=""
 MAPS_ONLY=0
+SKIP_MMAPS=0
 THREADS=0
 LOCALE="enUS"
 
@@ -43,6 +45,7 @@ while [[ $# -gt 0 ]]; do
         --client-path) CLIENT_PATH="$2"; shift 2 ;;
         --output-path) OUTPUT_PATH="$2"; shift 2 ;;
         --maps-only)   MAPS_ONLY=1; shift ;;
+        --skip-mmaps)  SKIP_MMAPS=1; shift ;;
         --threads)     THREADS="$2"; shift 2 ;;
         --locale)      LOCALE="$2"; shift 2 ;;
         -h|--help)     usage ;;
@@ -94,7 +97,8 @@ OUTPUT_PATH="$(cd "$OUTPUT_PATH" && pwd)"
 
 required=(mapextractor)
 if [[ $MAPS_ONLY -eq 0 ]]; then
-    required+=(vmap4extractor vmap4assembler mmaps_generator)
+    required+=(vmap4extractor vmap4assembler)
+    [[ $SKIP_MMAPS -eq 1 ]] || required+=(mmaps_generator)
 fi
 for bin in "${required[@]}"; do
     if [[ ! -x "$OUTPUT_PATH/$bin" ]]; then
@@ -147,6 +151,13 @@ asm_args=(Buildings vmaps)
 [[ $THREADS -gt 0 ]] && asm_args+=(--threads "$THREADS")
 ./vmap4assembler "${asm_args[@]}" \
     || die "vmap4assembler failed (exit $?)."
+
+if [[ $SKIP_MMAPS -eq 1 ]]; then
+    step "Skipping mmaps_generator (--skip-mmaps; the server runs without movement maps)"
+    summary "$OUTPUT_PATH" dbc maps cameras gt vmaps
+    printf '\nDONE (without mmaps).\n'
+    exit 0
+fi
 
 # --- Step 4: mmaps_generator -----------------------------------------------
 step "Step 4/4: mmaps_generator (dbc+maps+vmaps -> mmaps/)"

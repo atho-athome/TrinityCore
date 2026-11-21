@@ -67,10 +67,67 @@ These follow Forever's own changes and are on by default:
 
 All `Rate.*` settings are 1, and the auction house bot is off.
 
-## Build
+## Run your own server
 
-You need a C++20 compiler, CMake, MySQL 8, Boost and OpenSSL (versions: TrinityCore's
-[install guide](https://trinitycore.info/install)).
+On Linux (Ubuntu/Debian, tested on 24.04) one script does everything: `trinity-cli`.
+
+```
+git clone -b forever https://github.com/Karrz1/TrinityCore.git ForeverCore
+cd ForeverCore
+./trinity-cli deps        # compiler, libraries, MySQL, screen (apt, asks for sudo)
+./trinity-cli setup       # build, databases, configs, login certificate
+```
+
+`setup` takes a while (the first build is the long part: about 50 minutes on 2 cores). It ends with the
+remaining steps:
+
+```
+./trinity-cli configure --tools && ./trinity-cli build    # the map extractors
+./trinity-cli extract "/path/to/World of Warcraft"       # dbc, maps, vmaps from your client
+./trinity-cli hosts                                      # 127.0.0.1 trinity.actual.battle.net
+./trinity-cli account create you@example.com secret 3    # 3 = GM
+./trinity-cli start
+```
+
+Already have the client data on another PC? Copy `dbc`, `gt`, `maps`, `vmaps` and `cameras` into `server/data`
+instead of extracting. `./trinity-cli doctor` shows what is still missing, with the command that fixes it.
+
+### Everyday commands
+
+| Command | What it does |
+|---|---|
+| `./trinity-cli start` / `stop` / `restart` | both servers (or add `world` / `bnet`), in the background |
+| `./trinity-cli status` | what runs, and on which ports |
+| `./trinity-cli console` | the worldserver console (leave with `Ctrl+A` then `D`; the server keeps running) |
+| `./trinity-cli logs` / `logs bnet` / `logs db` | follow a log |
+| `./trinity-cli update` | `git pull`, build, install. Database changes are applied on the next start |
+| `./trinity-cli build worldserver` | compile only that target (no install) |
+| `./trinity-cli db shell world` | MySQL prompt on a database |
+| `./trinity-cli settings` | folders, build type, database login |
+| `./trinity-cli help` | everything else |
+
+Everything lives in the clone: the build in `build/`, the server in `server/` (`bin`, `etc`, `data`, `logs`,
+`certs`), the settings in `.trinity-cli.conf`. Change a folder with an environment variable, e.g.
+`INSTALL_DIR=/srv/forever ./trinity-cli setup`, and it is remembered. `--dry-run` before any command shows what it
+would run.
+
+### Letting other people play
+
+```
+./trinity-cli setup --public 203.0.113.7    # or later: ./trinity-cli -y config --public 203.0.113.7 && ./trinity-cli db realm
+./trinity-cli hosts 203.0.113.7
+```
+
+Then open TCP 1119, 8081 and 8085 in the firewall (never 3306), and give every player
+`server/certs/forever_root_ca.crt` to import as a trusted root certificate plus the hosts line
+`203.0.113.7 trinity.actual.battle.net`. Never hand out `forever_root_ca.key`. Details:
+[doc/ForeverSetup.md](doc/ForeverSetup.md#hosting-for-other-players), a full cloud server walkthrough:
+[doc/LinuxServerSetup.md](doc/LinuxServerSetup.md).
+
+### Windows, macOS, or by hand
+
+You need a C++20 compiler, CMake 3.24+, MySQL 8, Boost 1.78+ and OpenSSL 3 (TrinityCore's
+[install guide](https://trinitycore.info/install)), then:
 
 ```
 git clone -b forever https://github.com/Karrz1/TrinityCore.git ForeverCore
@@ -78,9 +135,8 @@ cmake -S ForeverCore -B build -DSERVERS=1 -DSCRIPTS=static -DTOOLS=1
 cmake --build build --config RelWithDebInfo
 ```
 
-Then follow [doc/ForeverSetup.md](doc/ForeverSetup.md): the database release, the config lines the client needs, map
-extraction, the login certificate, and how to let other people play. For a Linux server see
-[doc/LinuxServerSetup.md](doc/LinuxServerSetup.md).
+[doc/ForeverSetup.md](doc/ForeverSetup.md) has the rest: the database release, the config lines the client needs,
+map extraction and the login certificate.
 
 ## Bots
 
@@ -91,6 +147,8 @@ git clone -b forever-bots https://github.com/Karrz1/TrinityCore.git ForeverCore-
 cmake -S ForeverCore-bots -B build -DSERVERS=1 -DSCRIPTS=static -DBUILD_PLAYERBOT_V2=1
 cmake --build build --config RelWithDebInfo --target worldserver
 ```
+
+Once that branch has `trinity-cli`: `./trinity-cli configure -DBUILD_PLAYERBOT_V2=1`, then `./trinity-cli setup`.
 
 Turn them on in `playerbot.conf` (`Playerbot.Enable`, `Playerbot.World.Enable`). World PvP bots and the bot chat
 program are off by default. Database setup for the bots: `src/modules/PlayerbotV2/INSTALL.md` on that branch.

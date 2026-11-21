@@ -8,6 +8,26 @@ Linux guide once the first full run works, and a Windows guide follows from it.
 Test machine: DigitalOcean `s-2vcpu-4gb-amd` (2 vCPU, 4 GB RAM, 80 GB disk), Ubuntu 24.04.5 LTS,
 branch `forever` at `669c8de4ec`.
 
+## The short way: trinity-cli
+
+Steps 4 and 6 to 11 below are automated by `./trinity-cli` in the source folder (README, "Run your own
+server"). The manual steps stay here as the record of what it does and why:
+
+| Step | trinity-cli |
+|---|---|
+| 4. Packages | `./trinity-cli deps` |
+| 6. Configure and build | `./trinity-cli build` (one job per core, at most one per 2 GB RAM; `JOBS=2` overrides) |
+| 7. Game data | `./trinity-cli configure --tools && ./trinity-cli build`, `./trinity-cli extract <client folder>` |
+| 8. Databases | `./trinity-cli db init`, `./trinity-cli db download` |
+| 9. Configs, certificate | `./trinity-cli config --public SERVER_IP`, `./trinity-cli cert`, `./trinity-cli hosts SERVER_IP` |
+| 10. First start | `./trinity-cli db update`, `./trinity-cli start`, `./trinity-cli status` |
+| 11. Account | `./trinity-cli account create EMAIL PASSWORD 3` (the hosts line and certificate on the client PC stay manual) |
+
+`./trinity-cli setup --public SERVER_IP` runs 6, 8, 9 and 10 in one go. Still manual: SSH, swap and the source
+(steps 1, 3 and 5) and the firewall. `db init` creates the databases empty, so the first start asks no questions
+(Finding 7). The servers run in screen sessions (`./trinity-cli console` attaches); a screen of your own (step 2)
+still helps for the long first build over SSH.
+
 ## 1. SSH access
 
 A password login works for a person, but a key is needed for scripted work. On the Windows PC

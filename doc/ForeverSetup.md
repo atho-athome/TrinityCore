@@ -13,6 +13,10 @@ Linux (Ubuntu 24.04) setup, tested on a fresh cloud server, is in [LinuxServerSe
 
 ## Building from source
 
+**On Linux, `./trinity-cli` does all of this** (README, "Run your own server"): `./trinity-cli deps`, then
+`./trinity-cli setup` builds, creates the databases, imports the release, writes both configs with the lines below and
+makes the certificate. The rest of this section is the manual way (Windows, macOS, or to see what the script does).
+
 Build the core as usual (TrinityCore's [install guide](https://trinitycore.info/install) lists the tools and libraries for Windows, Linux and macOS), then:
 
 **1. Databases.** Download the Forever database release

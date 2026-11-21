@@ -63,6 +63,8 @@ phase7a-compile-log.txt
 # WoW Forever deployment folders (the PC keeps them next to the clone; never commit them)
 /server/
 /server-bot/
+# trinity-cli settings (holds the database password)
+/.trinity-cli.conf
 /backups/
 /secrets/
 /mysql-data/
