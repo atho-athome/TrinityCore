@@ -89,6 +89,7 @@
 #include "QuestMgr.h"
 #include "QuestPools.h"
 #include "RealmList.h"
+#include "Ruleset.h"
 #include "ScenarioMgr.h"
 #include "ScriptMgr.h"
 #include "ScriptReloadMgr.h"
@@ -113,6 +114,7 @@
 #include "WorldStateMgr.h"
 #include "WorldTickStats.h"
 #include <zlib.h>
+#include <fmt/ranges.h>
 #include <filesystem>
 #include <thread>
 
@@ -1372,6 +1374,18 @@ bool World::SetInitialWorldSettings()
 
     ///- Initialize config settings
     LoadConfigSettings();
+
+    ///- Pick the game rules variant before any game data is loaded (not reloadable: the formulas must not change while maps run)
+    {
+        std::string const rulesetName = sConfigMgr->GetStringDefault("Game.Ruleset", std::string(Trinity::Rules::ForeverRulesetName));
+        if (!Trinity::Rules::SelectRuleset(rulesetName))
+        {
+            TC_LOG_ERROR("server.loading", "Game.Ruleset: unknown ruleset '{}' (known: {}), using '{}'.", rulesetName,
+                fmt::join(Trinity::Rules::GetRulesetNames(), ", "), Trinity::Rules::ForeverRulesetName);
+            Trinity::Rules::SelectRuleset(Trinity::Rules::ForeverRulesetName);
+        }
+        TC_LOG_INFO("server.loading", "Game rules: {}", sRuleset.GetName());
+    }
 
     ///- Initialize Allowed Security Level
     LoadDBAllowedSecurityLevel();

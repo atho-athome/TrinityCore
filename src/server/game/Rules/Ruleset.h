@@ -1,0 +1,86 @@
+/*
+ * This file is part of the TrinityCore Project. See AUTHORS file for Copyright information
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#ifndef TRINITYCORE_RULESET_H
+#define TRINITYCORE_RULESET_H
+
+#include "Define.h"
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/// Game rules that differ between game variants (forever = Classic 1.60 rules, retail = upstream TrinityCore rules).
+///
+/// A ruleset is a set of rule groups (combat table, player stats, ...). Each group is an interface in this folder with one
+/// implementation per variant in Rules/<Variant>/. Core code asks the active ruleset (sRuleset) instead of hard-coding one
+/// variant's formula, so the other variant's code stays next to it and a server picks its variant with Game.Ruleset.
+///
+/// The active ruleset is chosen once at startup, before any game data is loaded, and never changes while the world runs,
+/// so it can be read from every map thread without locking. Until then (and in unit tests) it is "forever".
+namespace Trinity::Rules
+{
+    class CombatRules;
+    class StatRules;
+
+    class TC_GAME_API Ruleset
+    {
+    public:
+        Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats);
+        ~Ruleset();
+
+        Ruleset(Ruleset const&) = delete;
+        Ruleset& operator=(Ruleset const&) = delete;
+
+        std::string_view GetName() const { return _name; }
+
+        /// melee/spell attack table, avoidance, rage, armor
+        CombatRules const& Combat() const { return *_combat; }
+        /// player stats derived from attributes: crit, dodge, regen, attack power, health/mana from stats
+        StatRules const& Stats() const { return *_stats; }
+
+    private:
+        std::string _name;
+        std::unique_ptr<CombatRules> _combat;
+        std::unique_ptr<StatRules> _stats;
+    };
+
+    using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;
+
+    /// Built-in rulesets
+    inline constexpr std::string_view ForeverRulesetName = "forever";
+    inline constexpr std::string_view RetailRulesetName = "retail";
+
+    /// Adds a ruleset that Game.Ruleset can name (a module can add its own variant, or one that reuses some built-in groups).
+    /// Returns false if the name is taken. Must happen before SelectRuleset.
+    TC_GAME_API bool RegisterRuleset(std::string name, RulesetFactory factory);
+
+    /// Names of all registered rulesets, sorted
+    TC_GAME_API std::vector<std::string> GetRulesetNames();
+
+    /// Makes the named ruleset active. Returns false (and keeps the current one) if no ruleset has that name.
+    /// Only call this while no map is updating (startup, tests).
+    TC_GAME_API bool SelectRuleset(std::string_view name);
+
+    /// The active ruleset
+    TC_GAME_API Ruleset const& GetRuleset();
+}
+
+#define sRuleset (Trinity::Rules::GetRuleset())
+
+#endif // TRINITYCORE_RULESET_H

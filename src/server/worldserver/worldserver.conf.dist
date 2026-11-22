@@ -5287,6 +5287,15 @@ Classic.CreatureHealth.RaiseFromLevel = 20
 Classic.CreatureHealth.RaiseAt60Pct = 20
 Classic.CreatureHealth.Raids = 0
 
+#    Game.Ruleset
+#        Description: Game rules variant: the formulas for the attack table, avoidance, rage, armor and player stats.
+#                     Only the rule groups moved into src/server/game/Rules switch with it so far; everything else stays
+#                     Classic. Needs a restart.
+#        Default:     "forever" - (Classic 1.60 rules)
+#                     "retail"  - (upstream TrinityCore rules)
+
+Game.Ruleset = "forever"
+
 #    Forever.VanillaAoE
 #        Description: Puts the two AoE spells WoW Forever reworked back to vanilla 1.12.
 #                     Consecration: every enemy in it takes the vanilla damage each second (rank 1: 64 over 8 sec, rank 5:
