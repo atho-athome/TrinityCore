@@ -15313,6 +15313,7 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
 
     GossipOptionNpc gossipOptionNpc = item->OptionNpc;
     Optional<int32> const optionSpellId = item->SpellID; // read now: an ActionMenuID below rebuilds the menu that holds item
+    uint32 const optionOrderIndex = item->OrderIndex;    // read now, for the same reason
     ObjectGuid guid = source->GetGUID();
 
     if (source->GetTypeId() == TYPEID_GAMEOBJECT)
@@ -15358,6 +15359,24 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
             {
                 PlayerTalkClass->SendCloseGossip();
                 UntrainClassicPet(cost);
+            }
+            else if (GossipMenuItemsAddon const* addon = sObjectMgr->GetGossipMenuItemAddon(menuId, optionOrderIndex))
+            {
+                switch (addon->DefaultAction)
+                {
+                    case GossipOptionDefaultAction::PlayerCastSpellOnThemselves:
+                        if (optionSpellId)
+                            CastSpell(this, *optionSpellId, TRIGGERED_IGNORE_CAST_TIME);
+                        break;
+                    case GossipOptionDefaultAction::NpcCastsSpell:
+                        if (optionSpellId)
+                            if (Creature* creature = Object::ToCreature(source))
+                                creature->CastSpell(this, *optionSpellId, TRIGGERED_IGNORE_CAST_TIME);
+                        break;
+                    default:
+                        break;
+                }
+                PlayerTalkClass->SendCloseGossip();
             }
             else if (optionSpellId)
             {

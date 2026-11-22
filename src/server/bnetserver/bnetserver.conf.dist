@@ -79,12 +79,34 @@ BattlenetPort = 1119
 #                     an @ are used as typed. Leave empty ("") to turn this off.
 #        Default:     "local"
 #
+#    LoginREST.Registration.Enable
+#        Description: Lets launchers create accounts (POST /bnetserver/register/): a battle.net account with its first
+#                     game account, as ".bnetaccount create" does. A name without "@" gets the DefaultAccountDomain.
+#        Default:     0 - (Off)
+#                     1 - (On)
+#
+#    LoginREST.Registration.PerIpPerHour
+#        Description: Sign-ups allowed from one address within an hour. 0 = no limit.
+#        Default:     3
+#
+#    LoginREST.Registration.MinPasswordLength
+#        Description: Shortest password accepted (at least 4).
+#        Default:     8
+#
+#    LoginREST.Registration.InviteCode
+#        Description: When set, a sign-up needs this code (players get it from the operator). Empty = no code.
+#        Default:     ""
+#
 
 LoginREST.Port = 8081
 LoginREST.ExternalAddress=127.0.0.1
 LoginREST.LocalAddress=127.0.0.1
 LoginREST.TicketDuration=3600
 LoginREST.DefaultAccountDomain = "local"
+LoginREST.Registration.Enable = 0
+LoginREST.Registration.PerIpPerHour = 3
+LoginREST.Registration.MinPasswordLength = 8
+LoginREST.Registration.InviteCode = ""
 
 #
 #    Realm.AlsoAcceptBuilds
