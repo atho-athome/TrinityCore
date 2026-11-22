@@ -19,6 +19,11 @@
 #define TRINITYCORE_STAT_RULES_H
 
 #include "Define.h"
+#include "Optional.h"
+
+class Player;
+struct SpellShapeshiftFormEntry;
+enum WeaponAttackType : uint8;
 
 namespace Trinity::Rules
 {
@@ -29,6 +34,66 @@ namespace Trinity::Rules
     {
     public:
         virtual ~StatRules() = default;
+
+        // Armor
+
+        /// armor from attributes, added to the base armor (before SPELL_AURA_MOD_ARMOR_PCT_FROM_STAT)
+        virtual float ArmorFromStats(Player const& player) const = 0;
+        /// total armor from the base armor: adds the bonus armor (UNIT_MOD_ARMOR TOTAL_VALUE) and applies TOTAL_PCT and form armor multipliers
+        virtual float TotalArmor(Player const& player, float baseArmor) const = 0;
+
+        // Health and mana
+
+        /// max health from stamina
+        virtual float HealthFromStamina(Player const& player) const = 0;
+        /// max mana from intellect
+        virtual float ManaFromIntellect(Player const& player) const = 0;
+
+        // Crit and avoidance (percent)
+
+        /// melee/ranged crit chance before auras and rating (class base and agility)
+        virtual float BaseMeleeCritPct(Player const& player) const = 0;
+        /// spell crit chance before auras and rating (class base and intellect)
+        virtual float BaseSpellCritPct(Player const& player) const = 0;
+        /// dodge from agility, split into the part subject to diminishing returns and the part that is not (both start at 0)
+        virtual void DodgeFromAgility(Player const& player, float& diminishing, float& nondiminishing) const = 0;
+        /// base dodge chance of the class, added to the non-diminishing dodge
+        virtual float BaseDodgePct(Player const& player) const = 0;
+        /// dodge/parry/block from defense skill above or below the level maximum
+        virtual float DefenseSkillAvoidanceBonus(Player const& player) const = 0;
+
+        // Hit and expertise (percent)
+
+        /// innate melee (BASE_ATTACK, OFF_ATTACK) or ranged (RANGED_ATTACK) hit chance before rating
+        virtual float InnateHitChance(Player const& player, WeaponAttackType attType) const = 0;
+        /// innate spell hit chance before auras and rating
+        virtual float InnateSpellHitChance(Player const& player) const = 0;
+        /// innate expertise: dodge and parry chance taken off the target's
+        virtual float BaseExpertise(Player const& player) const = 0;
+
+        // Attack power and weapon damage
+
+        /// attack power from level and attributes (melee or ranged), before SPELL_AURA_598 and attack power auras
+        virtual float BaseAttackPower(Player const& player, bool ranged) const = 0;
+        /// attack power per 1 weapon damage per second
+        virtual float AttackPowerPerDps(Player const& player) const = 0;
+        /// damage per second of the ammo the attack uses, added to the weapon's damage times its speed (0: no ammo)
+        virtual float AmmoDamagePerSecond(Player const& player, WeaponAttackType attType) const = 0;
+        /// weapon damage range while in a form with its own swing time (CombatRoundTime, druid feral forms); minDamage/maxDamage hold the weapon's range
+        virtual void FormWeaponDamage(Player const& player, SpellShapeshiftFormEntry const& form, float attackPowerMod, float& minDamage, float& maxDamage) const = 0;
+
+        // Regeneration
+
+        /// health per regen tick before Rate.Health and auras (inCombat: only with SPELL_AURA_MOD_REGEN_DURING_COMBAT)
+        virtual float HealthRegenPerTick(Player const& player, bool inCombat) const = 0;
+        /// mana per second: regen and regenInterrupted come in holding the power type's RegenPeace/RegenCombat
+        virtual void ManaRegen(Player const& player, float& regen, float& regenInterrupted) const = 0;
+        /// whether SPELL_AURA_MOD_POWER_REGEN_PERCENT on mana also multiplies the flat mana regen (MP5)
+        virtual bool ManaRegenPctScalesFlatRegen(Player const& player) const = 0;
+        /// whether mana regen runs at its interrupted rate now; unset: the power type's own interrupt rule (UseRegenInterrupt, combat) applies
+        virtual Optional<bool> IsManaRegenInterrupted(Player const& player) const = 0;
+        /// whether combo points can regenerate from the power type's regen
+        virtual bool RegeneratesComboPoints(Player const& player) const = 0;
     };
 }
 

@@ -1942,6 +1942,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void RegenerateAll();
         void Regenerate(Powers power);
         void InterruptPowerRegen(Powers power);
+        // when mana was last paid for a spell (Classic 1.60 five second rule)
+        TimePoint GetManaSpentTimestamp() const { return m_manaSpentTimestamp; }
         void RegenerateHealth();
         void setRegenTimerCount(uint32 time) {m_regenTimerCount = time;}
         void setWeaponChangeTimer(uint32 time) {m_weaponChangeTimer = time;}
@@ -2250,7 +2252,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void UpdateDefenseSkill();
 
         float GetHealthBonusFromStamina() const;
-        float GetManaBonusFromIntellect() const;
         Stats GetPrimaryStat() const;
 
         bool UpdateStats(Stats stat) override;
@@ -2283,12 +2284,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
 
         void RecalculateRating(CombatRating cr) { ApplyRatingMod(cr, 0, true);}
         void GetDodgeFromAgility(float &diminishing, float &nondiminishing) const;
-        float GetMeleeCritFromAgility() const;
-        float GetSpellCritFromIntellect() const;
-        float OCTRegenMPPerSpirit() const;
-        float OCTRegenHPPerSpirit() const;
-        float GetClassicDefenseSkillBonus() const;
-        float GetClassicBaseCritAndDodge() const;
         float GetRatingMultiplier(CombatRating cr) const;
         float GetRatingBonusValue(CombatRating cr) const;
         float ApplyRatingDiminishing(CombatRating cr, float bonusValue) const;
@@ -2307,6 +2302,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         int32 GetClassicSpellHealingDoneBonus() const { return m_classicSpellHealingDone; }
         int32 GetClassicSpellDamageDoneBonus() const { return m_classicSpellDamageDone; }
         uint32 GetClassicShieldBlockValue() const override;
+        // armor of the equipped items (base and ITEM_MOD_EXTRA_ARMOR), part of UNIT_MOD_ARMOR TOTAL_VALUE
+        float GetClassicItemArmor() const { return m_classicItemArmor; }
 
         bool CanApplyResilience() const override { return true; }
 

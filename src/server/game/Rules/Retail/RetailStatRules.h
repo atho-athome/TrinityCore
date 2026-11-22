@@ -26,6 +26,32 @@ namespace Trinity::Rules
     class TC_GAME_API RetailStatRules : public StatRules
     {
     public:
+        float ArmorFromStats(Player const& player) const override;
+        float TotalArmor(Player const& player, float baseArmor) const override;
+
+        float HealthFromStamina(Player const& player) const override;
+        float ManaFromIntellect(Player const& player) const override;
+
+        float BaseMeleeCritPct(Player const& player) const override;
+        float BaseSpellCritPct(Player const& player) const override;
+        void DodgeFromAgility(Player const& player, float& diminishing, float& nondiminishing) const override;
+        float BaseDodgePct(Player const& player) const override;
+        float DefenseSkillAvoidanceBonus(Player const& player) const override;
+
+        float InnateHitChance(Player const& player, WeaponAttackType attType) const override;
+        float InnateSpellHitChance(Player const& player) const override;
+        float BaseExpertise(Player const& player) const override;
+
+        float BaseAttackPower(Player const& player, bool ranged) const override;
+        float AttackPowerPerDps(Player const& player) const override;
+        float AmmoDamagePerSecond(Player const& player, WeaponAttackType attType) const override;
+        void FormWeaponDamage(Player const& player, SpellShapeshiftFormEntry const& form, float attackPowerMod, float& minDamage, float& maxDamage) const override;
+
+        float HealthRegenPerTick(Player const& player, bool inCombat) const override;
+        void ManaRegen(Player const& player, float& regen, float& regenInterrupted) const override;
+        bool ManaRegenPctScalesFlatRegen(Player const& player) const override;
+        Optional<bool> IsManaRegenInterrupted(Player const& player) const override;
+        bool RegeneratesComboPoints(Player const& player) const override;
     };
 }
 

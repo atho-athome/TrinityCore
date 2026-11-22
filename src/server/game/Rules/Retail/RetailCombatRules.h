@@ -26,6 +26,26 @@ namespace Trinity::Rules
     class TC_GAME_API RetailCombatRules : public CombatRules
     {
     public:
+        float CreatureDodgeChance(Unit const& attacker, Unit const& victim) const override;
+        float CreatureParryChance(Unit const& attacker, Unit const& victim) const override;
+        float CreatureBlockChance(Unit const& attacker, Unit const& victim) const override;
+        float AdjustDodgeChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType, float chance) const override;
+        float AdjustParryChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType, float chance) const override;
+        float AdjustBlockChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType, float chance) const override;
+        float AdjustCritChanceAgainst(Unit const& attacker, Unit const& victim, WeaponAttackType attType, float chance) const override;
+        float GetMeleeMissChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType, SpellInfo const* spellInfo) const override;
+
+        int32 GlancingChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType) const override;
+        int32 CrushingChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType) const override;
+
+        uint32 CalcMeleeBlockedAmount(Unit const& attacker, Unit const& victim, uint32 damage) const override;
+        uint32 CalcSpellBlockedAmount(Unit const& attacker, Unit const& victim, int32 damage) const override;
+        bool BlockReducesMagicSpellDamage() const override;
+        float GlancingDamageMultiplier(Unit const& attacker, Unit const& victim, WeaponAttackType attType) const override;
+        uint32 ArmorReducedDamage(Unit const* attacker, uint32 damage, float armor, uint8 attackerLevel) const override;
+
+        void OnMeleeSwingRage(Unit& attacker, CalcDamageInfo& damageInfo) const override;
+        void OnDamageTakenRage(Unit& victim, uint32 damageTaken) const override;
     };
 }
 

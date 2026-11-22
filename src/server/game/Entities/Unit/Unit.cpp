@@ -16,8 +16,6 @@
  */
 
 #include "Unit.h"
-#include "ClassicRage.h"
-#include "ClassicArmor.h"
 #include "ClassicAutoShot.h"
 #include "ClassicDaze.h"
 #include "ClassicLegacyPerks.h"
@@ -36,6 +34,7 @@
 #include "ChatTextBuilder.h"
 #include "CombatLogPackets.h"
 #include "CombatPackets.h"
+#include "CombatRules.h"
 #include "Common.h"
 #include "ConditionMgr.h"
 #include "Containers.h"
@@ -79,6 +78,7 @@
 #include "PlayerAI.h"
 #include "QuestDef.h"
 #include "RecentAllies.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "ScheduledChangeAI.h"
 #include "ClassicRounding.h"
@@ -875,11 +875,6 @@ bool Unit::HasBreakableByDamageCrowdControlAura(Unit const* excludeCasterChannel
     return effects;
 }
 
-// Running totals of the rage a melee hit rewarded (the damage it was computed from and the power gained, in tenths of rage), read by the damage
-// parity run to log rage per hit against the formula.
-TC_GAME_API std::atomic<uint64> g_classicRageHitDamage(0);
-TC_GAME_API std::atomic<uint64> g_classicRageHitGained(0);
-
 /*static*/ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage const* cleanDamage, DamageEffectType damagetype, SpellSchoolMask damageSchoolMask, SpellInfo const* spellProto, bool durabilityLoss)
 {
     uint32 damageDone = damage;
@@ -977,9 +972,9 @@ TC_GAME_API std::atomic<uint64> g_classicRageHitGained(0);
     if (!damageDone)
         return 0;
 
-    // Classic 1.60 (vanilla): rage from damage taken
+    // rage from damage taken
     if (attacker && attacker != victim && damagetype != NODAMAGE && damageTaken && victim->GetTypeId() == TYPEID_PLAYER && victim->GetPowerType() == POWER_RAGE)
-        victim->RewardClassicRage(float(damageTaken), false);
+        sRuleset.Combat().OnDamageTakenRage(*victim, damageTaken);
 
     uint32 health = victim->GetHealth();
 
@@ -1274,18 +1269,9 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, int32 dama
 
     SpellSchoolMask damageSchoolMask = SpellSchoolMask(damageInfo->schoolMask);
 
-    // Classic 1.60 (vanilla): a blocked spell loses the flat shield block value like a melee hit (retail: a share of the damage;
-    // Player::GetBlockPercent gave a fraction that truncated to 0, so players blocked nothing)
     auto applyBlock = [&]()
     {
-        float value = float(victim->GetClassicShieldBlockValue());
-        if (victim->IsBlockCritical())
-        {
-            value *= 2; // double blocked amount if block is critical
-            value *= GetTotalAuraMultiplier(SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT);
-        }
-
-        damageInfo->blocked = uint32(value);
+        damageInfo->blocked = sRuleset.Combat().CalcSpellBlockedAmount(*this, *victim, damage);
         if (damage <= int32(damageInfo->blocked))
         {
             damageInfo->blocked = uint32(damage);
@@ -1345,7 +1331,7 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, int32 dama
                 }
 
                 // a spell block (SPELL_AURA_ALLOW_BLOCKING_SPELLS, WorldObject::MagicSpellHitResult)
-                if (blocked)
+                if (blocked && sRuleset.Combat().BlockReducesMagicSpellDamage())
                     applyBlock();
 
                 if (CanApplyResilience())
@@ -1536,16 +1522,7 @@ void Unit::CalculateMeleeDamage(Unit* victim, CalcDamageInfo* damageInfo, Weapon
         case MELEE_HIT_BLOCK:
             damageInfo->TargetState = VICTIMSTATE_HIT;
             damageInfo->HitInfo    |= HITINFO_BLOCK;
-            // Classic 1.60 (vanilla): the block value is blocked, not a share of the damage (retail: 30%)
-            damageInfo->Blocked = std::min(damageInfo->Damage, damageInfo->Target->GetClassicShieldBlockValue());
-            if (damageInfo->Target->IsBlockCritical())
-            {
-                damageInfo->Blocked *= 2;
-                damageInfo->Blocked *= GetTotalAuraMultiplier(SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT);
-            }
-
-            // a critical block must not subtract more than the incoming damage (unsigned, it would wrap)
-            damageInfo->Blocked = std::min(damageInfo->Blocked, damageInfo->Damage);
+            damageInfo->Blocked = sRuleset.Combat().CalcMeleeBlockedAmount(*this, *damageInfo->Target, damageInfo->Damage);
             damageInfo->OriginalDamage = damageInfo->Damage;
             damageInfo->Damage      -= damageInfo->Blocked;
             damageInfo->CleanDamage += damageInfo->Blocked;
@@ -1554,22 +1531,8 @@ void Unit::CalculateMeleeDamage(Unit* victim, CalcDamageInfo* damageInfo, Weapon
         {
             damageInfo->HitInfo     |= HITINFO_GLANCING;
             damageInfo->TargetState  = VICTIMSTATE_HIT;
-            // Classic 1.60 (vanilla, VMaNGOS): Baeza formula on the defense / weapon skill difference, casters glance harder
-            int32 const skillDiff = victim->GetClassicDefenseSkill(this) - GetClassicWeaponSkill(damageInfo->AttackType, victim);
-            float low = 1.3f - 0.05f * skillDiff;
-            float high = 1.2f - 0.03f * skillDiff;
-            float lowCap = 0.91f;
-            if (GetClassMask() & CLASSMASK_WAND_USERS)
-            {
-                low -= 0.7f;
-                high -= 0.3f;
-                lowCap = 0.6f;
-            }
-            low = std::clamp(low, 0.01f, lowCap);
-            high = std::clamp(high, 0.2f, 0.99f);
-
             damageInfo->OriginalDamage = damageInfo->Damage;
-            float reducePercent = frand(std::min(low, high), std::max(low, high));
+            float reducePercent = sRuleset.Combat().GlancingDamageMultiplier(*this, *victim, damageInfo->AttackType);
             damageInfo->CleanDamage += damageInfo->Damage - uint32(reducePercent * damageInfo->Damage);
             damageInfo->Damage = uint32(reducePercent * damageInfo->Damage);
             break;
@@ -1826,13 +1789,7 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
     if (attacker)
         attackerLevel = attacker->GetLevelForTarget(victim);
 
-    // Classic 1.60 (vanilla, VMaNGOS SpellCaster::CalcArmorReducedDamage): armor / (armor + 400 + 85 * attacker level), at most 75%.
-    // The client's retail expected-stat ArmorConstant and the retail 85% cap are not used.
-    float const mitigation = ClassicArmor::Mitigation(armor, attackerLevel);
-    // Classic 1.60 (vanilla): rounded, and armor never takes a hit below 1 damage (retail truncated: 1 damage hits became 0)
-    if (!damage)
-        return 0;
-    return std::max<uint32>(uint32(damage * (1.0f - mitigation) + 0.5f), 1);
+    return sRuleset.Combat().ArmorReducedDamage(attacker, damage, armor, attackerLevel);
 }
 
 // Classic 1.60 (WoW Forever): a periodic tick, a channel's included, meets a tenth of the target's resistance share, where a direct hit
@@ -2421,19 +2378,6 @@ void Unit::DoMeleeAttackIfReady()
     }
 }
 
-// Calculates the normalized rage amount per weapon swing
-[[maybe_unused]] static uint32 CalcMeleeAttackRageGain(Unit const* attacker, WeaponAttackType attType)
-{
-    if (!attacker || (attType != BASE_ATTACK && attType != OFF_ATTACK))
-        return 0;
-
-    uint32 rage = uint32(attacker->GetBaseAttackTime(attType) / 1000.f * 1.75f);
-    if (attType == OFF_ATTACK)
-        rage /= 2;
-
-    return rage;
-}
-
 void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType, bool extra)
 {
     if (HasUnitFlag(UNIT_FLAG_PACIFIED))
@@ -2519,27 +2463,9 @@ void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType, bool extr
                     damageInfo.HitInfo |= HITINFO_FAKE_DAMAGE;
             }
 
-            // Classic 1.60 (vanilla): rage from the damage dealt, 75% of the damage on a dodge / parry (retail: per weapon speed)
+            // Rage reward
             if (this != victim && damageInfo.HitOutCome != MELEE_HIT_MISS && GetPowerType() == POWER_RAGE)
-            {
-                // Classic 1.60 (client 70374): Dual Wield Specialization 23584 "Increases the damage done by your off-hand weapon by $m1%
-                // and the Rage generated by your off-hand attacks by $m2%" (effect 1: server-side dummy, 10-50% by talent rank)
-                float offHandRageBonusPct = 0.0f;
-                if (damageInfo.AttackType == OFF_ATTACK)
-                    if (AuraEffect const* dualWieldSpec = GetAuraEffect(23584, EFFECT_1))
-                        if (dualWieldSpec->GetAuraType() == SPELL_AURA_DUMMY)
-                            offHandRageBonusPct = float(dualWieldSpec->GetAmount());
-                // kept fractional until the rage is worked out, so the talent's bonus is not rounded away on small hits
-                float const rageDamage = ClassicRage::SwingRageDamage(damageInfo.HitOutCome == MELEE_HIT_DODGE || damageInfo.HitOutCome == MELEE_HIT_PARRY,
-                    damageInfo.CleanDamage, damageInfo.Damage + damageInfo.Absorb, offHandRageBonusPct);
-                if (rageDamage > 0.0f)
-                {
-                    damageInfo.HitInfo |= HITINFO_RAGE_GAIN;
-                    damageInfo.RageGained = RewardClassicRage(rageDamage, true);
-                    g_classicRageHitDamage.fetch_add(uint64(rageDamage + 0.5f), std::memory_order_relaxed);
-                    g_classicRageHitGained.fetch_add(uint64(std::max<int64>(int64(damageInfo.RageGained), 0)), std::memory_order_relaxed);
-                }
-            }
+                sRuleset.Combat().OnMeleeSwingRage(*this, damageInfo);
 
             SendAttackStateUpdate(&damageInfo);
 
@@ -2658,17 +2584,9 @@ MeleeHitOutcome Unit::RollMeleeOutcomeAgainst(Unit const* victim, WeaponAttackTy
     }
 
     // 4. GLANCING
-    // Max 40% chance to score a glancing blow against mobs that are higher level (can do only players and pets and not with ranged weapon)
-    // Classic 1.60 (vanilla, VMaNGOS): players / pets against creatures, 10% + 2% per point of the victim's defense above the
-    // attacker's capped weapon skill, at most 40%
-    if ((GetTypeId() == TYPEID_PLAYER || IsPet()) &&
-        victim->GetTypeId() != TYPEID_PLAYER && !victim->IsPet() && attType != RANGED_ATTACK)
-    {
-        int32 const skill = std::min(GetClassicWeaponSkill(attType, victim), int32(GetMaxSkillValueForLevel(victim)));
-        tmp = std::clamp((10 + (victim->GetClassicDefenseSkill(this) - skill) * 2) * 100, 0, 4000);
-        if (tmp > 0 && roll < (sum += tmp))
-            return MELEE_HIT_GLANCING;
-    }
+    tmp = sRuleset.Combat().GlancingChance(*this, *victim, attType);
+    if (tmp > 0 && roll < (sum += tmp))
+        return MELEE_HIT_GLANCING;
 
     // 5. BLOCK
     if (canParryOrBlock)
@@ -2685,22 +2603,11 @@ MeleeHitOutcome Unit::RollMeleeOutcomeAgainst(Unit const* victim, WeaponAttackTy
         return MELEE_HIT_CRIT;
 
     // 7. CRUSHING
-    // mobs can score crushing blows if they're 4 or more levels above victim
-    // Classic 1.60 (vanilla, VMaNGOS): creatures whose maximum skill is 15+ above the victim's (capped) defense: 2% per point - 15%
-    // (retail: an operator precedence bug made the chance always negative)
-    if (GetTypeId() == TYPEID_UNIT && !IsControlledByPlayer() && attType != RANGED_ATTACK &&
-        !(ToCreature()->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_NO_CRUSHING_BLOWS))
-        tmp = int32(GetMaxSkillValueForLevel(victim)) - std::min(victim->GetClassicDefenseSkill(this), int32(victim->GetMaxSkillValueForLevel(this)));
-    else
-        tmp = 0;
-    if (tmp >= 15)
+    tmp = sRuleset.Combat().CrushingChance(*this, *victim, attType);
+    if (tmp > 0 && roll < (sum += tmp))
     {
-        tmp = tmp * 200 - 1500;
-        if (roll < (sum += tmp))
-        {
-            TC_LOG_DEBUG("entities.unit", "RollMeleeOutcomeAgainst: CRUSHING <{}, {})", sum-tmp, sum);
-            return MELEE_HIT_CRUSHING;
-        }
+        TC_LOG_DEBUG("entities.unit", "RollMeleeOutcomeAgainst: CRUSHING <{}, {})", sum-tmp, sum);
+        return MELEE_HIT_CRUSHING;
     }
 
     // 8. HIT
@@ -2976,18 +2883,10 @@ float Unit::GetUnitDodgeChance(WeaponAttackType attType, Unit const* victim) con
     else
     {
         if (!victim->IsTotem())
-        {
-            chance = 5.0f;  // Classic 1.60 (vanilla): creatures 5% (retail 3% + 1.5% per level above)
-            chance += victim->GetTotalAuraModifier(SPELL_AURA_MOD_DODGE_PERCENT);
-        }
+            chance = sRuleset.Combat().CreatureDodgeChance(*this, *victim);
     }
 
-    // Classic 1.60 (vanilla): 0.1% (players: 0.04%) per point of weapon skill above / below the victim's maximum defense,
-    // creatures below level 10 dodge less
-    int32 const skillDiff = GetClassicWeaponSkill(attType, victim) - int32(victim->GetMaxSkillValueForLevel(this));
-    chance -= skillDiff * (victim->GetTypeId() == TYPEID_PLAYER ? 0.04f : 0.1f);
-    if (victim->GetTypeId() != TYPEID_PLAYER && victim->GetLevel() < 10)
-        chance *= victim->GetLevel() / 10.0f;
+    chance = sRuleset.Combat().AdjustDodgeChance(*this, *victim, attType, chance);
 
     // Reduce enemy dodge chance by SPELL_AURA_MOD_COMBAT_RESULT_CHANCE
     chance += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_COMBAT_RESULT_CHANCE, VICTIMSTATE_DODGE);
@@ -3021,28 +2920,10 @@ float Unit::GetUnitParryChance(WeaponAttackType attType, Unit const* victim) con
     else
     {
         if (!victim->IsTotem() && !(victim->ToCreature()->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_NO_PARRY))
-        {
-            chance = 5.0f;  // Classic 1.60 (vanilla): creatures 5% (retail 6% + 1.5% per level above)
-            chance += victim->GetTotalAuraModifier(SPELL_AURA_MOD_PARRY_PERCENT);
-        }
+            chance = sRuleset.Combat().CreatureParryChance(*this, *victim);
     }
 
-    // Classic 1.60 (vanilla): players 0.04% per point of weapon skill difference; creatures 0.2% per point of the capped skill
-    // difference, 0.6% when more than 10 below; creatures below level 10 parry less
-    if (chance > 0.0f)
-    {
-        int32 const weaponSkill = GetClassicWeaponSkill(attType, victim);
-        int32 const victimMaxSkill = int32(victim->GetMaxSkillValueForLevel(this));
-        if (victim->GetTypeId() == TYPEID_PLAYER)
-            chance -= (weaponSkill - victimMaxSkill) * 0.04f;
-        else
-        {
-            int32 const cappedDiff = std::min(int32(GetMaxSkillValueForLevel(victim)), weaponSkill) - victimMaxSkill;
-            chance -= cappedDiff * (cappedDiff < -10 ? 0.6f : 0.2f);
-            if (victim->GetLevel() < 10)
-                chance *= victim->GetLevel() / 10.0f;
-        }
-    }
+    chance = sRuleset.Combat().AdjustParryChance(*this, *victim, attType, chance);
 
     // Reduce parry chance by attacker expertise rating
     if (GetTypeId() == TYPEID_PLAYER)
@@ -3074,26 +2955,10 @@ float Unit::GetUnitBlockChance(WeaponAttackType attType, Unit const* victim) con
     else
     {
         if (!victim->IsTotem() && !(victim->ToCreature()->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_NO_BLOCK))
-        {
-            chance = 5.0f;  // Classic 1.60 (vanilla): creatures 5% (retail 3% + 1.5% per level above)
-            chance += victim->GetTotalAuraModifier(SPELL_AURA_MOD_BLOCK_PERCENT);
-        }
+            chance = sRuleset.Combat().CreatureBlockChance(*this, *victim);
     }
 
-    // Classic 1.60 (vanilla): 0.1% (players: 0.04%) per point of weapon skill difference; creatures block at most 5% and less
-    // below level 10
-    if (chance > 0.0f)
-    {
-        int32 const skillDiff = GetClassicWeaponSkill(attType, victim) - int32(victim->GetMaxSkillValueForLevel(this));
-        chance -= skillDiff * (victim->GetTypeId() == TYPEID_PLAYER ? 0.04f : 0.1f);
-        if (victim->GetTypeId() != TYPEID_PLAYER)
-        {
-            chance = std::min(chance, 5.0f);
-            if (victim->GetLevel() < 10)
-                chance *= victim->GetLevel() / 10.0f;
-        }
-    }
-
+    chance = sRuleset.Combat().AdjustBlockChance(*this, *victim, attType, chance);
     return std::max(chance, 0.0f);
 }
 
@@ -3166,16 +3031,7 @@ float Unit::GetUnitCriticalChanceTaken(Unit const* attacker, WeaponAttackType at
 float Unit::GetUnitCriticalChanceAgainst(WeaponAttackType attackType, Unit const* victim) const
 {
     float chance = GetUnitCriticalChanceDone(attackType);
-
-    // Classic 1.60 (vanilla): 0.04% crit per point of weapon skill above / below the victim's defense; against creatures with
-    // more defense than the attacker's (capped) skill 0.2% per point
-    int32 const weaponSkill = GetClassicWeaponSkill(attackType, victim);
-    int32 const defense = victim->GetClassicDefenseSkill(this);
-    int32 const skillDiff = weaponSkill - defense;
-    int32 const cappedDiff = std::min(int32(GetMaxSkillValueForLevel(victim)), weaponSkill) - defense;
-    chance += (victim->GetTypeId() == TYPEID_PLAYER || skillDiff > 0) ? skillDiff * 0.04f : cappedDiff * 0.2f;
-    chance = std::max(chance, 0.0f);
-
+    chance = sRuleset.Combat().AdjustCritChanceAgainst(*this, *victim, attackType, chance);
     return victim->GetUnitCriticalChanceTaken(this, attackType, chance);
 }
 
@@ -7608,7 +7464,7 @@ int32 Unit::SpellBaseDamageBonusDone(SpellSchoolMask schoolMask) const
         if (schoolMask & SPELL_SCHOOL_MASK_MAGIC)
             DoneAdvertisedBenefit += thisPlayer->GetClassicSpellDamageDoneBonus();
 
-        // Classic 1.60: intellect gives mana (Player::GetManaBonusFromIntellect), no spell power (retail: 1 per point)
+        // Classic 1.60: intellect gives mana (StatRules::ManaFromIntellect), no spell power (retail: 1 per point)
 
         // Damage bonus from stats
         AuraEffectList const& mDamageDoneOfStatPercent = GetAuraEffectsByType(SPELL_AURA_MOD_SPELL_DAMAGE_OF_STAT_PERCENT);
@@ -8121,7 +7977,7 @@ int32 Unit::SpellBaseHealingBonusDone(SpellSchoolMask schoolMask) const
         // Classic 1.60 item stats: healing done (ITEM_MOD_SPELL_HEALING_DONE)
         advertisedBenefit += ToPlayer()->GetClassicSpellHealingDoneBonus();
 
-        // Classic 1.60: intellect gives mana (Player::GetManaBonusFromIntellect), no healing power (retail: 1 per point)
+        // Classic 1.60: intellect gives mana (StatRules::ManaFromIntellect), no healing power (retail: 1 per point)
 
         // Healing bonus from stats
         AuraEffectList const& mHealingDoneOfStatPercent = GetAuraEffectsByType(SPELL_AURA_MOD_SPELL_HEALING_OF_STAT_PERCENT);
@@ -13297,60 +13153,7 @@ float Unit::MeleeSpellMissChance(Unit const* victim, WeaponAttackType attType, S
     if (spellInfo && spellInfo->HasAttribute(SPELL_ATTR7_NO_ATTACK_MISS))
         return 0.f;
 
-    //calculate miss chance
-    float missChance = victim->GetUnitMissChance();
-
-    // Classic 1.60 (vanilla, VMaNGOS): 0.1% less miss per point of weapon skill above the victim's defense (0.2% when more than
-    // 10 below, 0.04% against players), creatures below level 10 are missed less
-    int32 const classicSkillDiff = GetClassicWeaponSkill(attType, victim) - victim->GetClassicDefenseSkill(this);
-
-    // melee attacks while dual wielding have +19% chance to miss; Classic 1.60 (vanilla, VMaNGOS): not while a spell of the physical
-    // school is being cast
-    if (!spellInfo && haveOffhandWeapon() && attType != RANGED_ATTACK && !m_currentSpells[CURRENT_MELEE_SPELL]
-        && !IsInFeralForm() && !HasAuraType(SPELL_AURA_IGNORE_DUAL_WIELD_HIT_PENALTY))
-    {
-        bool physicalSpellCast = false;
-        for (uint32 i = CURRENT_FIRST_NON_MELEE_SPELL; i < CURRENT_MAX_SPELL; ++i)
-            if (m_currentSpells[i] && (m_currentSpells[i]->GetSpellInfo()->GetSchoolMask() & SPELL_SCHOOL_MASK_NORMAL))
-                physicalSpellCast = true;
-        if (!physicalSpellCast)
-            missChance += 19.0f;
-    }
-
-    if (victim->GetTypeId() == TYPEID_PLAYER)
-        missChance -= classicSkillDiff * 0.04f;
-    else if (classicSkillDiff < -10)
-        missChance -= classicSkillDiff * 0.2f;
-    else
-        missChance -= classicSkillDiff * 0.1f;
-    if (victim->GetTypeId() != TYPEID_PLAYER && victim->GetLevel() < 10)
-        missChance *= victim->GetLevel() / 10.0f;
-
-    // Spellmod from SpellModOp::HitChance
-    float resistMissChance = 100.0f;
-    if (spellInfo)
-        if (Player* modOwner = GetSpellModOwner())
-            modOwner->ApplySpellMod(spellInfo, SpellModOp::HitChance, resistMissChance);
-
-    float hitChance = resistMissChance - 100.0f;
-    hitChance += attType == RANGED_ATTACK ? m_modRangedHitChance : m_modMeleeHitChance;
-
-    // miss chance from auras after calculating skill based miss
-    hitChance += GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE);
-
-    // Classic 1.60 (vanilla, VMaNGOS GetMeleeMissChance): the first 1% of +hit from talents and gear is ignored against a victim whose
-    // maximum defense is more than 10 above the attacker's weapon skill (a boss three levels above a 300 skill player)
-    if (hitChance > 0.0f && GetClassicWeaponSkill(attType, victim) - int32(victim->GetMaxSkillValueForLevel(this)) < -10)
-        hitChance -= 1.0f;
-
-    missChance -= hitChance;
-    if (attType == RANGED_ATTACK)
-        missChance -= victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_RANGED_HIT_CHANCE);
-    else
-        missChance -= victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_HIT_CHANCE);
-
-    // Classic 1.60 (vanilla, VMaNGOS): the miss chance is limited to 0..60%
-    return std::clamp(missChance, 0.f, 60.f);
+    return sRuleset.Combat().GetMeleeMissChance(*this, *victim, attType, spellInfo);
 }
 
 void Unit::OnPhaseChange()
@@ -14021,37 +13824,6 @@ void Unit::UpdateHeight(float newZ)
     Relocate(GetPositionX(), GetPositionY(), newZ);
     if (IsVehicle())
         GetVehicleKit()->RelocatePassengers();
-}
-
-// Classic 1.60 (vanilla, VMaNGOS): rage = damage / conversion(level) * 7.5 when dealing, * 2.5 when taking damage
-int32 Unit::RewardClassicRage(float damage, bool attacker)
-{
-    float addRage = ClassicRage::RageFromDamage(damage, float(GetLevel()), attacker);
-    if (attacker)
-        AddPct(addRage, GetTotalAuraModifier(SPELL_AURA_MOD_RAGE_FROM_DAMAGE_DEALT));
-    addRage *= sWorld->getRate(RATE_POWER_RAGE_INCOME);
-    return ModifyPower(POWER_RAGE, int32(addRage * 10), false);
-}
-
-// Classic 1.60 (vanilla) combat table: weapon skill of an attack. Players: skill of the weapon (with bonuses), feral forms and
-// creatures: the maximum for the level (5 per level)
-int32 Unit::GetClassicWeaponSkill(WeaponAttackType attType, Unit const* victim) const
-{
-    if (Player const* player = ToPlayer())
-    {
-        if (player->IsInFeralForm())
-            return GetMaxSkillValueForLevel(victim);
-
-        uint32 skill = SKILL_UNARMED;
-        if (Item const* weapon = player->GetWeaponForAttack(attType, true))
-            skill = weapon->GetTemplate()->GetSkill();
-        else if (attType != BASE_ATTACK)
-            return GetMaxSkillValueForLevel(victim);
-
-        if (int32 value = player->GetSkillValue(skill))
-            return value;
-    }
-    return GetMaxSkillValueForLevel(victim);
 }
 
 // Classic 1.60 (vanilla) combat table: defense skill (players: with bonuses, creatures: 5 per level)

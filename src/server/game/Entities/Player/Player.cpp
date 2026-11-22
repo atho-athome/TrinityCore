@@ -126,6 +126,7 @@
 #include "ReputationDiscount.h"
 #include "ReputationMgr.h"
 #include "RestMgr.h"
+#include "Ruleset.h"
 #include "Scenario.h"
 #include "SkillDiscovery.h"
 #include "SocialMgr.h"
@@ -136,6 +137,7 @@
 #include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
+#include "StatRules.h"
 #include "StringConvert.h"
 #include "TalentPackets.h"
 #include "TerrainMgr.h"
@@ -183,9 +185,9 @@ Player::Player(WorldSession* session) : Unit(true), m_sceneMgr(this)
 
     m_session = session;
 
-    m_modMeleeHitChance = 0.0f;                             // Classic 1.60: no innate hit bonus (Player::UpdateMeleeHitChances)
-    m_modRangedHitChance = 0.0f;
-    m_modSpellHitChance = 0.0f;
+    m_modMeleeHitChance = sRuleset.Stats().InnateHitChance(*this, BASE_ATTACK);
+    m_modRangedHitChance = sRuleset.Stats().InnateHitChance(*this, RANGED_ATTACK);
+    m_modSpellHitChance = sRuleset.Stats().InnateSpellHitChance(*this);
 
     m_ingametime = 0;
     m_sharedQuestId = 0;
@@ -1815,8 +1817,8 @@ void Player::RegenerateHealth()
     // normal regen case (maybe partly in combat case)
     else if (!IsInCombat() || HasAuraType(SPELL_AURA_MOD_REGEN_DURING_COMBAT))
     {
-        // Classic 1.60 (vanilla): health per tick from spirit (retail: 1.5% of max health)
-        addValue = OCTRegenHPPerSpirit() * HealthIncreaseRate;
+        // forever: health per tick from spirit (retail: 1.5% of max health)
+        addValue = sRuleset.Stats().HealthRegenPerTick(*this, IsInCombat()) * HealthIncreaseRate;
 
         if (!IsInCombat())
         {
@@ -1825,9 +1827,7 @@ void Player::RegenerateHealth()
             addValue += GetTotalAuraModifier(SPELL_AURA_MOD_REGEN) * 0.4f;
         }
         else
-            // a share of the spirit regen goes on in combat (Troll Regeneration 20555: "20% of total Health regeneration will continue
-            // during combat"; VMaNGOS Player::RegenerateHealth). The retail rule took the share of Rate.Health alone, a fraction of
-            // one health per tick.
+            // a share of the regen goes on in combat (Troll Regeneration 20555: "20% of total Health regeneration will continue during combat")
             ApplyPct(addValue, GetTotalAuraModifier(SPELL_AURA_MOD_REGEN_DURING_COMBAT));
 
         if (!IsStandState())
@@ -5533,61 +5533,9 @@ float Player::GetTotalBaseModValue(BaseModGroup modGroup) const
     return m_auraBaseFlatMod[modGroup] * m_auraBasePctMod[modGroup];
 }
 
-// Classic 1.60 (vanilla, VMaNGOS / TrinityCoreClassic): agility per 1% of crit and dodge, between the class rates of level 1 and 60.
-// WoW Forever: the level 60 rates are the client's PlayerExpectedStat CritPerAgility (rogue 0.000345, hunter 0.000189,
-// paladin 0.000506, shaman 0.000508, mage 0.000514, others 0.0005 per point), dodge per agility equal to crit, rogue and hunter twice
-// (wowsims/forever, MIT, sim/core/base_stats_auto_gen.go). The level 1 rates stay vanilla's; the table's lower levels are not checked.
-static float ClassicAgilityRate(Player const* player, bool dodge)
-{
-    float level1, level60;
-    switch (player->GetClass())
-    {
-        case CLASS_ROGUE:   level1 = dodge ? 1.1f : 2.2f;  level60 = (dodge ? 0.5f : 1.0f) / 0.0345f; break;
-        case CLASS_HUNTER:  level1 = dodge ? 1.8f : 3.5f;  level60 = (dodge ? 0.5f : 1.0f) / 0.0189f; break;
-        case CLASS_MAGE:    level1 = 12.9f; level60 = 1.0f / 0.0514f; break;
-        case CLASS_PRIEST:  level1 = 11.0f; level60 = 20.0f; break;
-        case CLASS_WARLOCK: level1 = 8.4f;  level60 = 20.0f; break;
-        case CLASS_WARRIOR: level1 = 3.9f;  level60 = 20.0f; break;
-        case CLASS_PALADIN: level1 = 4.6f;  level60 = 1.0f / 0.0506f; break;
-        case CLASS_SHAMAN:  level1 = 4.6f;  level60 = 1.0f / 0.0508f; break;
-        default:            level1 = 4.6f;  level60 = 20.0f; break;  // druid
-    }
-    float level = float(std::min<uint8>(player->GetLevel(), 60));
-    return level1 * (60.0f - level) / 59.0f + level60 * (level - 1.0f) / 59.0f;
-}
-
-float Player::GetMeleeCritFromAgility() const
-{
-    return std::max(0.0f, GetStat(STAT_AGILITY)) / ClassicAgilityRate(this, false);
-}
-
 void Player::GetDodgeFromAgility(float& diminishing, float& nondiminishing) const
 {
-    diminishing = 0.0f;
-    nondiminishing = std::max(0.0f, GetStat(STAT_AGILITY)) / ClassicAgilityRate(this, true);
-}
-
-// Classic 1.60 (vanilla): base spell crit and intellect per 1% of spell crit at level 60 per class; lower levels need less.
-// WoW Forever: the level 60 rates are the client's PlayerExpectedStat SpellCritPerIntellect (mage and priest 0.000168,
-// shaman 0.000169, paladin and druid 0.000167, warlock and hunter 0.000165 per point; wowsims/forever, MIT,
-// sim/core/base_stats_auto_gen.go). Paladins needed 54 (vanilla), now 59.9. The base crit already matched.
-float Player::GetSpellCritFromIntellect() const
-{
-    float base, rate60;
-    switch (GetClass())
-    {
-        case CLASS_MAGE:    base = 0.2f; rate60 = 1.0f / 0.0168f; break;
-        case CLASS_PRIEST:  base = 0.8f; rate60 = 1.0f / 0.0168f; break;
-        case CLASS_WARLOCK: base = 1.7f; rate60 = 1.0f / 0.0165f; break;
-        case CLASS_DRUID:   base = 1.8f; rate60 = 1.0f / 0.0167f; break;
-        case CLASS_SHAMAN:  base = 2.3f; rate60 = 1.0f / 0.0169f; break;
-        case CLASS_PALADIN: base = 3.5f; rate60 = 1.0f / 0.0167f; break;
-        case CLASS_HUNTER:  base = 3.6f; rate60 = 1.0f / 0.0165f; break;
-        default:            return 0.0f;                    // warrior, rogue
-    }
-    float level = float(std::min<uint8>(GetLevel(), 60));
-    float rate = rate60 * (0.2f + 0.8f * (level - 1.0f) / 59.0f);
-    return base + std::max(0.0f, GetStat(STAT_INTELLECT)) / rate;
+    sRuleset.Stats().DodgeFromAgility(*this, diminishing, nondiminishing);
 }
 
 inline float GetGameTableColumnForCombatRating(GtCombatRatingsEntry const* row, uint32 rating)
@@ -5741,8 +5689,7 @@ float Player::ApplyRatingDiminishing(CombatRating cr, float bonusValue) const
 
 float Player::GetExpertiseDodgeOrParryReduction(WeaponAttackType attType) const
 {
-    // Classic 1.60 (vanilla): no innate expertise, creatures keep their full 5% dodge and parry (retail players start at 7.5%)
-    float baseExpertise = 0.0f;
+    float baseExpertise = sRuleset.Stats().BaseExpertise(*this);
     switch (attType)
     {
         case BASE_ATTACK:
