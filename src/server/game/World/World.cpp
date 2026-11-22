@@ -52,6 +52,7 @@
 #include "DayCycle.h"
 #include "DetourMemoryFunctions.h"
 #include "DisableMgr.h"
+#include "FriendsService.h"
 #include "GameEventMgr.h"
 #include "GameObjectModel.h"
 #include "GameTables.h"
@@ -2123,6 +2124,7 @@ bool World::SetInitialWorldSettings()
 
     LoginDatabase.PExecute("INSERT INTO uptime (realmid, starttime, uptime, revision) VALUES({}, {}, 0, '{}')",
         sRealmList->GetCurrentRealmId().Realm, uint32(GameTime::GetStartTime()), GitRevision::GetFullVersion());    // One-time query
+    BattlenetPresence::OnStartup();
 
     m_timers[WUPDATE_AUCTIONS].SetInterval(MINUTE*IN_MILLISECONDS);
     m_timers[WUPDATE_AUCTIONS_PENDING].SetInterval(250);

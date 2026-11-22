@@ -142,6 +142,27 @@ bool LoginRESTService::StartNetwork(Trinity::Asio::IoContext& ioContext, std::st
         return HandlePostLauncherForget(std::move(session), context);
     }, RequestHandlerFlag::DoNotLogRequestContent);
 
+    // Forever launcher Battle.net friends and BattleTag (LauncherFriends.h), signed in with the launcher token like launcher/login
+    RegisterHandler(boost::beast::http::verb::get, "/bnetserver/launcher/friends/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandleLauncherFriends(std::move(session), context, LauncherFriends::Action::List);
+    });
+
+    for (auto [path, action] : std::initializer_list<std::pair<std::string_view, LauncherFriends::Action>>{
+        { "/bnetserver/launcher/friends/invite/"sv, LauncherFriends::Action::Invite },
+        { "/bnetserver/launcher/friends/accept/"sv, LauncherFriends::Action::Accept },
+        { "/bnetserver/launcher/friends/decline/"sv, LauncherFriends::Action::Decline },
+        { "/bnetserver/launcher/friends/revoke/"sv, LauncherFriends::Action::Revoke },
+        { "/bnetserver/launcher/friends/remove/"sv, LauncherFriends::Action::Remove },
+        { "/bnetserver/launcher/friends/note/"sv, LauncherFriends::Action::Note },
+        { "/bnetserver/launcher/battletag/"sv, LauncherFriends::Action::BattleTag } })
+    {
+        RegisterHandler(boost::beast::http::verb::post, path, [this, action](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+        {
+            return HandleLauncherFriends(std::move(session), context, action);
+        });
+    }
+
     // Account sign-up from a launcher (off unless LoginREST.Registration.Enable = 1): GET says whether it is open and needs an
     // invitation code, POST creates the battle.net account with its first game account, as ".bnetaccount create" does
     RegisterHandler(boost::beast::http::verb::get, "/bnetserver/register/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
@@ -511,26 +532,6 @@ namespace
         return s.length() == 43 && s.starts_with("TC-") && IsHex(s.substr(3), 40);
     }
 
-    std::string JsonEscape(std::string_view s)
-    {
-        std::string out;
-        for (char c : s)
-        {
-            switch (c)
-            {
-                case '"': out += "\\\""; break;
-                case '\\': out += "\\\\"; break;
-                default:
-                    if (uint8(c) < 0x20)
-                        out += Trinity::StringFormat("\\u{:04x}", uint8(c));
-                    else
-                        out += c;
-                    break;
-            }
-        }
-        return out;
-    }
-
     void SendJson(LoginHttpSession& /*session*/, Trinity::Net::Http::RequestContext& context, std::string body, boost::beast::http::status status = boost::beast::http::status::ok)
     {
         context.response.result(status);
@@ -607,13 +608,13 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandlePostLauncherLogin
             std::string name = (*accounts)[1].GetString();
             if (std::size_t hashPos = name.find('#'); hashPos != std::string::npos)
                 name = "WoW" + name.substr(hashPos + 1);
-            gameAccounts += Trinity::StringFormat(R"({}{{"id":{},"name":"{}"}})", gameAccounts.empty() ? "" : ",", (*accounts)[0].GetUInt32(), JsonEscape(name));
+            gameAccounts += Trinity::StringFormat(R"({}{{"id":{},"name":"{}"}})", gameAccounts.empty() ? "" : ",", (*accounts)[0].GetUInt32(), Trinity::AccountRegistration::JsonEscape(name));
         } while (accounts->NextRow());
     }
 
     TC_LOG_INFO("server.http.login", "[{}, Id {}] launcher auto-login", session->GetClientInfo(), accountId);
     SendJson(*session, context, Trinity::StringFormat(R"({{"login_ticket":"{}","account_id":{},"email":"{}","game_accounts":[{}]}})",
-        loginTicket, accountId, JsonEscape(email), gameAccounts));
+        loginTicket, accountId, Trinity::AccountRegistration::JsonEscape(email), gameAccounts));
     return RequestHandlerResult::Handled;
 }
 
@@ -625,6 +626,32 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandlePostLauncherForge
 
     LoginDatabase.DirectPExecute("DELETE FROM battlenet_launcher_tokens WHERE token_hash = '{}'", ByteArrayToHexStr(Trinity::Crypto::SHA256::GetDigestOf(token)));
     SendJson(*session, context, R"({"ok":true})");
+    return RequestHandlerResult::Handled;
+}
+
+LoginRESTService::RequestHandlerResult LoginRESTService::HandleLauncherFriends(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context,
+    LauncherFriends::Action action) const
+{
+    std::string token = ExtractAuthorization(context.request);
+    if (!IsHex(token, 64))
+        return HandleUnauthorized(std::move(session), context);
+
+    QueryResult result = LoginDatabase.PQuery("SELECT t.account_id AS account_id, bab.unbandate > UNIX_TIMESTAMP() OR bab.unbandate = bab.bandate AS banned "
+        "FROM battlenet_launcher_tokens t LEFT JOIN battlenet_account_bans bab ON bab.id = t.account_id WHERE t.token_hash = '{}' AND t.expires > UNIX_TIMESTAMP()",
+        ByteArrayToHexStr(Trinity::Crypto::SHA256::GetDigestOf(token)));
+    if (!result)
+    {
+        SendJson(*session, context, R"({"error":"expired"})", boost::beast::http::status::unauthorized);
+        return RequestHandlerResult::Handled;
+    }
+    if (!(*result)[1].IsNull() && (*result)[1].GetUInt64() != 0)
+    {
+        SendJson(*session, context, R"({"error":"banned"})", boost::beast::http::status::forbidden);
+        return RequestHandlerResult::Handled;
+    }
+
+    LauncherFriends::Reply reply = LauncherFriends::Handle((*result)[0].GetUInt32(), action, context.request.body());
+    SendJson(*session, context, std::move(reply.Body), boost::beast::http::status(reply.Status));
     return RequestHandlerResult::Handled;
 }
 

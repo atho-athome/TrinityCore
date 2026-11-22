@@ -17,6 +17,7 @@
 
 #include "AccountRegistration.h"
 #include "CryptoHash.h"
+#include "StringFormat.h"
 #include "Util.h"
 
 namespace Trinity::AccountRegistration
@@ -186,6 +187,27 @@ bool SkipScalar(std::string_view json, std::size_t& pos)
     }
     return true;
 }
+}
+
+std::string JsonEscape(std::string_view s)
+{
+    std::string out;
+    out.reserve(s.size());
+    for (char c : s)
+    {
+        switch (c)
+        {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            default:
+                if (uint8(c) < 0x20)
+                    out += Trinity::StringFormat("\\u{:04x}", uint8(c));
+                else
+                    out += c;
+                break;
+        }
+    }
+    return out;
 }
 
 Optional<std::string> JsonStringMember(std::string_view json, std::string_view name)

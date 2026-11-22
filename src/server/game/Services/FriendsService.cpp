@@ -20,6 +20,7 @@
 #include "BattlenetRpcErrorCodes.h"
 #include "CharacterCache.h"
 #include "Chat.h"
+#include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "Log.h"
@@ -27,14 +28,13 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
-#include "Random.h"
 #include "RealmList.h"
 #include "Util.h"
+#include "World.h"
 #include "Client/api/client/v2/friends_listener.pb.h"
 #include "Client/api/client/v2/presence_listener.pb.h"
 #include "Client/api/client/v2/whisper_listener.pb.h"
 #include <mutex>
-#include <unordered_set>
 
 // Presence v2 field keys of the official server (sniff 70235, 2026-10-06). Program "BN" group 1 = the Battle.net account, group 2 = the
 // online game account (with program "WoW" group 2 fields for the character).
@@ -162,54 +162,6 @@ namespace
         return {};
     }
 
-    std::string ReadBattleTag(uint32 accountId)
-    {
-        if (QueryResult result = LoginDatabase.PQuery("SELECT battle_tag FROM battlenet_accounts WHERE id = {}", accountId))
-            if (!(*result)[0].IsNull())
-                return (*result)[0].GetString();
-        return {};
-    }
-
-    // Gives the account "<name>#<free number>". onlyIfEmpty leaves an account that already has a tag alone (the automatic tag
-    // at login). battle_tag has a unique key, so when another account takes the same tag at the same moment the UPDATE does
-    // nothing and the next try draws again. Returns the new tag, or empty when the name is invalid or full, or the account got
-    // a tag meanwhile.
-    std::string AssignBattleTag(uint32 accountId, std::string const& name, bool onlyIfEmpty)
-    {
-        if (!Trinity::BattleTag::IsValidName(name))     // letters and digits only, so nothing to escape
-            return {};
-
-        for (uint32 attempt = 0; attempt < 5; ++attempt)
-        {
-            std::unordered_set<uint32> taken;
-            if (QueryResult result = LoginDatabase.PQuery("SELECT battle_tag FROM battlenet_accounts WHERE battle_tag LIKE '{}#%'", name))
-            {
-                do
-                {
-                    if (Optional<uint32> number = Trinity::BattleTag::NumberOf((*result)[0].GetStringView()))
-                        taken.insert(*number);
-                } while (result->NextRow());
-            }
-
-            Optional<uint32> number = Trinity::BattleTag::DrawNumber(taken, [](uint32 min, uint32 max) { return urand(min, max); });
-            if (!number)
-                return {};
-
-            std::string const tag = Trinity::BattleTag::Make(name, *number);
-            LoginDatabase.DirectPExecute("UPDATE IGNORE battlenet_accounts SET battle_tag = '{}' WHERE id = {}{}", tag, accountId,
-                onlyIfEmpty ? " AND (battle_tag IS NULL OR battle_tag = '')" : "");
-            std::string const now = ReadBattleTag(accountId);
-            if (now == tag)
-            {
-                TC_LOG_INFO("network.rpc", "Battle.net account {}: BattleTag set to '{}'", accountId, tag);
-                return tag;
-            }
-            if (onlyIfEmpty && !now.empty())
-                return {};
-        }
-        return {};
-    }
-
     // "Name#1234" (any case) or an e-mail address
     Optional<AccountInfo> FindAccount(std::string const& target)
     {
@@ -276,6 +228,47 @@ namespace
             if (player->GetSession() && player->GetSession()->GetBattlenetAccountId() == accountId && player->IsInWorld())
                 return player;
         return nullptr;
+    }
+
+    // ---- launcher presence (auth battlenet_presence, read by bnetserver for the launcher's friends list)
+
+    enum class LauncherStatus : uint8 { Online = 0, Away = 1, Busy = 2, Hidden = 3 };
+
+    LauncherStatus StatusOf(uint32 accountId, Player const* player)
+    {
+        PresenceStatus const status = GetStatus(accountId);
+        auto flag = [&](uint32 field) { auto itr = status.Fields.find(field); return itr != status.Fields.end() && itr->second.bool_value(); };
+        if (status.AppearOffline)
+            return LauncherStatus::Hidden;
+        if (flag(AccountBusy) || player->isDND())
+            return LauncherStatus::Busy;
+        if (flag(AccountAway) || player->isAFK())
+            return LauncherStatus::Away;
+        return LauncherStatus::Online;
+    }
+
+    void WriteLauncherPresence(WorldSession const* session, Player const* player)
+    {
+        uint32 const accountId = session->GetBattlenetAccountId();
+        if (!accountId || session->IsBot())
+            return;
+
+        std::string name = player->GetName();
+        std::string const surname = sCharacterCache->GetCharacterSurnameByGuid(player->GetGUID());
+        if (!surname.empty())
+            name += " " + surname;
+        std::string zone;
+        if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(player->GetZoneId()))
+            zone = area->AreaName[sWorld->GetDefaultDbcLocale()];
+        std::string realm;
+        if (std::shared_ptr<Realm const> current = sRealmList->GetCurrentRealm())
+            realm = current->Name;
+        LoginDatabase.EscapeString(name);
+        LoginDatabase.EscapeString(zone);
+        LoginDatabase.EscapeString(realm);
+        LoginDatabase.PExecute("REPLACE INTO battlenet_presence (account_id, realm_id, realm_name, character_name, race, class, level, zone, status, updated) "
+            "VALUES ({}, {}, '{}', '{}', {}, {}, {}, '{}', {}, UNIX_TIMESTAMP())", accountId, sRealmList->GetCurrentRealmId().Realm, realm, name,
+            uint32(player->GetRace()), uint32(player->GetClass()), uint32(player->GetLevel()), zone, uint32(StatusOf(accountId, player)));
     }
 
     // ---- presence
@@ -879,6 +872,8 @@ uint32 PresenceService::HandleUpdate(presence::v2::client::UpdateRequest const* 
         field->set_updated_time_us(now);
     }
     SendPresence(_session, own);
+    if (Player const* player = _session->GetPlayer(); player && player->IsInWorld())
+        WriteLauncherPresence(_session, player);
 
     Optional<AccountInfo> account = GetAccount(me);
     if (!account || (hidden && wasHidden))
@@ -990,9 +985,9 @@ void BattlenetPresence::OnLogin(WorldSession* session)
     // showed a bare "#"). Until the player picks one with .battletag, it takes the first name of the character it enters the world
     // with. Bots are left alone.
     bool untagged = false;
-    if (accountId && !session->IsBot() && ReadBattleTag(accountId).empty())
-        untagged = AssignBattleTag(accountId, Trinity::BattleTag::NameFromCharacter(player->GetName()), true).empty()
-            && ReadBattleTag(accountId).empty();
+    if (accountId && !session->IsBot() && Trinity::BattleTag::Read(accountId).empty())
+        untagged = Trinity::BattleTag::Assign(accountId, Trinity::BattleTag::NameFromCharacter(player->GetName()), true).empty()
+            && Trinity::BattleTag::Read(accountId).empty();
 
     {
         std::vector<uint32> ids = LoadFriendIds(accountId);
@@ -1008,6 +1003,7 @@ void BattlenetPresence::OnLogin(WorldSession* session)
     FillAccountState(own.add_states(), account, player, false, now);
     FillGameAccountState(own.add_states(), account, session, player, now);
     SendPresence(session, own);
+    WriteLauncherPresence(session, player);
     TC_LOG_INFO("network.rpc", "{} presence: own state (BattleTag '{}')", session->GetPlayerInfo(), account.BattleTag);
 
     // we are online: tell our friends
@@ -1023,7 +1019,7 @@ void BattlenetPresence::OnLogin(WorldSession* session)
 
 std::string BattlenetPresence::GetBattleTag(WorldSession const* session)
 {
-    return session->GetBattlenetAccountId() ? ReadBattleTag(session->GetBattlenetAccountId()) : std::string();
+    return session->GetBattlenetAccountId() ? Trinity::BattleTag::Read(session->GetBattlenetAccountId()) : std::string();
 }
 
 BattlenetPresence::BattleTagResult BattlenetPresence::SetBattleTag(WorldSession* session, std::string const& name, std::string& tag)
@@ -1034,7 +1030,7 @@ BattlenetPresence::BattleTagResult BattlenetPresence::SetBattleTag(WorldSession*
     if (!Trinity::BattleTag::IsValidName(name))
         return BattleTagResult::InvalidName;
 
-    tag = AssignBattleTag(accountId, name, false);
+    tag = Trinity::BattleTag::Assign(accountId, name, false);
     if (tag.empty())
         return BattleTagResult::NoFreeNumber;
 
@@ -1065,6 +1061,9 @@ void BattlenetPresence::OnLogout(WorldSession* session)
         FillGameAccountState(notification.add_states(), account, session, nullptr, now);
     });
 
+    if (accountId && !session->IsBot())
+        LoginDatabase.PExecute("DELETE FROM battlenet_presence WHERE account_id = {} AND realm_id = {}", accountId, sRealmList->GetCurrentRealmId().Realm);
+
     {
         std::scoped_lock guard(FriendCacheLock);
         FriendCache.erase(accountId);
@@ -1079,6 +1078,8 @@ void BattlenetPresence::OnCharacterChanged(Player const* player)
     if (!session || !player->IsInWorld())
         return;
 
+    WriteLauncherPresence(session, player);
+
     uint32 const accountId = session->GetBattlenetAccountId();
     if (CachedFriendIds(accountId).empty() || GetStatus(accountId).AppearOffline)
         return;
@@ -1089,4 +1090,10 @@ void BattlenetPresence::OnCharacterChanged(Player const* player)
     {
         FillGameAccountState(notification.add_states(), account, session, player, now);
     });
+}
+
+void BattlenetPresence::OnStartup()
+{
+    // rows left behind by a crash: nobody is in world here yet
+    LoginDatabase.DirectPExecute("DELETE FROM battlenet_presence WHERE realm_id = {}", sRealmList->GetCurrentRealmId().Realm);
 }

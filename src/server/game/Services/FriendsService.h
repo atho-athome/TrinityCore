@@ -93,6 +93,7 @@ namespace BattlenetPresence
     TC_GAME_API void OnLogin(WorldSession* session);            // character in world: own presence, and tell online friends
     TC_GAME_API void OnLogout(WorldSession* session);           // tell online friends we went offline
     TC_GAME_API void OnCharacterChanged(Player const* player);  // zone or level: tell online friends
+    TC_GAME_API void OnStartup();                               // drop this realm's launcher presence rows (left by a crash)
 
     enum class BattleTagResult
     {

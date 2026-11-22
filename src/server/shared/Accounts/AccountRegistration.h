@@ -71,6 +71,9 @@ namespace Trinity::AccountRegistration
     /// Not a general JSON parser: enough for the flat objects launchers send.
     TC_SHARED_API Optional<std::string> JsonStringMember(std::string_view json, std::string_view name);
 
+    /// s as the inside of a JSON string ('"', '\\' and control characters escaped; UTF-8 passes as it is).
+    TC_SHARED_API std::string JsonEscape(std::string_view s);
+
     /// Sign-ups per address and hour. Thread safe (the REST service runs several threads).
     class TC_SHARED_API RateLimiter
     {

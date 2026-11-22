@@ -28,7 +28,7 @@
 // the player's own tag in the Social window). Nothing else gives accounts one here (there is no Battle.net site), so an
 // account without a tag gets friends that cannot whisper it. The player picks the name (.battletag <name>) and the server
 // draws the number; until then the account takes the first name of the character it enters the world with, when that name
-// is a valid tag name.
+// is a valid tag name. The launcher can pick one, too (bnetserver /bnetserver/launcher/battletag/).
 namespace Trinity::BattleTag
 {
     constexpr std::size_t MinNameLength = 2;
@@ -103,6 +103,13 @@ namespace Trinity::BattleTag
                 return number;
         }
     }
+
+    // The account's tag, empty when it has none.
+    TC_SHARED_API std::string Read(uint32 accountId);
+
+    // Gives the account "<name>#<free number>". onlyIfEmpty leaves an account that already has a tag alone (the automatic tag
+    // at login). Returns the new tag, or empty when the name is invalid or full, or the account got a tag meanwhile.
+    TC_SHARED_API std::string Assign(uint32 accountId, std::string const& name, bool onlyIfEmpty);
 }
 
 #endif // TRINITYCORE_BATTLE_TAG_H

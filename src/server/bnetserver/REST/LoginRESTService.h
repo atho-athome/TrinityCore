@@ -20,6 +20,7 @@
 
 #include "AccountRegistration.h"
 #include "HttpService.h"
+#include "LauncherFriends.h"
 #include "Login.pb.h"
 #include "LoginHttpSession.h"
 #include <mutex>
@@ -79,6 +80,7 @@ private:
     RequestHandlerResult HandlePostLauncherRemember(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandlePostLauncherLogin(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandlePostLauncherForget(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
+    RequestHandlerResult HandleLauncherFriends(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context, LauncherFriends::Action action) const;
     RequestHandlerResult HandleGetRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandlePostRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context);
 
