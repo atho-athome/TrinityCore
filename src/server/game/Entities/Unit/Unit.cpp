@@ -76,6 +76,7 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "PlayerAI.h"
+#include "ProgressionRules.h"
 #include "QuestDef.h"
 #include "RecentAllies.h"
 #include "ResistRules.h"
@@ -11865,7 +11866,7 @@ void Unit::SetMeleeAnimKitId(uint16 animKitId)
             // the drops and gold of one kill. There the corpse is shared only when every tapper is in the same group: a solo player
             // or a second party on the tap list (shared tagging) keeps its own loot rather than getting nothing.
             bool sharedCorpse = false;
-            if (!tappers.empty() && sWorld->getBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT))
+            if (!tappers.empty() && sRuleset.Progression().SharedCorpseLoot())
             {
                 if (dungeonEncounter)
                     sharedCorpse = true;

@@ -3288,7 +3288,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
 
             // Classic 1.60: vanilla trainers teach profession ranks (e.g. First Aid 3273) directly instead of casting them, so
             // the skill starts here; value 0 would mean "no skill" (Spell::EffectSkill uses at least 1 too)
-            if (!skill_value)
+            if (!skill_value && sRuleset.Progression().LearnedSkillStartsAtOne())
                 skill_value = 1;
 
             uint16 new_skill_max_value = spellLearnSkill->maxvalue;
@@ -7016,7 +7016,7 @@ void Player::UpdateIndoorsOutdoorsAuras()
 // Classic.MountIndoorsRules: the mount spells of the client data do not carry SPELL_ATTR0_ONLY_OUTDOORS
 bool Player::IsMountRestrictedHere(bool checkStartArea) const
 {
-    if (!sWorld->getBoolConfig(CONFIG_CLASSIC_MOUNT_INDOORS_RULES))
+    if (!sRuleset.Progression().MountIndoorsRules())
         return false;
 
     if (Battleground const* bg = GetBattleground(); bg && !bg->isArena())

@@ -26,6 +26,8 @@
 #include "GuildMgr.h"
 #include "Pet.h"
 #include "Player.h"
+#include "ProgressionRules.h"
+#include "Ruleset.h"
 #include "Scenario.h"
 #include "SpellAuraEffects.h"
 #include "World.h"
@@ -153,10 +155,23 @@ inline void KillRewarder::_RewardXP(Player* player, float rate)
     uint32 xp(_xp);
     if (player->GetGroup())
     {
-        // 4.2.1. Classic 1.60 (Forever beta notes, October 8 2026): kill XP in a party depends only on the player's own level
-        //        against the victim (it was penalized by the highest level party member); each member gets their own share
-        //        of the group rate, nothing for a victim that is gray to them.
-        xp = player->IsAlive() ? uint32(Trinity::XP::Gain(player, _victim, _isBattleGround) * rate) : 0;
+        if (sRuleset.Progression().PartyKillXpIsPersonal())
+        {
+            // 4.2.1. Classic 1.60 (Forever beta notes, October 8 2026): kill XP in a party depends only on the player's own level
+            //        against the victim (it was penalized by the highest level party member); each member gets their own share
+            //        of the group rate, nothing for a victim that is gray to them.
+            xp = player->IsAlive() ? uint32(Trinity::XP::Gain(player, _victim, _isBattleGround) * rate) : 0;
+        }
+        // 4.2.1. If player is in group, adjust XP:
+        //        * set to 0 if player's level is more than maximum level of not gray member;
+        //        * cut XP in half if _isFullXP is false.
+        else if (_maxNotGrayMember && player->IsAlive() &&
+            _maxNotGrayMember->GetLevel() >= player->GetLevel())
+            xp = _isFullXP ?
+            uint32(xp * rate) :             // Reward FULL XP if all group members are not gray.
+            uint32(xp * rate / 2) + 1;      // Reward only HALF of XP if some of group members are gray.
+        else
+            xp = 0;
 
         // 4.2.1b. Classic 1.60 (WoW Forever hotfixes of November 13 and 14 2026): no kill XP for anyone in the party in a 5 player
         //         dungeon while its highest level member in reward range is more than 12 levels above the enemy (no carries).
@@ -201,18 +216,23 @@ inline void KillRewarder::_RewardKillCredit(Player* player)
 void KillRewarder::_RewardPlayer(Player* player, bool isDungeon)
 {
     // 4. Reward player.
-    // 4.1. Give honor. A player victim is an honorable kill in a battleground too - `Rate.Honor` and
-    //      every gate that decides whether honor is due live in `Player::RewardHonor` (gray level,
-    //      same team, arena, aura modifiers), so honor is not tied to the PvE/battleground split here.
-    //      Battleground kill XP is still a separate switch (see below).
-    _RewardHonor(player);
-    // 4.1.1 Send player killcredit for quests with PlayerSlain (open world only)
-    if (!_isBattleGround && _victim->GetTypeId() == TYPEID_PLAYER)
-        player->KilledPlayerCredit(_victim->GetGUID());
+    bool const battlegroundHonor = sRuleset.Progression().BattlegroundKillsGiveHonor();
+    if (!_isBattleGround || battlegroundHonor)
+    {
+        // 4.1. Give honor. A player victim is an honorable kill in a battleground too (BattlegroundKillsGiveHonor) - `Rate.Honor` and
+        //      every gate that decides whether honor is due live in `Player::RewardHonor` (gray level,
+        //      same team, arena, aura modifiers), so honor is not tied to the PvE/battleground split here.
+        //      Battleground kill XP is still a separate switch (see below).
+        _RewardHonor(player);
+        // 4.1.1 Send player killcredit for quests with PlayerSlain (open world only)
+        if (!_isBattleGround && _victim->GetTypeId() == TYPEID_PLAYER)
+            player->KilledPlayerCredit(_victim->GetGUID());
+    }
 
-    // Give XP only in PvE or in battlegrounds (battleground kill XP needs Battleground.GiveXPForKills).
+    // Give XP only in PvE or in battlegrounds (battleground kill XP needs Battleground.GiveXPForKills: checked here when
+    // battleground kills also give honor, otherwise by Battleground::RewardXPAtKill).
     // Give reputation and kill credit only in PvE.
-    if (!_isPvP || (_isBattleGround && sWorld->getBoolConfig(CONFIG_BG_XP_FOR_KILL)))
+    if (!_isPvP || (_isBattleGround && (!battlegroundHonor || sWorld->getBoolConfig(CONFIG_BG_XP_FOR_KILL))))
     {
         float const rate = player->GetGroup() ?
             _groupRate * float(player->GetLevel()) / _sumLevel : // Group rate depends on summary level.

@@ -26,6 +26,8 @@
 #include "Log.h"
 #include "NPCPackets.h"
 #include "Player.h"
+#include "ProgressionRules.h"
+#include "Ruleset.h"
 
 bool WorldSession::CanUseBank(ObjectGuid bankerGUID) const
 {
@@ -223,8 +225,9 @@ void WorldSession::HandleBuyBankTab(WorldPackets::Bank::BuyBankTab const& buyBan
 
     // Classic 1.60 (official sniff 70170): only the first character tab comes with the tab bag (the bank's own slots); every later
     // purchase unlocks a bank bag slot for one of the player's bags (8 of them, slots 64..71).
-    bool classicBagSlotOnly = buyBankTab.BankType == BankType::Character && slot > 0;
-    if (buyBankTab.BankType == BankType::Character && inventorySlot >= BANK_SLOT_BAG_END)
+    bool const bagSlotTabs = sRuleset.Progression().BankTabsAfterFirstUnlockBagSlots();
+    bool classicBagSlotOnly = bagSlotTabs && buyBankTab.BankType == BankType::Character && slot > 0;
+    if (bagSlotTabs && buyBankTab.BankType == BankType::Character && inventorySlot >= BANK_SLOT_BAG_END)
     {
         _player->SendEquipError(EQUIP_ERR_BANK_FULL);
         return;

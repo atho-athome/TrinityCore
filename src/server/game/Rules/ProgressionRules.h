@@ -112,6 +112,54 @@ namespace Trinity::Rules
         virtual bool RenownLevelCostCurve() const = 0;
         /// true if characters unlock the Legacy system (Classic 1.60 account progression)
         virtual bool HasLegacySystem() const = 0;
+
+        // Group kill rewards
+
+        /// true if a party member's kill experience comes from their own level against the victim (their share of the group rate,
+        /// nothing for a gray victim); false: the highest non-gray member's experience, halved when a member sees the victim as gray
+        virtual bool PartyKillXpIsPersonal() const = 0;
+        /// true if a player kill in a battleground also gives honor (Battleground.GiveXPForKills then only decides the kill
+        /// experience); false: a battleground kill gives only experience and only with Battleground.GiveXPForKills
+        virtual bool BattlegroundKillsGiveHonor() const = 0;
+
+        // Skills, quests and fishing
+
+        /// true if learning a skill through a spell (trainer profession ranks) starts it at 1 when the spell gives no value
+        virtual bool LearnedSkillStartsAtOne() const = 0;
+        /// true if opening a creature's gossip credits its "talk to" quest objectives
+        virtual bool GossipHelloCreditsTalkTo() const = 0;
+        /// true if the world map quest lists offer only quests with Classic level data
+        virtual bool UiMapListsOnlyClassicQuests() const = 0;
+        /// true if fishing in an area without ContentTuning gives nothing (the cast ends without loot)
+        virtual bool FishingNeedsAreaContentTuning() const = 0;
+        /// true if fishing skill only rises on a catch; false: on every cast that hooks
+        virtual bool FishingSkillUpOnCatchOnly() const = 0;
+        /// true if a fishing cast catches (roll: 1..100) without a fishing pool; chance is set to the catch chance for the log
+        virtual bool IsFishCaught(int32 playerSkill, int32 areaSkill, int32 roll, int32& chance) const = 0;
+        /// true if a cast into a fishing pool always catches
+        virtual bool FishingPoolAlwaysCatches() const = 0;
+        /// true if a failed cast loses the fish (no loot); false: it gives junk loot
+        virtual bool FailedFishingCastLosesFish() const = 0;
+        /// true if a bobber that times out ends the fishing channel
+        virtual bool FishEscapeEndsFishing() const = 0;
+
+        // World: mail, bank, groups and instances
+
+        /// true if mail with items or money is always delayed by Mail.DeliveryDelay; false: only to another account's characters
+        /// outside the sender's guild
+        virtual bool MailAttachmentsAlwaysDelayed() const = 0;
+        /// true if every character bank tab after the first only unlocks a bank bag slot (no tab bag)
+        virtual bool BankTabsAfterFirstUnlockBagSlots() const = 0;
+        /// true if grouped kills leave one shared corpse under the group's loot method (new groups start on group loot)
+        virtual bool SharedCorpseLoot() const = 0;
+        /// true if a meeting stone summons the target (Summoning Stone Effect 59782); Ritual of Summoning stones always do
+        virtual bool MeetingStonesSummon() const = 0;
+        /// true if a dungeon whose difficulty has a reset schedule still reuses the recent instance without an instance lock
+        virtual bool RecentInstanceIgnoresResetSchedule() const = 0;
+        /// true if an encounter in progress blocks entering a 5 player dungeon (raids are always blocked)
+        virtual bool EncounterBlocksDungeonEntry() const = 0;
+        /// true if mounts are refused and dismounted indoors and in closed battleground start areas
+        virtual bool MountIndoorsRules() const = 0;
     };
 }
 

@@ -434,4 +434,57 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
         REQUIRE(forever.GetBattlegroundMarks(489) != nullptr);
         CHECK(forever.GetBattlegroundMarks(489)->Win == 24951);
     }
+
+    SECTION("fishing catch chance")
+    {
+        int32 chance = 0;
+        CHECK(forever.IsFishCaught(100, 100, 5, chance));
+        CHECK(chance == 5);
+        CHECK_FALSE(forever.IsFishCaught(100, 100, 6, chance));
+        CHECK_FALSE(forever.IsFishCaught(99, 100, 1, chance));
+        CHECK(chance == 4);
+        CHECK(retail.IsFishCaught(100, 100, 100, chance));
+        CHECK(chance == 100);
+        CHECK(retail.IsFishCaught(50, 100, 25, chance));
+        CHECK(chance == 25);
+        CHECK_FALSE(retail.IsFishCaught(50, 100, 26, chance));
+        CHECK(retail.IsFishCaught(1, 100, 1, chance));
+        CHECK(chance == 1);
+    }
+
+    SECTION("group, world and fishing switches")
+    {
+        CHECK(forever.PartyKillXpIsPersonal());
+        CHECK_FALSE(retail.PartyKillXpIsPersonal());
+        CHECK(forever.BattlegroundKillsGiveHonor());
+        CHECK_FALSE(retail.BattlegroundKillsGiveHonor());
+        CHECK(forever.LearnedSkillStartsAtOne());
+        CHECK_FALSE(retail.LearnedSkillStartsAtOne());
+        CHECK(forever.GossipHelloCreditsTalkTo());
+        CHECK_FALSE(retail.GossipHelloCreditsTalkTo());
+        CHECK(forever.UiMapListsOnlyClassicQuests());
+        CHECK_FALSE(retail.UiMapListsOnlyClassicQuests());
+        CHECK_FALSE(forever.FishingNeedsAreaContentTuning());
+        CHECK(retail.FishingNeedsAreaContentTuning());
+        CHECK(forever.FishingSkillUpOnCatchOnly());
+        CHECK_FALSE(retail.FishingSkillUpOnCatchOnly());
+        CHECK_FALSE(forever.FishingPoolAlwaysCatches());
+        CHECK(retail.FishingPoolAlwaysCatches());
+        CHECK(forever.FailedFishingCastLosesFish());
+        CHECK_FALSE(retail.FailedFishingCastLosesFish());
+        CHECK(forever.FishEscapeEndsFishing());
+        CHECK_FALSE(retail.FishEscapeEndsFishing());
+        CHECK(forever.MailAttachmentsAlwaysDelayed());
+        CHECK_FALSE(retail.MailAttachmentsAlwaysDelayed());
+        CHECK(forever.BankTabsAfterFirstUnlockBagSlots());
+        CHECK_FALSE(retail.BankTabsAfterFirstUnlockBagSlots());
+        CHECK_FALSE(retail.SharedCorpseLoot());
+        CHECK_FALSE(forever.MeetingStonesSummon());
+        CHECK(retail.MeetingStonesSummon());
+        CHECK(forever.RecentInstanceIgnoresResetSchedule());
+        CHECK_FALSE(retail.RecentInstanceIgnoresResetSchedule());
+        CHECK_FALSE(forever.EncounterBlocksDungeonEntry());
+        CHECK(retail.EncounterBlocksDungeonEntry());
+        CHECK_FALSE(retail.MountIndoorsRules());
+    }
 }
