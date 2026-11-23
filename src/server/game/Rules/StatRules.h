@@ -77,6 +77,8 @@ namespace Trinity::Rules
         virtual float BaseAttackPower(Player const& player, bool ranged) const = 0;
         /// attack power per 1 weapon damage per second
         virtual float AttackPowerPerDps(Player const& player) const = 0;
+        /// true if SPELL_AURA_598 gives attack power equal to a percent of a stat (misc value = stat)
+        virtual bool AttackPowerFromStatAuras() const = 0;
         /// damage per second of the ammo the attack uses, added to the weapon's damage times its speed (0: no ammo)
         virtual float AmmoDamagePerSecond(Player const& player, WeaponAttackType attType) const = 0;
         /// weapon damage range while in a form with its own swing time (CombatRoundTime, druid feral forms); minDamage/maxDamage hold the weapon's range

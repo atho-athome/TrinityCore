@@ -294,6 +294,13 @@ namespace Trinity::Rules
         return 14.0f;
     }
 
+    // Classic 1.60 aura 598: attack power equal to a percent of a stat. Talents Mental Dexterity 415140 (shaman) and Careful Aim 1223984
+    // (hunter) give 50/100/150% of Intellect by rank (Player::UpdateAttackPowerAndDamage)
+    bool ForeverStatRules::AttackPowerFromStatAuras() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla, VMaNGOS): bows, guns and crossbows add the chosen ammo's damage per second times the weapon speed
     float ForeverStatRules::AmmoDamagePerSecond(Player const& player, WeaponAttackType attType) const
     {

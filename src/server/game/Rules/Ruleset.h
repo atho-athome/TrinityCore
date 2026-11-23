@@ -38,6 +38,7 @@ namespace Trinity::Rules
     class CombatRules;
     class CreatureRules;
     class ItemRules;
+    class MeleeRules;
     class ResistRules;
     class SpellDataRules;
     class SpellMechanicsRules;
@@ -48,7 +49,7 @@ namespace Trinity::Rules
     {
     public:
         Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
-            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items, std::unique_ptr<SpellMechanicsRules> spellMechanics);
+            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items, std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee);
         ~Ruleset();
 
         Ruleset(Ruleset const&) = delete;
@@ -72,6 +73,8 @@ namespace Trinity::Rules
         ItemRules const& Items() const { return *_items; }
         /// runtime spell behaviour: Auto Shot, pushback, global cooldown, power costs and combo points, temporary enchants, pets, procs
         SpellMechanicsRules const& SpellMechanics() const { return *_spellMechanics; }
+        /// melee and physical combat: weapon damage, melee damage modifiers, weapon skill, reactive states, daze, extra attacks, movement speed
+        MeleeRules const& Melee() const { return *_melee; }
 
     private:
         std::string _name;
@@ -83,6 +86,7 @@ namespace Trinity::Rules
         std::unique_ptr<CreatureRules> _creatures;
         std::unique_ptr<ItemRules> _items;
         std::unique_ptr<SpellMechanicsRules> _spellMechanics;
+        std::unique_ptr<MeleeRules> _melee;
     };
 
     using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;

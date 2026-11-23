@@ -37,7 +37,7 @@ namespace Trinity::Rules
 
         // Item stats
 
-        /// damage range of the weapon as equipped by owner (Item::GetClassicWeaponDamage)
+        /// damage range of the weapon as equipped by owner (Player::_ApplyWeaponDamage)
         virtual void WeaponDamage(Item const& item, Player const* owner, float& minDamage, float& maxDamage) const = 0;
         /// armor the item gives on top of its table armor
         virtual float BonusArmor(ItemTemplate const& proto) const = 0;

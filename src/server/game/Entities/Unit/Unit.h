@@ -1136,8 +1136,6 @@ class TC_GAME_API Unit : public WorldObject
         void SendHealSpellLog(HealInfo& healInfo, bool critical = false);
         int32 HealBySpell(HealInfo& healInfo, bool critical = false);
         void SendEnergizeSpellLog(Unit* victim, uint32 spellId, int32 damage, int32 overEnergize, Powers powerType);
-        // Classic 1.60: true when the power a spell gives threatens with the threat modifiers (druid Enrage)
-        static bool ClassicRageThreatTakesModifiers(SpellInfo const* spellInfo);
         void EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damage, Powers powerType);
 
         Aura* AddAura(uint32 spellId, Unit* target);

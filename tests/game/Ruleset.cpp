@@ -21,6 +21,7 @@
 #include "ForeverCreatureRules.h"
 #include "ForeverCombatRules.h"
 #include "ForeverItemRules.h"
+#include "ForeverMeleeRules.h"
 #include "ForeverResistRules.h"
 #include "ForeverSpellDataRules.h"
 #include "ForeverSpellMechanicsRules.h"
@@ -30,6 +31,8 @@
 #include "ItemRules.h"
 #include "ItemTemplate.h"
 #include "RetailItemRules.h"
+#include "MeleeRules.h"
+#include "RetailMeleeRules.h"
 #include "RetailResistRules.h"
 #include "RetailSpellDataRules.h"
 #include "RetailSpellRules.h"
@@ -73,7 +76,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         bool const added = RegisterRuleset("test-mixed", []
         {
             return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<ForeverItemRules>(), std::make_unique<ForeverSpellMechanicsRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<ForeverItemRules>(), std::make_unique<ForeverSpellMechanicsRules>(), std::make_unique<RetailMeleeRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -87,6 +90,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(dynamic_cast<RetailCreatureRules const*>(&sRuleset.Creatures()) != nullptr);
             CHECK(dynamic_cast<ForeverItemRules const*>(&sRuleset.Items()) != nullptr);
             CHECK(dynamic_cast<ForeverSpellMechanicsRules const*>(&sRuleset.SpellMechanics()) != nullptr);
+            CHECK(dynamic_cast<RetailMeleeRules const*>(&sRuleset.Melee()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -237,6 +241,7 @@ TEST_CASE("Creature rules: creature damage and pets", "[Ruleset]")
         CHECK_FALSE(retail.PetsKeepCreatureAttackSpeed());
         CHECK(forever.HunterPetHappinessAndLoyalty());
         CHECK_FALSE(retail.HunterPetHappinessAndLoyalty());
+    }
 }
 
 TEST_CASE("Item rules: durability, random stats, auction deposit", "[Ruleset]")
@@ -277,6 +282,7 @@ TEST_CASE("Item rules: durability, random stats, auction deposit", "[Ruleset]")
         CHECK(forever.CombatEnchantProcCooldown(25) == 10s);
         CHECK(forever.CombatEnchantProcCooldown(26) == 0ms);
         CHECK(retail.CombatEnchantProcCooldown(25) == 0ms);
+    }
 }
 
 TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[Ruleset]")
@@ -318,5 +324,48 @@ TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[
         CHECK(retail.PushbackHasHitLimit());
         CHECK_FALSE(forever.GlobalCooldownScalesWithHaste());
         CHECK(retail.GlobalCooldownScalesWithHaste());
+    }
+}
+
+TEST_CASE("Melee rules: damage rounding, attack power, speed bonuses", "[Ruleset]")
+{
+    ForeverMeleeRules const forever;
+    RetailMeleeRules const retail;
+
+    SECTION("melee damage rounds (forever) or truncates (retail), never below 0")
+    {
+        CHECK(forever.RoundMeleeDamage(10.5f) == 11);
+        CHECK(forever.RoundMeleeDamage(10.4f) == 10);
+        CHECK(retail.RoundMeleeDamage(10.9f) == 10);
+        CHECK(forever.RoundMeleeDamage(-3.0f) == 0);
+        CHECK(retail.RoundMeleeDamage(-3.0f) == 0);
+    }
+
+    SECTION("an equal weapon damage range rolls that damage")
+    {
+        CHECK(forever.RollWeaponDamage(7.0f, 7.0f) == 7);
+        CHECK(retail.RollWeaponDamage(7.0f, 7.0f) == 7);
+        uint32 const rolled = forever.RollWeaponDamage(1.2f, 1.6f);
+        CHECK((rolled == 1 || rolled == 2));
+    }
+
+    SECTION("14 (forever) or 3.5 (retail) attack power per damage per second")
+    {
+        CHECK(forever.AttackPowerPerDps() == 14.0f);
+        CHECK(retail.AttackPowerPerDps() == 3.5f);
+    }
+
+    SECTION("the main speed aura multiplies the stacking bonus (forever) or adds to it (retail)")
+    {
+        CHECK(forever.CombineSpeedBonuses(60.0f, 7.12f, 0.0f) == Catch::Approx(1.0712f * 1.6f));
+        CHECK(retail.CombineSpeedBonuses(60.0f, 7.0f, 0.0f) == Catch::Approx(1.67f));
+        CHECK(forever.CombineSpeedBonuses(0.0f, 0.0f, 40.0f) == Catch::Approx(1.4f));
+        CHECK(retail.CombineSpeedBonuses(0.0f, 0.0f, 40.0f) == Catch::Approx(1.4f));
+    }
+
+    SECTION("defensive state lasts 5 s (forever) or 4 s (retail)")
+    {
+        CHECK(forever.DefensiveStateDuration() == 5000);
+        CHECK(retail.DefensiveStateDuration() == 4000);
     }
 }

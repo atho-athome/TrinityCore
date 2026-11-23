@@ -97,9 +97,10 @@ namespace Trinity::Rules
 
     bool ForeverSpellMechanicsRules::PowerGainThreatTakesModifiers(SpellInfo const* spellInfo) const
     {
-        // Classic 1.60 (WoW Forever): Enrage's rage threatens with the bear form's threat multiplier; other rage gains (Blood Frenzy, Shifting
-        // Power) stay unscaled (wowsims/forever, MIT, docs/evidence EV-0035, EV-0037)
-        return Unit::ClassicRageThreatTakesModifiers(spellInfo);
+        // Classic 1.60 (WoW Forever): druid Enrage 5229's rage, the instant part and every tick, threatens with the threat modifiers (the bear
+        // forms' +115%): about 21.5 threat a 2 rage tick in Bear Form, 2 x 5 x 2.15 (wowsims/forever, MIT, docs/evidence EV-0037). Other rage
+        // gains (Blood Frenzy, Shifting Power) stay unscaled (EV-0035).
+        return spellInfo && spellInfo->Id == 5229;
     }
 
     bool ForeverSpellMechanicsRules::ShieldAbilitiesSkipWeaponProcs() const

@@ -44,6 +44,7 @@ namespace Trinity::Rules
 
         float BaseAttackPower(Player const& player, bool ranged) const override;
         float AttackPowerPerDps(Player const& player) const override;
+        bool AttackPowerFromStatAuras() const override;
         float AmmoDamagePerSecond(Player const& player, WeaponAttackType attType) const override;
         void FormWeaponDamage(Player const& player, SpellShapeshiftFormEntry const& form, float attackPowerMod, float& minDamage, float& maxDamage) const override;
 

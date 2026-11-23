@@ -2371,12 +2371,6 @@ float Item::GetClassicWeaponDPS(Player const* owner) const
     return GetTemplate()->GetClassicDPS(GetItemLevel(owner), _bonusData.ClassicReducedCasterDps);
 }
 
-// The weapon's damage range as equipped by owner: the ruleset's (Classic 1.60: caster share and QualityModifier, EV-0097)
-void Item::GetClassicWeaponDamage(Player const* owner, float& minDamage, float& maxDamage) const
-{
-    sRuleset.Items().WeaponDamage(*this, owner, minDamage, maxDamage);
-}
-
 uint32 Item::GetItemLevel(Player const* owner) const
 {
     ItemTemplate const* itemTemplate = GetTemplate();

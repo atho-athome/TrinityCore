@@ -175,6 +175,11 @@ namespace Trinity::Rules
         return 3.5f;
     }
 
+    bool RetailStatRules::AttackPowerFromStatAuras() const
+    {
+        return false;
+    }
+
     float RetailStatRules::AmmoDamagePerSecond(Player const& /*player*/, WeaponAttackType /*attType*/) const
     {
         return 0.0f;

@@ -21,6 +21,7 @@
 #include "ForeverCreatureRules.h"
 #include "ForeverCombatRules.h"
 #include "ForeverItemRules.h"
+#include "ForeverMeleeRules.h"
 #include "ForeverResistRules.h"
 #include "ForeverSpellDataRules.h"
 #include "ForeverSpellMechanicsRules.h"
@@ -31,6 +32,10 @@
 #include "RetailCombatRules.h"
 #include "RetailCreatureRules.h"
 #include "RetailItemRules.h"
+#include "MeleeRules.h"
+#include "ResistRules.h"
+#include "RetailCombatRules.h"
+#include "RetailMeleeRules.h"
 #include "RetailResistRules.h"
 #include "RetailSpellDataRules.h"
 #include "RetailSpellRules.h"
@@ -49,14 +54,11 @@
 namespace Trinity::Rules
 {
     Ruleset::Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
-        std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures)
+        std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items,
+        std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee)
         : _name(std::move(name)), _combat(std::move(combat)), _stats(std::move(stats)), _spells(std::move(spells)), _resists(std::move(resists)),
-        _spellData(std::move(spellData)), _creatures(std::move(creatures))
-        std::unique_ptr<ResistRules> resists, std::unique_ptr<ItemRules> items)
-        : _name(std::move(name)), _combat(std::move(combat)), _stats(std::move(stats)), _spells(std::move(spells)), _resists(std::move(resists)), _items(std::move(items))
-        std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellMechanicsRules> spellMechanics)
-        : _name(std::move(name)), _combat(std::move(combat)), _stats(std::move(stats)), _spells(std::move(spells)), _resists(std::move(resists)),
-        _spellMechanics(std::move(spellMechanics))
+        _spellData(std::move(spellData)), _creatures(std::move(creatures)), _items(std::move(items)), _spellMechanics(std::move(spellMechanics)),
+        _melee(std::move(melee))
     {
     }
 
@@ -67,13 +69,13 @@ namespace Trinity::Rules
         std::unique_ptr<Ruleset> MakeForever()
         {
             return std::make_unique<Ruleset>(std::string(ForeverRulesetName), std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<ForeverSpellRules>(),
-                std::make_unique<ForeverResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<ForeverCreatureRules>(), std::make_unique<ForeverItemRules>(), std::make_unique<ForeverSpellMechanicsRules>());
+                std::make_unique<ForeverResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<ForeverCreatureRules>(), std::make_unique<ForeverItemRules>(), std::make_unique<ForeverSpellMechanicsRules>(), std::make_unique<ForeverMeleeRules>());
         }
 
         std::unique_ptr<Ruleset> MakeRetail()
         {
             return std::make_unique<Ruleset>(std::string(RetailRulesetName), std::make_unique<RetailCombatRules>(), std::make_unique<RetailStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>(), std::make_unique<RetailSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<RetailItemRules>(), std::make_unique<RetailSpellMechanicsRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<RetailSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<RetailItemRules>(), std::make_unique<RetailSpellMechanicsRules>(), std::make_unique<RetailMeleeRules>());
         }
 
         std::map<std::string, RulesetFactory, std::less<>>& Factories()
