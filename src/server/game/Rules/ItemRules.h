@@ -27,7 +27,7 @@ struct ItemTemplate;
 namespace Trinity::Rules
 {
     /// Item rules: weapon damage and the stats an item gives besides its stat list (Player::_ApplyItemBonuses), weapon and enchantment
-    /// procs (Player::CastItemCombatSpell), bag and equip rules, durability loss, sell price, auction deposit and disenchanting.
+    /// procs (Player::CastItemCombatSpell), bag and equip rules, sell price, auction durations, prices and deposit, and disenchanting.
     /// Implementations: Rules/Forever/ForeverItemRules.cpp (Classic 1.60 rules) and Rules/Retail/RetailItemRules.cpp (upstream rules).
     /// Methods are const and keep no state: they are called from every map thread.
     class TC_GAME_API ItemRules
@@ -49,6 +49,9 @@ namespace Trinity::Rules
         virtual uint32 ThrownWeaponSkill() const = 0;
         /// RandPropPoints column of a ranged weapon (INVTYPE_RANGED, INVTYPE_THROWN, INVTYPE_RANGEDRIGHT) for random stats
         virtual uint32 RangedRandomPropertyIndex(uint32 inventoryType, uint32 subClass) const = 0;
+        /// true if the item stats ITEM_MOD_SPELL_HEALING_DONE, ITEM_MOD_SPELL_DAMAGE_DONE (items and enchantments) and ITEM_MOD_BLOCK_VALUE
+        /// (items) count
+        virtual bool SpellHealingDamageAndBlockValueStats() const = 0;
 
         // Procs
 
@@ -72,17 +75,25 @@ namespace Trinity::Rules
         virtual bool ProfessionBagsUseReagentBagSlot() const = 0;
         /// true if putting a weapon in a hand starts that hand's swing from the beginning
         virtual bool EquipRestartsSwingTimer() const = 0;
+        /// true if a new bag a player receives goes straight into a free bag slot (Player::CanStoreItem)
+        virtual bool AutoEquipNewBags() const = 0;
 
-        // Durability, price, auctions, disenchanting
+        // Price, auctions, disenchanting
 
         /// vendor sell price of one item
         virtual uint32 SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const = 0;
-        /// auction deposit of a commodity listing per MIN_AUCTION_TIME (depositRate: AuctionHouse.db2 DepositRate, percent)
+        /// auction deposit of a commodity listing per MinAuctionTime (depositRate: AuctionHouse.db2 DepositRate, percent)
         virtual uint64 CommodityAuctionDeposit(uint32 sellPrice, uint32 quantity, uint32 depositRate) const = 0;
-        /// auction deposit of an item listing per MIN_AUCTION_TIME
+        /// auction deposit of an item listing per MinAuctionTime
         virtual uint64 ItemAuctionDeposit(uint32 sellPrice, uint32 depositRate) const = 0;
         /// true if an ITEM_FLAG2_DISENCHANT_TO_LOOT_TABLE item disenchants into its own disenchant_loot_template entry when it has one
         virtual bool DisenchantToOwnLootTable() const = 0;
+        /// shortest auction duration in seconds; the deposit is charged per this time
+        virtual uint32 MinAuctionTime() const = 0;
+        /// true if an auction may be listed for runTime minutes
+        virtual bool IsValidAuctionRunTime(uint32 runTime) const = 0;
+        /// true if bids and listing prices must be whole silver
+        virtual bool AuctionPricesInWholeSilver() const = 0;
     };
 }
 

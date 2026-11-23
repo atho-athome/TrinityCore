@@ -456,15 +456,15 @@ static uint64 ApplyAuctionDepositRate(uint64 deposit)
 uint64 AuctionHouseMgr::GetCommodityAuctionDeposit(ItemTemplate const* item, Minutes time, uint32 quantity, uint32 depositRate /*= 5*/)
 {
     uint32 sellPrice = item->GetSellPrice();
-    // the deposit per MIN_AUCTION_TIME is the ruleset's (Classic 1.60: DepositRate% of the vendor price, see ItemRules)
-    uint64 deposit = sRuleset.Items().CommodityAuctionDeposit(sellPrice, quantity, depositRate) * (time.count() / (MIN_AUCTION_TIME / MINUTE));
+    // the deposit per ItemRules::MinAuctionTime is the ruleset's (Classic 1.60: DepositRate% of the vendor price per 2 hours, see ItemRules)
+    uint64 deposit = sRuleset.Items().CommodityAuctionDeposit(sellPrice, quantity, depositRate) * (time.count() / (sRuleset.Items().MinAuctionTime() / MINUTE));
     return ApplyAuctionDepositRate(deposit);
 }
 
 uint64 AuctionHouseMgr::GetItemAuctionDeposit(Player const* player, Item const* item, Minutes time, uint32 depositRate /*= 5*/)
 {
     uint32 sellPrice = item->GetSellPrice(player);
-    uint64 deposit = sRuleset.Items().ItemAuctionDeposit(sellPrice, depositRate) * (time.count() / (MIN_AUCTION_TIME / MINUTE));
+    uint64 deposit = sRuleset.Items().ItemAuctionDeposit(sellPrice, depositRate) * (time.count() / (sRuleset.Items().MinAuctionTime() / MINUTE));
     return ApplyAuctionDepositRate(deposit);
 }
 

@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 #include "RetailItemRules.h"
+#include "Common.h"
 #include "DB2Stores.h"
 #include "Item.h"
 #include "ItemTemplate.h"
@@ -63,6 +64,11 @@ namespace Trinity::Rules
         }
     }
 
+    bool RetailItemRules::SpellHealingDamageAndBlockValueStats() const
+    {
+        return false;
+    }
+
     bool RetailItemRules::FeralSpecialsSkipWeaponProcs() const
     {
         return false;
@@ -101,6 +107,11 @@ namespace Trinity::Rules
     bool RetailItemRules::EquipRestartsSwingTimer() const
     {
         return false;
+    }
+
+    bool RetailItemRules::AutoEquipNewBags() const
+    {
+        return true;
     }
 
     uint32 RetailItemRules::SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const
@@ -142,5 +153,29 @@ namespace Trinity::Rules
     bool RetailItemRules::DisenchantToOwnLootTable() const
     {
         return false;
+    }
+
+    uint32 RetailItemRules::MinAuctionTime() const
+    {
+        return 12 * HOUR;
+    }
+
+    bool RetailItemRules::IsValidAuctionRunTime(uint32 runTime) const
+    {
+        switch (runTime)
+        {
+            case 1 * (12 * HOUR) / MINUTE:
+            case 2 * (12 * HOUR) / MINUTE:
+            case 4 * (12 * HOUR) / MINUTE:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // auction house does not deal with copper
+    bool RetailItemRules::AuctionPricesInWholeSilver() const
+    {
+        return true;
     }
 }

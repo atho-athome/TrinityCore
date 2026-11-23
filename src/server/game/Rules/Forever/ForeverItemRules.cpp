@@ -15,9 +15,11 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 #include "ForeverItemRules.h"
+#include "Common.h"
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Player.h"
+#include "World.h"
 #include <algorithm>
 #include <cmath>
 
@@ -91,6 +93,13 @@ namespace Trinity::Rules
         return 4;
     }
 
+    // Classic 1.60: the vanilla item stats "Increases healing done by up to X", "... and damage done by up to Y for all magical spells"
+    // (Player::_ApplyClassicSpellHealingOrDamageMod) and the shield block value of the gear (Player::GetClassicShieldBlockValue)
+    bool ForeverItemRules::SpellHealingDamageAndBlockValueStats() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (WoW Forever): in Cat or Bear Form only the paw's white swings roll the weapon's chance-on-hit spell; Cat Form
     // specials rolled Rot-Covered Harpoon's Rot 0 times in 196 where 4.7 were expected (wowsims/forever, MIT, docs/evidence
     // EV-0122)
@@ -145,6 +154,13 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60 (WoW Forever, Blizzard notes of 2 November 2026): new bags are no longer equipped automatically; the player
+    // puts them on by hand. Classic.AutoEquipNewBags = 1 brings the old behaviour back.
+    bool ForeverItemRules::AutoEquipNewBags() const
+    {
+        return sWorld->getBoolConfig(CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS);
+    }
+
     // Classic: always the item's own sell price, the one its tooltip shows. 919 client items have no gold-cost override flag
     // and got the retail item level formula instead (a different price, or money for items the game marks as unsellable)
     uint32 ForeverItemRules::SellPrice(ItemTemplate const* proto, uint32 /*quality*/, uint32 /*itemLevel*/) const
@@ -169,5 +185,30 @@ namespace Trinity::Rules
     bool ForeverItemRules::DisenchantToOwnLootTable() const
     {
         return true;
+    }
+
+    // Classic 1.60: auctions run 2, 8 or 24 hours (retail 12, 24 or 48)
+    uint32 ForeverItemRules::MinAuctionTime() const
+    {
+        return 2 * HOUR;
+    }
+
+    bool ForeverItemRules::IsValidAuctionRunTime(uint32 runTime) const
+    {
+        switch (runTime)
+        {
+            case 1 * (2 * HOUR) / MINUTE:
+            case 4 * (2 * HOUR) / MINUTE:
+            case 12 * (2 * HOUR) / MINUTE:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // Classic 1.60: prices and bids may be any copper amount
+    bool ForeverItemRules::AuctionPricesInWholeSilver() const
+    {
+        return false;
     }
 }

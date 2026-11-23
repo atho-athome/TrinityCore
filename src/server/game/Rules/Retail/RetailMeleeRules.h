@@ -32,7 +32,6 @@ namespace Trinity::Rules
         bool FormSwingTimeIsNormalizedSpeed() const override;
 
         float AttackPowerPerDps() const override;
-        bool PetHappinessModifiesDamage() const override;
         bool FlatDamageTakenReductionCappedAtHalf() const override;
         int32 RoundMeleeDamage(float damage) const override;
 
