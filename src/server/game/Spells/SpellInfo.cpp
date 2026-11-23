@@ -36,6 +36,7 @@
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellDataRules.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellRules.h"
 #include "TraitMgr.h"
@@ -448,7 +449,7 @@ SpellEffectInfo::SpellEffectInfo(SpellInfo const* spellInfo, SpellEffectEntry co
     _spellInfo = spellInfo;
     EffectIndex = SpellEffIndex(_effect.EffectIndex);
     Effect = SpellEffects(_effect.Effect);
-    ApplyAuraName = AuraType(GetClassicAuraType(_effect.EffectAura));
+    ApplyAuraName = AuraType(sRuleset.SpellData().ClassicSpellData() ? GetClassicAuraType(_effect.EffectAura) : _effect.EffectAura);
     ApplyAuraPeriod = _effect.EffectAuraPeriod;
     BasePoints = _effect.EffectBasePoints;
     RealPointsPerLevel = _effect.EffectRealPointsPerLevel;
@@ -2703,7 +2704,7 @@ SpellCastResult SpellInfo::CheckTarget(WorldObject const* caster, WorldObject co
         if (HasEffect(SPELL_EFFECT_SELF_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT_NEW))
             return SPELL_FAILED_TARGET_CANNOT_BE_RESURRECTED;
 
-    if (HasAttribute(SPELL_ATTR8_ENFORCE_IN_COMBAT_RESSURECTION_LIMIT) && sWorld->getBoolConfig(CONFIG_INSTANCE_COMBAT_RES_LIMIT))
+    if (HasAttribute(SPELL_ATTR8_ENFORCE_IN_COMBAT_RESSURECTION_LIMIT) && sRuleset.SpellMechanics().EnforcesCombatResurrectionLimit())
         if (Map* map = caster->GetMap())
             if (InstanceMap* iMap = map->ToInstanceMap())
                 if (InstanceScript* instance = iMap->GetInstanceScript())
@@ -3207,8 +3208,7 @@ void SpellInfo::_LoadSpellSpecific()
                     }
                 }
 
-                // Retail aura identifiers retain their existing behavior.
-                // only paladin auras have this (for palaldin class family)
+                // only paladin auras have this (for paladin class family); the retail aura ids keep their existing behaviour
                 switch (Id)
                 {
                     case 465:    // Devotion Aura

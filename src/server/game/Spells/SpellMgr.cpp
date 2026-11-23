@@ -2609,7 +2609,7 @@ void SpellMgr::LoadSpellInfoStore()
     for (SpellEffectEntry const* effect : sSpellEffectStore)
     {
         ASSERT(effect->EffectIndex < MAX_SPELL_EFFECTS, "MAX_SPELL_EFFECTS must be at least %d", effect->EffectIndex + 1);
-        int32 const effectAura = GetClassicAuraType(effect->EffectAura);
+        int32 const effectAura = sRuleset.SpellData().ClassicSpellData() ? GetClassicAuraType(effect->EffectAura) : effect->EffectAura;
         if (effect->Effect >= TOTAL_SPELL_EFFECTS || effectAura < 0 || effectAura >= int32(TOTAL_AURAS)
             || effect->ImplicitTarget[0] >= TOTAL_SPELL_TARGETS || effect->ImplicitTarget[1] >= TOTAL_SPELL_TARGETS)
         {

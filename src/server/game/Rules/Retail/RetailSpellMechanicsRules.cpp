@@ -47,7 +47,12 @@ namespace Trinity::Rules
         return false;
     }
 
-    bool RetailSpellMechanicsRules::MeleeSwingsDuringExplosiveCasts() const
+    bool RetailSpellMechanicsRules::EnforcesCombatResurrectionLimit() const
+    {
+        return true;
+    }
+
+    bool RetailSpellMechanicsRules::AllowsReleaseDuringEncounter() const
     {
         return false;
     }
@@ -82,6 +87,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailSpellMechanicsRules::WarriorComboPointIsOverpowerWindow() const
+    {
+        return false;
+    }
+
     bool RetailSpellMechanicsRules::ShieldAbilitiesSkipWeaponProcs() const
     {
         return false;
@@ -102,11 +112,6 @@ namespace Trinity::Rules
         return false;
     }
 
-    bool RetailSpellMechanicsRules::HunterPetFoodGivesHappiness() const
-    {
-        return false;
-    }
-
     int32 RetailSpellMechanicsRules::FishingBiteEndSeconds(int32 /*channelDurationMs*/) const
     {
         int32 lastSec = 0;
@@ -117,6 +122,16 @@ namespace Trinity::Rules
             case 2: lastSec = 13; break;
         }
         return lastSec;
+    }
+
+    bool RetailSpellMechanicsRules::RangedShotsUseAmmo() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::HunterPetsTeachWildSpells() const
+    {
+        return false;
     }
 
     uint32 RetailSpellMechanicsRules::MoonkinFormPassiveSpell() const

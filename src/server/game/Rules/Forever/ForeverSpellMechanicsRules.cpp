@@ -21,6 +21,7 @@
 #include "SpellInfo.h"
 #include "Unit.h"
 #include "Util.h"
+#include "World.h"
 #include <algorithm>
 
 namespace Trinity::Rules
@@ -53,8 +54,15 @@ namespace Trinity::Rules
         return true;
     }
 
-    bool ForeverSpellMechanicsRules::MeleeSwingsDuringExplosiveCasts() const
+    bool ForeverSpellMechanicsRules::EnforcesCombatResurrectionLimit() const
     {
+        // Classic 1.60 (vanilla) had no combat resurrection limit; the fork's Instance.CombatResurrectionLimit switches it on
+        return sWorld->getBoolConfig(CONFIG_INSTANCE_COMBAT_RES_LIMIT);
+    }
+
+    bool ForeverSpellMechanicsRules::AllowsReleaseDuringEncounter() const
+    {
+        // Vanilla: a dead player can always release, boss fight or not.
         return true;
     }
 
@@ -103,6 +111,11 @@ namespace Trinity::Rules
         return spellInfo && spellInfo->Id == 5229;
     }
 
+    bool ForeverSpellMechanicsRules::WarriorComboPointIsOverpowerWindow() const
+    {
+        return true;
+    }
+
     bool ForeverSpellMechanicsRules::ShieldAbilitiesSkipWeaponProcs() const
     {
         // Classic 1.60 (WoW Forever): an ability that requires a shield (Shield Slam, Shield Bash) strikes with the shield, so a weapon's
@@ -132,16 +145,23 @@ namespace Trinity::Rules
         return true;
     }
 
-    bool ForeverSpellMechanicsRules::HunterPetFoodGivesHappiness() const
-    {
-        return true;
-    }
-
     int32 ForeverSpellMechanicsRules::FishingBiteEndSeconds(int32 channelDurationMs) const
     {
         // Classic 1.60 (official beta sniff): the fish bites anywhere from a few seconds after the cast to near the end of
         // the 30 s channel (8-25 s seen), not only at TC's three fixed times (17/23/25 s)
         return irand(3, std::max(3, channelDurationMs / IN_MILLISECONDS - 5));
+    }
+
+    bool ForeverSpellMechanicsRules::RangedShotsUseAmmo() const
+    {
+        // Classic 1.60: every shot of a bow, gun or crossbow uses one arrow or bullet
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::HunterPetsTeachWildSpells() const
+    {
+        // Classic 1.60 (vanilla): a hunter pet using an ability it knew in the wild may teach it to its hunter
+        return true;
     }
 
     uint32 ForeverSpellMechanicsRules::MoonkinFormPassiveSpell() const

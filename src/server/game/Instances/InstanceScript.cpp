@@ -36,9 +36,11 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "RBAC.h"
+#include "Ruleset.h"
 #include "ScriptedCreature.h"
 #include "ScriptReloadMgr.h"
 #include "SmartEnum.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "Timer.h"
 #include "World.h"
@@ -416,8 +418,9 @@ bool InstanceScript::SetBossState(uint32 id, EncounterState state)
                     InitializeCombatResurrections(1, resInterval);
                     SendClassicEncounterStart(bossInfo->GetDungeonEncounterForDifficulty(instance->GetDifficultyID()));
                     SendEncounterStart(1, 9, resInterval, resInterval);
-                    // Vanilla: a dead player can always release, boss fight or not.
-                    instance->SendToPlayers(WorldPackets::Instance::InstanceEncounterAllowReleaseInProgress().Write());
+                    // SpellMechanicsRules::AllowsReleaseDuringEncounter (vanilla: a dead player can always release, boss fight or not)
+                    if (sRuleset.SpellMechanics().AllowsReleaseDuringEncounter())
+                        instance->SendToPlayers(WorldPackets::Instance::InstanceEncounterAllowReleaseInProgress().Write());
 
                     instance->DoOnPlayers([](Player* player)
                     {

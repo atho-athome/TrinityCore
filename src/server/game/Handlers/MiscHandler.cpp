@@ -51,8 +51,10 @@
 #include "OutdoorPvP.h"
 #include "Player.h"
 #include "RestMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
+#include "SpellMechanicsRules.h"
 #include "SpellPackets.h"
 #include "WhoListStorage.h"
 #include "WhoPackets.h"
@@ -520,7 +522,7 @@ void WorldSession::HandleResurrectResponse(WorldPackets::Misc::ResurrectResponse
     {
         if (InstanceScript* instance = ressPlayer->GetInstanceScript())
         {
-            if (sWorld->getBoolConfig(CONFIG_INSTANCE_COMBAT_RES_LIMIT) && instance->IsEncounterInProgress())
+            if (sRuleset.SpellMechanics().EnforcesCombatResurrectionLimit() && instance->IsEncounterInProgress())
             {
                 if (!instance->GetCombatResurrectionCharges())
                     return;

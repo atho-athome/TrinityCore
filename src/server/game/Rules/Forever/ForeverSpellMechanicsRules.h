@@ -31,7 +31,8 @@ namespace Trinity::Rules
         bool PushbackHasHitLimit() const override;
         bool GlobalCooldownScalesWithHaste() const override;
         bool CorruptedMindFizzlesHeals() const override;
-        bool MeleeSwingsDuringExplosiveCasts() const override;
+        bool EnforcesCombatResurrectionLimit() const override;
+        bool AllowsReleaseDuringEncounter() const override;
 
         bool BlockedHitPaysFullPowerCost() const override;
         bool PaysPowerCostOnMiss(SpellPowerCost& cost) const override;
@@ -39,13 +40,15 @@ namespace Trinity::Rules
         bool OnlySpentManaStartsFiveSecondRule() const override;
         bool ComboPointsBelongToOneTarget() const override;
         bool PowerGainThreatTakesModifiers(SpellInfo const* spellInfo) const override;
+        bool WarriorComboPointIsOverpowerWindow() const override;
 
         bool ShieldAbilitiesSkipWeaponProcs() const override;
         bool TemporaryEnchantsIgnoreItemLevel() const override;
         bool TemporaryEnchantDurationAndChargesFromSpell() const override;
         bool PetSpellLearningChecksRankAndFamily() const override;
-        bool HunterPetFoodGivesHappiness() const override;
         int32 FishingBiteEndSeconds(int32 channelDurationMs) const override;
+        bool RangedShotsUseAmmo() const override;
+        bool HunterPetsTeachWildSpells() const override;
 
         uint32 MoonkinFormPassiveSpell() const override;
         bool UnchainedRanksDoNotStack() const override;
