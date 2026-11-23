@@ -17,10 +17,13 @@
 
 #include "tc_catch2.h"
 #include "CombatRules.h"
+#include "CreatureRules.h"
+#include "ForeverCreatureRules.h"
 #include "ForeverCombatRules.h"
 #include "ForeverResistRules.h"
 #include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
+#include "RetailCreatureRules.h"
 #include "RetailResistRules.h"
 #include "RetailSpellRules.h"
 #include "ResistRules.h"
@@ -56,7 +59,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         bool const added = RegisterRuleset("test-mixed", []
         {
             return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<RetailCreatureRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -66,6 +69,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(dynamic_cast<ForeverCombatRules const*>(&sRuleset.Combat()) != nullptr);
             CHECK(dynamic_cast<RetailSpellRules const*>(&sRuleset.Spells()) != nullptr);
             CHECK(dynamic_cast<RetailResistRules const*>(&sRuleset.Resists()) != nullptr);
+            CHECK(dynamic_cast<RetailCreatureRules const*>(&sRuleset.Creatures()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -155,5 +159,47 @@ TEST_CASE("Resist rules: spell hit table and partial resists", "[Ruleset]")
         CHECK(forever.ResistShare(nullptr, true, ClassicResistRoll::Spell) == 1.0f);
         CHECK(retail.TakesPartialResist(nullptr, ClassicResistRoll::Binary));
         CHECK(retail.ResistShare(nullptr, true, ClassicResistRoll::TenthShare) == 1.0f);
+    }
+}
+
+TEST_CASE("Creature rules: creature damage and pets", "[Ruleset]")
+{
+    ForeverCreatureRules const forever;
+    RetailCreatureRules const retail;
+
+    SECTION("creature weapon damage range around the base damage")
+    {
+        float minDamage = 0.0f, maxDamage = 0.0f;
+        forever.BaseWeaponDamage(100.0f, minDamage, maxDamage);
+        CHECK(minDamage == 100.0f * 0.86f);
+        CHECK(maxDamage == 100.0f * 1.14f);
+        retail.BaseWeaponDamage(100.0f, minDamage, maxDamage);
+        CHECK(minDamage == 100.0f);
+        CHECK(maxDamage == 150.0f);
+    }
+
+    SECTION("attack power: only aura changes at 14 per dps (forever), all of it at 3.5 per dps (retail)")
+    {
+        CHECK(forever.AttackPowerDamage(170.0f, 100.0f) == 5.0f);
+        CHECK(forever.AttackPowerDamage(100.0f, 100.0f) == 0.0f);
+        CHECK(retail.AttackPowerDamage(70.0f, 100.0f) == 20.0f);
+        CHECK(forever.PetAttackPowerPerDps() == 14.0f);
+        CHECK(retail.PetAttackPowerPerDps() == 3.5f);
+    }
+
+    SECTION("vanilla trainer, totem and pet rules are forever only")
+    {
+        CHECK(forever.TalentResetMinLevel() == 10);
+        CHECK(retail.TalentResetMinLevel() == 15);
+        CHECK(forever.OnlyFactionAlignedCreaturesArePvP());
+        CHECK_FALSE(retail.OnlyFactionAlignedCreaturesArePvP());
+        CHECK(forever.PlayerTotemsTakePlayerLevel());
+        CHECK_FALSE(retail.PlayerTotemsTakePlayerLevel());
+        CHECK_FALSE(forever.PetsScaleWithOwner());
+        CHECK(retail.PetsScaleWithOwner());
+        CHECK(forever.PetsKeepCreatureAttackSpeed());
+        CHECK_FALSE(retail.PetsKeepCreatureAttackSpeed());
+        CHECK(forever.HunterPetHappinessAndLoyalty());
+        CHECK_FALSE(retail.HunterPetHappinessAndLoyalty());
     }
 }

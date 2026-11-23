@@ -22,6 +22,7 @@
 #include "ClassicOpcodes.h"
 #include "ClassicSpellValue.h"
 #include "Pet.h"
+#include "CreatureRules.h"
 #include "Ruleset.h"
 #include "StatRules.h"
 #include "GameTables.h"
@@ -1012,7 +1013,7 @@ void Player::_RemoveAllStatBonuses()
 int32 Creature::GetCreatePowerValue(Powers power) const
 {
     // Classic 1.60: hunter pet happiness, 0..1000000
-    if (power == POWER_HAPPINESS)
+    if (power == POWER_HAPPINESS && sRuleset.Creatures().HunterPetHappinessAndLoyalty())
         return IsPet() && ToPet()->HasHappiness() ? Pet::HAPPINESS_MAX : 0;
 
     if (PowerTypeEntry const* powerType = sDB2Manager.GetPowerTypeEntry(power))
@@ -1073,7 +1074,7 @@ uint32 Creature::GetPowerIndex(Powers power) const
         case POWER_ALTERNATE_MOUNT:
             return 5;
         case POWER_HAPPINESS:           // Classic 1.60: hunter pets only, power slot 6 (sniffs of the official beta)
-            if (IsPet() && ToPet()->getPetType() == HUNTER_PET)
+            if (IsPet() && ToPet()->HasHappiness())
                 return 6;
             break;
         default:
@@ -1187,10 +1188,8 @@ void Creature::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, 
 
     float attackPower      = GetTotalAttackPowerValue(attType, false);
     float attackSpeedMulti = GetAPMultiplier(attType, normalized);
-    // Classic 1.60 (vanilla): the base damage already holds the creature's own attack power; only attack power changes from
-    // auras (Battle Shout, Demoralizing Shout...) count, at the vanilla 14 attack power per 1 damage per second
     float baseAttackPower  = attType == RANGED_ATTACK ? m_baseRangedAttackPower : m_baseAttackPower;
-    float baseValue        = GetFlatModifierValue(unitMod, BASE_VALUE) + ((attackPower - baseAttackPower) / 14.0f) * variance;
+    float baseValue        = GetFlatModifierValue(unitMod, BASE_VALUE) + sRuleset.Creatures().AttackPowerDamage(attackPower, baseAttackPower) * variance;
     float basePct          = GetPctModifierValue(unitMod, BASE_PCT) * attackSpeedMulti;
     float totalValue       = GetFlatModifierValue(unitMod, TOTAL_VALUE);
     float totalPct         = addTotalPct ? GetPctModifierValue(unitMod, TOTAL_PCT) : 1.0f;
@@ -1262,7 +1261,24 @@ bool Guardian::UpdateStats(Stats stat)
         ownersBonus = float(owner->GetStat(stat)) * mod;
         value += ownersBonus;
     }
-    // Classic 1.60 (vanilla): pets get no share of their owner's stamina or intellect (that came with The Burning Crusade)
+    // forever (vanilla): pets get no share of their owner's stamina or intellect (that came with The Burning Crusade)
+    else if (!sRuleset.Creatures().PetsScaleWithOwner())
+    {
+    }
+    else if (stat == STAT_STAMINA)
+    {
+        ownersBonus = CalculatePct(owner->GetStat(STAT_STAMINA), 30);
+        value += ownersBonus;
+    }
+                                                            //warlock's and mage's pets gain 30% of owner's intellect
+    else if (stat == STAT_INTELLECT)
+    {
+        if (owner->GetClass() == CLASS_WARLOCK || owner->GetClass() == CLASS_MAGE)
+        {
+            ownersBonus = CalculatePct(owner->GetStat(stat), 30);
+            value += ownersBonus;
+        }
+    }
 /*
     else if (stat == STAT_STRENGTH)
     {
@@ -1310,7 +1326,12 @@ void Guardian::UpdateResistances(uint32 school)
         float baseValue = GetFlatModifierValue(UnitMods(UNIT_MOD_RESISTANCE_START + school), BASE_VALUE);
         float bonusValue = GetTotalAuraModValue(UnitMods(UNIT_MOD_RESISTANCE_START + school)) - baseValue;
 
-        // Classic 1.60 (vanilla): pets do not inherit their owner's resistances
+        // hunter and warlock pets gain 40% of owner's resistance (forever, vanilla: nothing)
+        if (IsPet() && sRuleset.Creatures().PetsScaleWithOwner())
+        {
+            baseValue += float(CalculatePct(m_owner->GetResistance(SpellSchools(school)), 40));
+            bonusValue += float(CalculatePct(m_owner->GetBonusResistanceMod(SpellSchools(school)), 40));
+        }
 
         SetResistance(SpellSchools(school), int32(baseValue));
         SetBonusResistanceMod(SpellSchools(school), int32(bonusValue));
@@ -1326,7 +1347,14 @@ void Guardian::UpdateArmor()
     float bonus_armor = 0.0f;
     UnitMods unitMod = UNIT_MOD_ARMOR;
 
-    // Classic 1.60 (vanilla): pets do not inherit their owner's armor
+    // hunter pets gain 35% of owner's armor value, warlock pets gain 100% of owner's armor (forever, vanilla: nothing)
+    if (!sRuleset.Creatures().PetsScaleWithOwner())
+    {
+    }
+    else if (IsHunterPet())
+        bonus_armor = float(CalculatePct(m_owner->GetArmor(), 70));
+    else if (IsPet())
+        bonus_armor = m_owner->GetArmor();
 
     value  = GetFlatModifierValue(unitMod, BASE_VALUE);
     baseValue = value;
@@ -1394,8 +1422,15 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
     Player* owner = GetOwner() ? GetOwner()->ToPlayer() : nullptr;
     if (owner)
     {
-        if (IsHunterPet())                      // Classic 1.60 (vanilla): hunter pets get nothing from their owner's attack power
+        if (IsHunterPet())                      //hunter pets benefit from owner's attack power
         {
+            // forever (vanilla): hunter pets get nothing from their owner's attack power
+            if (sRuleset.Creatures().PetsScaleWithOwner())
+            {
+                float mod = 1.0f;                                                 //Hunter contribution modifier
+                bonusAP = owner->GetTotalAttackPowerValue(RANGED_ATTACK) * 0.22f * mod;
+                SetBonusDamage(int32(owner->GetTotalAttackPowerValue(RANGED_ATTACK) * 0.1287f * mod));
+            }
         }
         else if (IsPetGhoul()) //ghouls benefit from deathknight's attack power (may be summon pet or not)
         {
@@ -1408,9 +1443,20 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
             bonusAP = owner->GetTotalAttackPowerValue(BASE_ATTACK) * dmg_multiplier;
             SetBonusDamage(int32(owner->GetTotalAttackPowerValue(BASE_ATTACK) * dmg_multiplier));
         }
-        // Classic 1.60 (vanilla): demons get nothing from their warlock's fire or shadow damage
+        //demons benefit from warlocks shadow or fire damage
         else if (IsPet())
         {
+            // forever (vanilla): demons get nothing from their warlock's fire or shadow damage
+            if (sRuleset.Creatures().PetsScaleWithOwner())
+            {
+                int32 fire = owner->m_activePlayerData->ModDamageDonePos[SPELL_SCHOOL_FIRE] - owner->m_activePlayerData->ModDamageDoneNeg[SPELL_SCHOOL_FIRE];
+                int32 shadow = owner->m_activePlayerData->ModDamageDonePos[SPELL_SCHOOL_SHADOW] - owner->m_activePlayerData->ModDamageDoneNeg[SPELL_SCHOOL_SHADOW];
+                int32 maximum  = (fire > shadow) ? fire : shadow;
+                if (maximum < 0)
+                    maximum = 0;
+                SetBonusDamage(int32(maximum * 0.15f));
+                bonusAP = maximum * 0.57f;
+            }
         }
         //water elementals benefit from mage's frost damage
         else if (GetEntry() == ENTRY_WATER_ELEMENTAL)
@@ -1466,12 +1512,12 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
     // Classic 1.60: a hunter pet swings at 2.0 sec and its Faster / Slower Attack passive gives it its wild speed. Attack power counts per
     // second of that speed, as when the beast had it as its own swing time (vanilla: a pet's attack power is worth the same damage per
     // second at any speed); the haste of Frenzy and other auras still adds damage per second.
-    if (IsHunterPet())
+    if (IsHunterPet() && sRuleset.Creatures().PetsKeepCreatureAttackSpeed())
         if (ClassicPetAttackSpeed::Step const* step = ClassicPetAttackSpeed::ForWildAttackTime(GetCreatureTemplate()->BaseAttackTime))
             att_speed = ClassicPetAttackSpeed::SwingMs(step->pct) / 1000.0f;
 
-    // Classic 1.60: vanilla 14 attack power per 1 damage per second
-    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / 14.0f * att_speed + bonusDamage;
+    // forever: vanilla 14 attack power per 1 damage per second (retail: 3.5)
+    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / sRuleset.Creatures().PetAttackPowerPerDps() * att_speed + bonusDamage;
     float base_pct    = GetPctModifierValue(unitMod, BASE_PCT);
     float total_value = GetFlatModifierValue(unitMod, TOTAL_VALUE);
     float total_pct   = GetPctModifierValue(unitMod, TOTAL_PCT);

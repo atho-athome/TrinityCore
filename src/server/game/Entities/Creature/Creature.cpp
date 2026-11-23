@@ -25,6 +25,7 @@
 #include "CreatureAI.h"
 #include "CreatureAISelector.h"
 #include "CreatureGroups.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "Formulas.h"
@@ -46,6 +47,7 @@
 #include "Player.h"
 #include "PoolMgr.h"
 #include "QueryPackets.h"
+#include "Ruleset.h"
 #include "ScriptedGossip.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
@@ -440,7 +442,7 @@ void Creature::RemoveCorpse(bool setSpawnTime, bool destroyForNearbyPlayers)
         setDeathState(DEAD);
         RemoveAllAuras();
         m_loot = nullptr;
-        uint32 respawnDelay = GetClassicRespawnDelay();
+        uint32 respawnDelay = GetEffectiveRespawnDelay();
         if (CreatureAI* ai = AI())
             ai->CorpseRemoved(respawnDelay);
 
@@ -480,7 +482,7 @@ void Creature::RemoveCorpse(bool setSpawnTime, bool destroyForNearbyPlayers)
         // will be ignored if the correct place added a respawn timer
         if (setSpawnTime)
         {
-            uint32 respawnDelay = GetClassicRespawnDelay();
+            uint32 respawnDelay = GetEffectiveRespawnDelay();
             m_respawnTime = std::max<time_t>(GameTime::GetGameTime() + respawnDelay, m_respawnTime);
 
             SaveRespawnTime();
@@ -683,11 +685,9 @@ bool Creature::UpdateEntry(uint32 entry, CreatureData const* data /*= nullptr*/,
     // checked and error show at loading templates
     if (FactionTemplateEntry const* factionTemplate = sFactionTemplateStore.LookupEntry(cInfo->faction))
     {
-        // Classic 1.60: the client refuses spells on PvP-flagged units while the player is not flagged, so monster factions
-        // (e.g. Defias, 17) that carry FACTION_TEMPLATE_FLAG_PVP could only be meleed; like vanilla, only Alliance / Horde
-        // aligned NPCs (guards) are PvP flagged
+        // forever: only Alliance / Horde aligned NPCs (guards) are PvP flagged (CreatureRules::OnlyFactionAlignedCreaturesArePvP)
         SetPvP((factionTemplate->Flags & FACTION_TEMPLATE_FLAG_PVP) != 0
-            && (factionTemplate->FactionGroup & (FACTION_MASK_ALLIANCE | FACTION_MASK_HORDE)) != 0);
+            && (!sRuleset.Creatures().OnlyFactionAlignedCreaturesArePvP() || (factionTemplate->FactionGroup & (FACTION_MASK_ALLIANCE | FACTION_MASK_HORDE)) != 0));
         if (IsTaxi())
         {
             uint32 taxiNodesId = sObjectMgr->GetNearestTaxiNode(GetPositionX(), GetPositionY(), GetPositionZ(), GetMapId(),
@@ -1360,7 +1360,7 @@ bool Creature::isCanInteractWithBattleMaster(Player* player, bool msg) const
 
 bool Creature::CanResetTalents(Player* player) const
 {
-    return player->GetLevel() >= 10                 // Classic 1.60: vanilla talents start at level 10 (retail: 15)
+    return player->GetLevel() >= sRuleset.Creatures().TalentResetMinLevel()
         && player->GetClass() == GetCreatureTemplate()->trainer_class;
 }
 
@@ -1744,11 +1744,9 @@ void Creature::UpdateLevelDependantStats()
     // damage
     float basedamage = GetBaseDamageForLevel(level);
 
-    // Classic 1.60 (vanilla): the client's ExpectedStat CreatureAutoAttackDps is the whole average damage per second (x 2 s =
-    // VMaNGOS melee_damage at every level); hits vary by 14% around it (VMaNGOS damage_variance). Retail: dps to 1.5 x dps,
-    // plus attack power on top.
-    float weaponBaseMinDamage = basedamage * 0.86f;
-    float weaponBaseMaxDamage = basedamage * 1.14f;
+    float weaponBaseMinDamage;
+    float weaponBaseMaxDamage;
+    sRuleset.Creatures().BaseWeaponDamage(basedamage, weaponBaseMinDamage, weaponBaseMaxDamage);
 
     SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, weaponBaseMinDamage);
     SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, weaponBaseMaxDamage);
@@ -2322,7 +2320,7 @@ void Creature::setDeathState(DeathState s)
     {
         m_corpseRemoveTime = GameTime::GetGameTime() + m_corpseDelay;
 
-        uint32 respawnDelay = GetClassicRespawnDelay();
+        uint32 respawnDelay = GetEffectiveRespawnDelay();
         if (uint32 scalingMode = sWorld->getIntConfig(CONFIG_RESPAWN_DYNAMICMODE))
             GetMap()->ApplyDynamicModeRespawnScaling(this, m_spawnId, respawnDelay, scalingMode);
 
@@ -2536,7 +2534,7 @@ void Creature::ForcedDespawn(uint32 timeMSToDespawn, Seconds forceRespawnTimer)
             SaveRespawnTime(forceRespawnTimer.count());
         else
         {
-            uint32 respawnDelay = GetClassicRespawnDelay();
+            uint32 respawnDelay = GetEffectiveRespawnDelay();
             if (uint32 scalingMode = sWorld->getIntConfig(CONFIG_RESPAWN_DYNAMICMODE))
                 GetMap()->ApplyDynamicModeRespawnScaling(this, m_spawnId, respawnDelay, scalingMode);
             m_respawnTime = GameTime::GetGameTime() + respawnDelay;
@@ -2608,39 +2606,9 @@ bool Creature::IsImmunedToSpellEffect(SpellInfo const* spellInfo, SpellEffectInf
     return Unit::IsImmunedToSpellEffect(spellInfo, spellEffectInfo, caster, requireImmunityPurgesEffectAttribute);
 }
 
-// Classic 1.60 (WoW Forever, Blizzard notes of 2 November 2026): starting zones respawn fastest, and respawns slow down as the
-// zones go up in level. No numbers were given, so the creature's level picks a percent of its normal respawn time
-// (Classic.Respawn.Level1to10Pct and the next ones; 100 = unchanged). Only open world spawns: dungeons, raids, battlegrounds,
-// summons, bosses and rares keep their own timers. Never shorter than 30 seconds.
-uint32 Creature::GetClassicRespawnDelay() const
+uint32 Creature::GetEffectiveRespawnDelay() const
 {
-    uint32 const delay = m_respawnDelay;
-    if (!delay || !m_spawnId || IsSummon() || IsPet() || IsDungeonBoss() || isWorldBoss())
-        return delay;
-
-    Map const* map = FindMap();
-    if (!map || map->Instanceable())
-        return delay;
-
-    if (HasClassification(CreatureClassifications::Rare) || HasClassification(CreatureClassifications::RareElite))
-        return delay;
-
-    uint8 const level = GetLevel();
-    uint32 pct;
-    if (level <= 10)
-        pct = sWorld->getIntConfig(CONFIG_CLASSIC_RESPAWN_LEVEL_1_10_PCT);
-    else if (level <= 20)
-        pct = sWorld->getIntConfig(CONFIG_CLASSIC_RESPAWN_LEVEL_11_20_PCT);
-    else if (level <= 30)
-        pct = sWorld->getIntConfig(CONFIG_CLASSIC_RESPAWN_LEVEL_21_30_PCT);
-    else
-        pct = sWorld->getIntConfig(CONFIG_CLASSIC_RESPAWN_LEVEL_31_60_PCT);
-
-    if (pct == 100)
-        return delay;
-
-    uint32 const scaled = uint32((uint64(delay) * pct + 50) / 100);
-    return std::max(scaled, std::min(delay, 30u));
+    return sRuleset.Creatures().RespawnDelay(*this);
 }
 
 bool Creature::IsElite() const
@@ -3230,7 +3198,7 @@ void Creature::AllLootRemovedFromCorpse()
     else
         m_corpseRemoveTime = now + uint32(m_corpseDelay * decayRate);
 
-    m_respawnTime = std::max<time_t>(m_corpseRemoveTime + GetClassicRespawnDelay(), m_respawnTime);
+    m_respawnTime = std::max<time_t>(m_corpseRemoveTime + GetEffectiveRespawnDelay(), m_respawnTime);
 }
 
 void Creature::SetInteractionAllowedWhileHostile(bool interactionAllowed)

@@ -20,6 +20,7 @@
 #include "CharmInfo.h"
 #include "Chat.h"
 #include "Common.h"
+#include "CreatureRules.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "Group.h"
@@ -32,6 +33,7 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "QueryHolder.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
@@ -958,6 +960,16 @@ bool Pet::CreateBaseAtCreatureInfo(CreatureTemplate const* cinfo, Unit* owner)
     return true;
 }
 
+bool Pet::HasHappiness() const
+{
+    return getPetType() == HUNTER_PET && sRuleset.Creatures().HunterPetHappinessAndLoyalty();
+}
+
+bool Pet::HasLoyalty() const
+{
+    return getPetType() == HUNTER_PET && sRuleset.Creatures().HunterPetHappinessAndLoyalty();
+}
+
 Pet::HappinessState Pet::GetHappinessState() const
 {
     int32 happiness = GetPower(POWER_HAPPINESS);
@@ -1375,13 +1387,22 @@ bool Guardian::InitStatsForLevel(uint8 petlevel)
 
     SetStatFlatModifier(UNIT_MOD_ARMOR, BASE_VALUE, float(petlevel * 50));
 
-    // Classic 1.60: a hunter pet swings at 2.0 sec and keeps the speed it had in the wild through its Faster / Slower Attack passive
-    // (ClassicPetAttackSpeed.h, learned in LearnPetPassives); other pets keep their creature's attack speed
-    uint32 const attackTime = petType == HUNTER_PET ? ClassicPetAttackSpeed::BaseAttackTimeMs
-                            : cinfo->BaseAttackTime ? cinfo->BaseAttackTime : BASE_ATTACK_TIME;
-    SetBaseAttackTime(BASE_ATTACK, attackTime);
-    SetBaseAttackTime(OFF_ATTACK, attackTime);
-    SetBaseAttackTime(RANGED_ATTACK, cinfo->RangeAttackTime ? cinfo->RangeAttackTime : BASE_ATTACK_TIME);
+    if (sRuleset.Creatures().PetsKeepCreatureAttackSpeed())
+    {
+        // Classic 1.60: a hunter pet swings at 2.0 sec and keeps the speed it had in the wild through its Faster / Slower Attack passive
+        // (ClassicPetAttackSpeed.h, learned in LearnPetPassives); other pets keep their creature's attack speed
+        uint32 const attackTime = petType == HUNTER_PET ? ClassicPetAttackSpeed::BaseAttackTimeMs
+                                : cinfo->BaseAttackTime ? cinfo->BaseAttackTime : BASE_ATTACK_TIME;
+        SetBaseAttackTime(BASE_ATTACK, attackTime);
+        SetBaseAttackTime(OFF_ATTACK, attackTime);
+        SetBaseAttackTime(RANGED_ATTACK, cinfo->RangeAttackTime ? cinfo->RangeAttackTime : BASE_ATTACK_TIME);
+    }
+    else
+    {
+        SetBaseAttackTime(BASE_ATTACK, BASE_ATTACK_TIME);
+        SetBaseAttackTime(OFF_ATTACK, BASE_ATTACK_TIME);
+        SetBaseAttackTime(RANGED_ATTACK, BASE_ATTACK_TIME);
+    }
 
     //scale
     SetObjectScale(GetNativeObjectScale());
@@ -1434,7 +1455,19 @@ bool Guardian::InitStatsForLevel(uint8 petlevel)
     {
         case SUMMON_PET:
         {
-            // Classic 1.60 (vanilla): no bonus damage from the warlock's fire or shadow damage (The Burning Crusade)
+            // forever (vanilla): no bonus damage from the warlock's fire or shadow damage (The Burning Crusade)
+            if (sRuleset.Creatures().PetsScaleWithOwner())
+            {
+                // the damage bonus used for pets is either fire or shadow damage, whatever is higher
+                int32 fire = GetOwner()->ToPlayer()->m_activePlayerData->ModDamageDonePos[SPELL_SCHOOL_FIRE];
+                int32 shadow = GetOwner()->ToPlayer()->m_activePlayerData->ModDamageDonePos[SPELL_SCHOOL_SHADOW];
+                int32 val = (fire > shadow) ? fire : shadow;
+                if (val < 0)
+                    val = 0;
+
+                SetBonusDamage(val * 0.15f);
+            }
+
             SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, float(petlevel - (petlevel / 4)));
             SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, float(petlevel + (petlevel / 4)));
 
@@ -2271,7 +2304,7 @@ void Pet::LearnPetPassives()
     }
 
     // Classic 1.60: the passive that gives a hunter pet (2.0 sec swing) the attack speed its beast has in the wild
-    if (getPetType() == HUNTER_PET)
+    if (getPetType() == HUNTER_PET && sRuleset.Creatures().PetsKeepCreatureAttackSpeed())
         if (ClassicPetAttackSpeed::Step const* step = ClassicPetAttackSpeed::ForWildAttackTime(cInfo->BaseAttackTime))
             addSpell(step->spellId, ACT_DECIDE, PETSPELL_NEW, PETSPELL_FAMILY);
 }
