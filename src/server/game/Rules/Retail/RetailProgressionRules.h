@@ -74,6 +74,7 @@ namespace Trinity::Rules
         bool FailedFishingCastLosesFish() const override;
         bool FishEscapeEndsFishing() const override;
         bool ConditionedGossipTextWins() const override;
+        bool ClassTrainerHidesOtherClasses() const override;
 
         bool MailAttachmentsAlwaysDelayed() const override;
         bool BankTabsAfterFirstUnlockBagSlots() const override;

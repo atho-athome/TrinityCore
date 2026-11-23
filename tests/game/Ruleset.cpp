@@ -530,6 +530,8 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
         CHECK(retail.BreathTimerMs() == 180000);
         CHECK(forever.ConditionedGossipTextWins());
         CHECK_FALSE(retail.ConditionedGossipTextWins());
+        CHECK(forever.ClassTrainerHidesOtherClasses());
+        CHECK_FALSE(retail.ClassTrainerHidesOtherClasses());
         CHECK(forever.UnownedTrapUsesFullRadius());
         CHECK_FALSE(retail.UnownedTrapUsesFullRadius());
         CHECK(forever.ChestsOpenSeveralTimes());

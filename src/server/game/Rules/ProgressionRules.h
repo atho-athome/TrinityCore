@@ -147,6 +147,8 @@ namespace Trinity::Rules
         virtual bool FishEscapeEndsFishing() const = 0;
         /// true if a gossip text whose conditions are met wins over an unconditioned one of the same menu; false: the last matching text wins
         virtual bool ConditionedGossipTextWins() const = 0;
+        /// true if a class trainer's gossip train option is hidden from players of another class
+        virtual bool ClassTrainerHidesOtherClasses() const = 0;
 
         // World: mail, bank, groups and instances
 

@@ -414,6 +414,12 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: another class saw no train option at a class trainer, only the trainer's talk
+    bool ForeverProgressionRules::ClassTrainerHidesOtherClasses() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla, VMaNGOS): mail carrying items or money arrives after the delivery delay (one hour) whoever it is sent
     // to, also between your own characters and guild members; text-only mail arrives instantly
     bool ForeverProgressionRules::MailAttachmentsAlwaysDelayed() const

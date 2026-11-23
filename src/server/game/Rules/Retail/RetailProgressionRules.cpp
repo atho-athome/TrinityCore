@@ -370,6 +370,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailProgressionRules::ClassTrainerHidesOtherClasses() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::MailAttachmentsAlwaysDelayed() const
     {
         return false;

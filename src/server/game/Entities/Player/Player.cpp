@@ -6998,7 +6998,7 @@ void Player::UpdateIndoorsOutdoorsAuras()
     if (sWorld->getBoolConfig(CONFIG_VMAP_INDOOR_CHECK))
         RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
 
-    // Classic: walking indoors dismounts
+    // Classic: walking indoors dismounts (gated by ProgressionRules::MountIndoorsRules inside IsMountRestrictedHere)
     if (HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
         RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
@@ -15092,6 +15092,8 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
                 {
                     // A class trainer offers training to its own class only (classic: another class saw no train option, only the
                     // trainer's talk). The trainer is the option's own, else the creature's, as when the option is picked.
+                    if (!sRuleset.Progression().ClassTrainerHidesOtherClasses())
+                        break;
                     uint32 trainerId = sObjectMgr->GetCreatureTrainerForGossipOption(creature->GetEntry(), menuId, gossipMenuItem.OrderIndex);
                     if (!trainerId)
                         trainerId = creature->GetTrainerId();
