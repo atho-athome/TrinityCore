@@ -18,6 +18,7 @@
 #include "SpellPackets.h"
 #include "CharacterPackets.h"
 #include "MovementPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::Spells
@@ -64,6 +65,14 @@ WorldPacket const* SendKnownSpells::Write()
 
 WorldPacket const* UpdateActionButtons::Write()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket.append(ActionButtons.data(), RetailNumActionButtons);
+        _worldPacket << Reason;
+
+        return &_worldPacket;
+    }
+
     _worldPacket.append(ActionButtons.data(), ActionButtons.size());
     // Classic 1.60.1.70009 has 360 saved action buttons (decoder asserts datasize == 8 * 360 + 1), pad the unused ones
     for (std::size_t i = ActionButtons.size(); i < ClassicNumActionButtons; ++i)
@@ -75,6 +84,15 @@ WorldPacket const* UpdateActionButtons::Write()
 
 void SetActionButton::Read()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        uint8 index = 0;
+        _worldPacket >> Action;
+        _worldPacket >> index;
+        Index = index;
+        return;
+    }
+
     // Classic 1.60.1.70009: uint16 button index, 360 action buttons (the controller UI binds above 180)
     uint16 index = 0;
     _worldPacket >> Action;
