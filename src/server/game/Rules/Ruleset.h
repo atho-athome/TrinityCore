@@ -36,6 +36,7 @@
 namespace Trinity::Rules
 {
     class CombatRules;
+    class ItemRules;
     class ResistRules;
     class SpellRules;
     class StatRules;
@@ -44,7 +45,7 @@ namespace Trinity::Rules
     {
     public:
         Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
-            std::unique_ptr<ResistRules> resists);
+            std::unique_ptr<ResistRules> resists, std::unique_ptr<ItemRules> items);
         ~Ruleset();
 
         Ruleset(Ruleset const&) = delete;
@@ -60,6 +61,8 @@ namespace Trinity::Rules
         SpellRules const& Spells() const { return *_spells; }
         /// spell hit table and magic resistance: spell hit chance, average resist, partial resist roll
         ResistRules const& Resists() const { return *_resists; }
+        /// items: weapon damage and extra item stats, item and enchantment procs, bags, durability, sell price, auction deposit, disenchanting
+        ItemRules const& Items() const { return *_items; }
 
     private:
         std::string _name;
@@ -67,6 +70,7 @@ namespace Trinity::Rules
         std::unique_ptr<StatRules> _stats;
         std::unique_ptr<SpellRules> _spells;
         std::unique_ptr<ResistRules> _resists;
+        std::unique_ptr<ItemRules> _items;
     };
 
     using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;

@@ -17,7 +17,9 @@
 
 #include "ItemTemplate.h"
 #include "DB2Stores.h"
+#include "ItemRules.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "World.h"
 
 int32 const SocketColorToGemTypeMask[31] =
@@ -96,15 +98,12 @@ bool ItemTemplate::CanChangeEquipStateInCombat() const
 
 uint32 ItemTemplate::GetSkill() const
 {
-    // Classic 1.60: Thrown (SkillLine 176) is a weapon skill again; retail dropped it, so a thrown weapon had no skill at all:
-    // it never missed and its skill never rose (Discord, checkitout1333 2026-11-17, an Undead rogue's Thrown stayed at 1)
-    static constexpr uint32 SkillThrown = 176;
     static constexpr uint32 ItemWeaponSkills[MAX_ITEM_SUBCLASS_WEAPON] =
     {
         SKILL_AXES,             SKILL_TWO_HANDED_AXES, SKILL_BOWS,   SKILL_GUNS,              SKILL_MACES,
         SKILL_TWO_HANDED_MACES, SKILL_POLEARMS,        SKILL_SWORDS, SKILL_TWO_HANDED_SWORDS, SKILL_WARGLAIVES,
         SKILL_STAVES,           0,                     0,            SKILL_FIST_WEAPONS,      0,
-        SKILL_DAGGERS,          SkillThrown,           0,            SKILL_CROSSBOWS,         SKILL_WANDS,
+        SKILL_DAGGERS,          0,                     0,            SKILL_CROSSBOWS,         SKILL_WANDS,
         SKILL_FISHING
     };
 
@@ -125,6 +124,8 @@ uint32 ItemTemplate::GetSkill() const
         case ITEM_CLASS_WEAPON:
             if (GetSubClass() >= MAX_ITEM_SUBCLASS_WEAPON)
                 return 0;
+            else if (GetSubClass() == ITEM_SUBCLASS_WEAPON_THROWN)
+                return sRuleset.Items().ThrownWeaponSkill();    // Classic 1.60: Thrown (176) is a weapon skill again
             else
                 return ItemWeaponSkills[GetSubClass()];
         case ITEM_CLASS_ARMOR:

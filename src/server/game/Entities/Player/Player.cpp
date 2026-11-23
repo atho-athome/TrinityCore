@@ -85,6 +85,7 @@
 #include "InstancePackets.h"
 #include "InstanceScript.h"
 #include "ItemPackets.h"
+#include "ItemRules.h"
 #include "Language.h"
 #include "LanguageMgr.h"
 #include "LFGMgr.h"
@@ -4975,8 +4976,8 @@ void Player::DurabilityLoss(Item* item, double percent)
     if (!pMaxDurability)
         return;
 
-    // amounts are percent changes of the loss (Classic Legacy talent Reinforce 1225497: -20 per rank = less loss)
-    percent *= GetTotalAuraMultiplier(SPELL_AURA_MOD_DURABILITY_LOSS);
+    // Classic 1.60: amounts are percent changes of the loss (Reinforce 1225497); retail divides by them (ItemRules::DurabilityLoss)
+    percent = sRuleset.Items().DurabilityLoss(percent, GetTotalAuraMultiplier(SPELL_AURA_MOD_DURABILITY_LOSS));
 
     uint32 pDurabilityLoss = uint32(pMaxDurability*percent);
 
@@ -8856,24 +8857,20 @@ void Player::_ApplyItemBonuses(Item* item, uint8 slot, bool apply)
         HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, float(armor), apply);
         m_classicItemArmor += apply ? float(armor) : -float(armor);
         if (proto->GetClass() == ITEM_CLASS_ARMOR && proto->GetSubClass() == ITEM_SUBCLASS_ARMOR_SHIELD)
-            SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::ShieldBlock), apply ? int32(GetClassicShieldBlockValue()) : 0);
+            SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::ShieldBlock), apply ? sRuleset.Items().ShieldBlock(*this, armor) : 0);
     }
 
-    // Classic 1.60 (WoW Forever): an armor item's ItemSparse QualityModifier is its green bonus armor, the "+60 Armor" line under Tree Bark
-    // Jacket's "44 Armor" (44 + 60 = its vanilla 104). The core read only the table armor, so 491 items in wowsims' item list lost it
-    // (Heavy Mithril Breastplate +90, Green Iron Hauberk +120). It counts as item armor, as ITEM_MOD_EXTRA_ARMOR does (wowsims/forever, MIT,
-    // tools/database/dbc/item.go GetStats; the tooltip of item 1486)
-    if (float const bonusArmor = proto->GetClassicBonusArmor())
+    // Classic 1.60 (WoW Forever): an armor item's green bonus armor (ItemRules::BonusArmor); it counts as item armor, as ITEM_MOD_EXTRA_ARMOR does
+    if (float const bonusArmor = sRuleset.Items().BonusArmor(*proto))
     {
         HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, bonusArmor, apply);
         m_classicItemArmor += apply ? bonusArmor : -bonusArmor;
     }
 
-    // Classic 1.60 (WoW Forever): a caster weapon's implicit spell power, or healing and damage (ItemTemplate::GetClassicCasterPower,
-    // EV-0112); the client's tooltip shows it, the server never gave it
+    // Classic 1.60 (WoW Forever): a caster weapon's implicit spell power, or healing and damage (ItemRules::CasterPower, EV-0112)
     {
         int32 spellPower = 0, healing = 0, damage = 0;
-        proto->GetClassicCasterPower(itemLevel, spellPower, healing, damage);
+        sRuleset.Items().CasterPower(*proto, itemLevel, spellPower, healing, damage);
         if (spellPower)
             ApplySpellPowerBonus(spellPower, apply);
         if (healing)
@@ -9571,10 +9568,9 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
                 if (effectData->TriggerType != ITEM_SPELLTRIGGER_ON_PROC)
                     continue;
 
-                // Classic 1.60 (WoW Forever): in Cat or Bear Form only the paw's white swings roll the weapon's chance-on-hit spell; Cat Form
-                // specials rolled Rot-Covered Harpoon's Rot 0 times in 196 where 4.7 were expected (wowsims/forever, MIT, docs/evidence
-                // EV-0122)
-                if (damageInfo.GetSpellInfo() && IsInFeralForm())
+                // Classic 1.60 (WoW Forever): in Cat or Bear Form only the paw's white swings roll the weapon's chance-on-hit spell
+                // (ItemRules::FeralSpecialsSkipWeaponProcs, EV-0122)
+                if (damageInfo.GetSpellInfo() && IsInFeralForm() && sRuleset.Items().FeralSpecialsSkipWeaponProcs())
                     continue;
 
                 SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(effectData->SpellID, DIFFICULTY_NONE);
@@ -9592,7 +9588,7 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
                     uint32 WeaponSpeed = GetBaseAttackTime(damageInfo.GetAttackType());
                     chance = GetPPMProcChance(WeaponSpeed, proto->SpellPPMRate, spellInfo);
                 }
-                else if (chance > 100.0f || chance <= 0.0f)
+                else if (chance > 100.0f || (chance <= 0.0f && sRuleset.Items().UnsetWeaponProcChanceUsesWeaponRate()))
                     chance = GetWeaponProcChance();         // Classic 1.60: chance-on-hit spells with no chance in the data (Jang'thraze, Digmaster 5000, ...) use the weapon speed rate like vanilla
 
                 if (roll_chance(chance) && sScriptMgr->OnCastItemCombatSpell(this, damageInfo.GetVictim(), spellInfo, item))
@@ -9609,10 +9605,12 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
         if (!pEnchant)
             continue;
 
+        bool const scriptedWeaponImbues = sRuleset.Items().ScriptedWeaponImbues();
+
         // Windfury Weapon (vMaNGOS, Player::CastItemCombatSpell): 20% on a melee hit to gain the rank's Windfury Attack, which adds the extra
         // attack and the attack power for it; never on the extra attack itself. Done here on the imbue's enchantment, not through the
         // enchantment's own spell, which Forever points at a dummy aura (Windfury Weapon 439431) with no script.
-        if (e_slot == TEMP_ENCHANTMENT_SLOT)
+        if (scriptedWeaponImbues && e_slot == TEMP_ENCHANTMENT_SLOT)
         {
             if (uint32 windfuryAttack = ClassicWeaponImbue::WindfuryAttackForEnchant(enchant_id))
             {
@@ -9627,7 +9625,7 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
 
         // Flametongue Weapon: every hit with the imbued weapon casts the rank's Flametongue Weapon Proc on the target, which deals the
         // Fire damage by this weapon's speed. Same reason as Windfury: every rank's enchantment points at a dummy aura (436519).
-        if (uint32 flametongueProc = ClassicWeaponImbue::FlametongueProcForEnchant(enchant_id))
+        if (uint32 flametongueProc = scriptedWeaponImbues ? ClassicWeaponImbue::FlametongueProcForEnchant(enchant_id) : 0)
         {
             if (canTrigger && damageInfo.GetVictim()->IsAlive())
                 CastSpell(damageInfo.GetVictim(), flametongueProc, CastSpellExtraArgs(item));
@@ -9683,9 +9681,8 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
             if (FindCurrentSpellBySpellId(5938) && e_slot == TEMP_ENCHANTMENT_SLOT)
                 chance = 100.0f;
 
-            // Classic 1.60 (WoW Forever): Shadow Oil (enchant 25, Shadow Bolt 350026) procs at its 15% at most once every 10 s, a cooldown
-            // the client states nowhere (wowsims/forever, MIT, docs/evidence EV-0016)
-            Milliseconds const classicEnchantCooldown = pEnchant->ID == 25 ? 10s : 0ms;
+            // Classic 1.60 (WoW Forever): Shadow Oil procs at most once every 10 s (ItemRules::CombatEnchantProcCooldown, EV-0016)
+            Milliseconds const classicEnchantCooldown = sRuleset.Items().CombatEnchantProcCooldown(pEnchant->ID);
             if (classicEnchantCooldown > 0ms && GetSpellHistory()->HasCooldown(spellInfo->Id))
                 continue;
 
@@ -9713,7 +9710,7 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
 
                 // Classic 1.60 poisons (vMaNGOS Player::CastItemCombatSpell): each application uses a charge, the last one removes the poison.
                 // 14113 Improved Poisons: "gives Poison applications a $m2% chance to not consume a charge" (effect 1, dummy).
-                if (e_slot == TEMP_ENCHANTMENT_SLOT)
+                if (e_slot == TEMP_ENCHANTMENT_SLOT && sRuleset.Items().TemporaryEnchantProcsUseCharges())
                 {
                     uint32 const charges = item->GetEnchantmentCharges(TEMP_ENCHANTMENT_SLOT);
                     if (!charges)
@@ -10256,7 +10253,7 @@ uint8 Player::FindEquipSlot(Item const* item, uint8 slot, bool swap) const
                 slots = { BANK_SLOT_BAG_START + 0, BANK_SLOT_BAG_START + 1, BANK_SLOT_BAG_START + 2, BANK_SLOT_BAG_START + 3, BANK_SLOT_BAG_START + 4, BANK_SLOT_BAG_START + 5 };
             else if (item->GetTemplate()->GetClass() == ITEM_CLASS_CONTAINER && item->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_REAGENT_CONTAINER)
                 slots[0] = REAGENT_BAG_SLOT_START;
-            else if (item->GetTemplate()->FitsReagentBagSlot())  // Classic 1.60 profession and soul bags: any bag slot or the reagent one
+            else if (sRuleset.Items().ProfessionBagsUseReagentBagSlot() && item->GetTemplate()->FitsReagentBagSlot())  // Classic 1.60 profession and soul bags: any bag slot or the reagent one
                 slots = { INVENTORY_SLOT_BAG_START + 0, INVENTORY_SLOT_BAG_START + 1, INVENTORY_SLOT_BAG_START + 2, INVENTORY_SLOT_BAG_START + 3, REAGENT_BAG_SLOT_START, NULL_SLOT };
             else
                 slots = { INVENTORY_SLOT_BAG_START + 0, INVENTORY_SLOT_BAG_START + 1, INVENTORY_SLOT_BAG_START + 2, INVENTORY_SLOT_BAG_START + 3, NULL_SLOT, NULL_SLOT };
@@ -11457,9 +11454,10 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
             return *res2;
 
         // Classic 1.60: a profession or soul bag may sit in the reagent bag slot too (ITEM_FLAG5_CLASSIC_FITS_REAGENT_BAG_SLOT)
+        uint32 const bagFamilySlotEnd = sRuleset.Items().ProfessionBagsUseReagentBagSlot() ? uint32(REAGENT_BAG_SLOT_END) : uint32(INVENTORY_SLOT_BAG_END);
         if (pProto->GetBagFamily())
         {
-            for (uint32 i = INVENTORY_SLOT_BAG_START; i < REAGENT_BAG_SLOT_END; i++)
+            for (uint32 i = INVENTORY_SLOT_BAG_START; i < bagFamilySlotEnd; i++)
             {
                 res = CanStoreItem_InBag(i, dest, pProto, count, true, false, pItem, bag, slot);
                 if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
@@ -11488,7 +11486,8 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
     // search free slot - special bag case
     if (pProto->GetBagFamily())
     {
-        for (uint32 i = INVENTORY_SLOT_BAG_START; i < REAGENT_BAG_SLOT_END; i++)
+        uint32 const bagFamilySlotEnd = sRuleset.Items().ProfessionBagsUseReagentBagSlot() ? uint32(REAGENT_BAG_SLOT_END) : uint32(INVENTORY_SLOT_BAG_END);
+        for (uint32 i = INVENTORY_SLOT_BAG_START; i < bagFamilySlotEnd; i++)
         {
             res = CanStoreItem_InBag(i, dest, pProto, count, false, false, pItem, bag, slot);
             if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
@@ -12616,7 +12615,7 @@ Item* Player::EquipItem(uint16 pos, Item* pItem, bool update)
             // Classic 1.60: a weapon put in a hand starts that hand's swing from the beginning (vanilla; live's main hand does this, and its
             // off-hand starting at about 45% is reported as a bug: forever-bugs #126). Our timers kept running through the swap, so a swap
             // right after a swing gave a free early swing with the new weapon.
-            if (pProto && pProto->GetClass() == ITEM_CLASS_WEAPON)
+            if (pProto && pProto->GetClass() == ITEM_CLASS_WEAPON && sRuleset.Items().EquipRestartsSwingTimer())
             {
                 WeaponAttackType const attType = Player::GetAttackBySlot(slot, pProto->GetInventoryType());
                 if (attType != MAX_ATTACK)
