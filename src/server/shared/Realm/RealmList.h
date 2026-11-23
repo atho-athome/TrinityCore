@@ -66,7 +66,9 @@ public:
     void SetCurrentRealmId(Battlenet::RealmHandle const& id);
     std::shared_ptr<Realm const> GetCurrentRealm() const;
 
+    // sub-regions in the format of the client's build (Battlenet::RealmHandle::GetSubRegionAddress); without a build: the Classic format
     std::vector<std::string> GetSubRegions() const;
+    std::vector<std::string> GetSubRegions(uint32 clientBuild) const;
     Optional<Battlenet::RealmHandle> GetFirstRealmId() const;
     // Classic (1.60+) rulesets: realm serving a season (Cfg_SuperDistrict.ContentSetID), and the season/ruleset of this worldserver's realm
     Optional<Battlenet::RealmHandle> GetRealmIdForContentSet(uint32 contentSetId) const;
@@ -92,7 +94,8 @@ private:
     mutable std::shared_mutex _realmsMutex;
     RealmMap _realms;
     std::map<Battlenet::RealmHandle, std::string> _removedRealms;
-    std::unordered_set<std::string> _subRegions;
+    std::unordered_set<std::string> _subRegions;          // Classic client format
+    std::unordered_set<std::string> _retailSubRegions;    // retail client format (upstream)
     uint32 _updateInterval;
     std::unique_ptr<Trinity::Asio::DeadlineTimer> _updateTimer;
     std::unique_ptr<Trinity::Net::Resolver> _resolver;

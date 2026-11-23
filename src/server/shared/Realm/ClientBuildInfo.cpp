@@ -197,6 +197,12 @@ Info const* GetBuildInfo(uint32 build)
     return buildInfo != Builds.end() ? &*buildInfo : nullptr;
 }
 
+bool IsClassicBuild(uint32 build)
+{
+    Info const* buildInfo = GetBuildInfo(build);
+    return buildInfo && IsClassicVersion(buildInfo->MajorVersion);
+}
+
 uint32 GetMinorMajorBugfixVersionForBuild(uint32 build)
 {
     auto buildInfo = std::ranges::lower_bound(Builds, build, {}, &Info::Build);
