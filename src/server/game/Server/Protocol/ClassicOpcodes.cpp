@@ -16,6 +16,7 @@
  */
 
 #include "ClassicOpcodes.h"
+#include "Ruleset.h"
 #include "Config.h"
 #include "Opcodes.h"
 #include "Realm.h"
@@ -168,13 +169,22 @@ static uint32 ExtraGroupShift()
     return shift;
 }
 
+bool ClassicOpcodes::IsClassicClient(uint32 /*clientBuild*/)
+{
+    return sRuleset.GetClientProtocol() == Trinity::Rules::ClientProtocol::Classic;
+}
+
 bool ClassicOpcodes::IsBuild70291OrLater()
 {
+    if (!IsClassicClient())
+        return false;
     return ExtraGroupShift() != 0;
 }
 
 bool ClassicOpcodes::IsBuild70425OrLater()
 {
+    if (!IsClassicClient())
+        return false;
     static bool const later = []()
     {
         std::shared_ptr<Realm const> realm = sRealmList->GetCurrentRealm();
@@ -306,6 +316,9 @@ uint32 ServerFromBaseBuild(uint32 opcode, BuildMessageChanges const& changes)
 
 uint32 ClassicOpcodes::TranslateClientOpcode(uint32 classicOpcode, uint32 clientBuild)
 {
+    if (!IsClassicClient(clientBuild))
+        return classicOpcode;
+
     if (BuildMessageChanges const& changes = Build70790Changes(); AppliesTo(changes, clientBuild))
     {
         classicOpcode = ClientToBaseBuild(classicOpcode, changes);
@@ -338,6 +351,9 @@ uint32 ClassicOpcodes::TranslateClientOpcode(uint32 classicOpcode, uint32 client
 
 uint32 ClassicOpcodes::TranslateServerOpcode(uint32 coreOpcode, uint32 clientBuild)
 {
+    if (!IsClassicClient(clientBuild))
+        return coreOpcode;
+
     uint32 classicOpcode = TranslateServerOpcode70245(coreOpcode);
     if (uint32 shift = ExtraGroupShift())
     {
@@ -420,6 +436,9 @@ std::vector<uint32> const& Build70790Blocked()
 
 bool ClassicOpcodes::IsServerOpcodeBlocked(uint32 coreOpcode, uint32 clientBuild)
 {
+    if (!IsClassicClient(clientBuild))
+        return false;
+
     if (BlockedServerOpcodes.contains(coreOpcode))
         return true;
 
@@ -442,6 +461,9 @@ bool ClassicOpcodes::IsServerOpcodeBlocked(uint32 coreOpcode, uint32 clientBuild
 
 std::vector<uint8> const* ClassicOpcodes::GetServerStubPayload(uint32 coreOpcode)
 {
+    if (!IsClassicClient())
+        return nullptr;
+
     auto itr = StubServerPayloads.find(coreOpcode);
     return itr != StubServerPayloads.end() ? &itr->second : nullptr;
 }

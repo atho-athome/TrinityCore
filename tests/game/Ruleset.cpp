@@ -16,6 +16,7 @@
  */
 
 #include "tc_catch2.h"
+#include "ClassicOpcodes.h"
 #include "CombatRules.h"
 #include "CreatureRules.h"
 #include "ForeverCombatRules.h"
@@ -31,6 +32,7 @@
 #include "ItemRules.h"
 #include "ItemTemplate.h"
 #include "MeleeRules.h"
+#include "Opcodes.h"
 #include "ProgressionRules.h"
 #include "QuestDef.h"
 #include "ResistRules.h"
@@ -71,6 +73,36 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         CHECK(sRuleset.GetName() == RetailRulesetName);
         REQUIRE(SelectRuleset(ForeverRulesetName));
         CHECK(sRuleset.GetName() == ForeverRulesetName);
+    }
+
+    SECTION("the retail ruleset speaks upstream's protocol: no opcode translation, nothing blocked or stubbed")
+    {
+        CHECK(sRuleset.GetClientProtocol() == ClientProtocol::Classic);
+        CHECK(ClassicOpcodes::IsClassicClient());
+        uint32 const classicAuthChallenge = ClassicOpcodes::TranslateServerOpcode(SMSG_AUTH_CHALLENGE);
+        CHECK(classicAuthChallenge != uint32(SMSG_AUTH_CHALLENGE));
+
+        REQUIRE(SelectRuleset(RetailRulesetName));
+        CHECK(sRuleset.GetClientProtocol() == ClientProtocol::Retail);
+        CHECK_FALSE(ClassicOpcodes::IsClassicClient());
+        CHECK_FALSE(ClassicOpcodes::IsBuild70291OrLater());
+        CHECK_FALSE(ClassicOpcodes::IsBuild70425OrLater());
+        for (uint32 opcode : { uint32(SMSG_AUTH_CHALLENGE), uint32(SMSG_COMPRESSED_PACKET), uint32(SMSG_UPDATE_OBJECT) })
+        {
+            CHECK(ClassicOpcodes::TranslateServerOpcode(opcode) == opcode);
+            CHECK(ClassicOpcodes::TranslateServerOpcode(opcode, 70790) == opcode);
+            CHECK_FALSE(ClassicOpcodes::IsServerOpcodeBlocked(opcode, 70790));
+            CHECK(ClassicOpcodes::GetServerStubPayload(opcode) == nullptr);
+        }
+        for (uint32 opcode : { uint32(CMSG_AUTH_SESSION), uint32(CMSG_ENUM_CHARACTERS), uint32(CMSG_HOTFIX_REQUEST) })
+        {
+            CHECK(ClassicOpcodes::TranslateClientOpcode(opcode) == opcode);
+            CHECK(ClassicOpcodes::TranslateClientOpcode(opcode, 70790) == opcode);
+        }
+
+        REQUIRE(SelectRuleset(ForeverRulesetName));
+        CHECK(ClassicOpcodes::IsClassicClient());
+        CHECK(ClassicOpcodes::TranslateServerOpcode(SMSG_AUTH_CHALLENGE) == classicAuthChallenge);
     }
 
     SECTION("a registered ruleset can reuse built-in rule groups")

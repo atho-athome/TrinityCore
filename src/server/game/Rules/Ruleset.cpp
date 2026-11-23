@@ -54,10 +54,11 @@ namespace Trinity::Rules
 {
     Ruleset::Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
         std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items,
-        std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee, std::unique_ptr<ProgressionRules> progression)
+        std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee, std::unique_ptr<ProgressionRules> progression,
+        ClientProtocol clientProtocol)
         : _name(std::move(name)), _combat(std::move(combat)), _stats(std::move(stats)), _spells(std::move(spells)), _resists(std::move(resists)),
         _spellData(std::move(spellData)), _creatures(std::move(creatures)), _items(std::move(items)), _spellMechanics(std::move(spellMechanics)),
-        _melee(std::move(melee)), _progression(std::move(progression))
+        _melee(std::move(melee)), _progression(std::move(progression)), _clientProtocol(clientProtocol)
     {
     }
 
@@ -76,7 +77,8 @@ namespace Trinity::Rules
         {
             return std::make_unique<Ruleset>(std::string(RetailRulesetName), std::make_unique<RetailCombatRules>(), std::make_unique<RetailStatRules>(), std::make_unique<RetailSpellRules>(),
                 std::make_unique<RetailResistRules>(), std::make_unique<RetailSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<RetailItemRules>(),
-                std::make_unique<RetailSpellMechanicsRules>(), std::make_unique<RetailMeleeRules>(), std::make_unique<RetailProgressionRules>());
+                std::make_unique<RetailSpellMechanicsRules>(), std::make_unique<RetailMeleeRules>(), std::make_unique<RetailProgressionRules>(),
+                ClientProtocol::Retail);
         }
 
         std::map<std::string, RulesetFactory, std::less<>>& Factories()

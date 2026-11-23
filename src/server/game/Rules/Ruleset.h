@@ -46,12 +46,20 @@ namespace Trinity::Rules
     class SpellRules;
     class StatRules;
 
+    /// The client a ruleset's server talks to: opcode numbers, packet layouts, update fields and client data layouts
+    enum class ClientProtocol : uint8
+    {
+        Classic,    // WoW Classic 1.60.1 (forever): the fork's opcode translation and Classic layouts
+        Retail      // the retail client of upstream's build: upstream's opcodes and layouts, unchanged
+    };
+
     class TC_GAME_API Ruleset
     {
     public:
         Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
             std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items,
-            std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee, std::unique_ptr<ProgressionRules> progression);
+            std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee, std::unique_ptr<ProgressionRules> progression,
+            ClientProtocol clientProtocol = ClientProtocol::Classic);
         ~Ruleset();
 
         Ruleset(Ruleset const&) = delete;
@@ -79,6 +87,8 @@ namespace Trinity::Rules
         MeleeRules const& Melee() const { return *_melee; }
         /// character progression: kill/quest XP, level health, talents, profession skill-ups, durability loss, honor, renown, legacy
         ProgressionRules const& Progression() const { return *_progression; }
+        /// the client protocol (see ClassicOpcodes::IsClassicClient)
+        ClientProtocol GetClientProtocol() const { return _clientProtocol; }
 
     private:
         std::string _name;
@@ -92,6 +102,7 @@ namespace Trinity::Rules
         std::unique_ptr<SpellMechanicsRules> _spellMechanics;
         std::unique_ptr<MeleeRules> _melee;
         std::unique_ptr<ProgressionRules> _progression;
+        ClientProtocol _clientProtocol;
     };
 
     using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;

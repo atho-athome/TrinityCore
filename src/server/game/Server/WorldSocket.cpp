@@ -426,7 +426,9 @@ WorldSocket::ReadDataHandlerResult WorldSocket::ReadDataHandler()
             GetRemoteIpAddress(), rawOpcode, rawOpcode, packet.size() - packet.rpos(),
             Trinity::Impl::ByteArrayToHexStr(packet.data() + packet.rpos(), std::min<std::size_t>(packet.size() - packet.rpos(), 256)));
         // Classic 1.60.1.70009: many client opcodes are not mapped yet, skip them instead of dropping the connection
-        return ReadDataHandlerResult::Ok;
+        if (ClassicOpcodes::IsClassicClient(_clientBuild))
+            return ReadDataHandlerResult::Ok;
+        return ReadDataHandlerResult::Error;
     }
 
     if (rawOpcode != uint32(opcode))
