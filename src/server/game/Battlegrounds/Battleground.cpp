@@ -1139,7 +1139,8 @@ void Battleground::AddPlayer(Player* player, BattlegroundQueueTypeId queueId)
     if (!isInBattleground)
     {
         UpdatePlayersCountByTeam(team, false);                  // +1 player
-        RaiseInvitedCountTo(team, GetPlayersCountByTeam(team));
+        if (sRuleset.Progression().BattlegroundCountsPlayersInsideAsInvited())
+            RaiseInvitedCountTo(team, GetPlayersCountByTeam(team));
         PlayerScores[player->GetGUID()] = new BattlegroundScore(player->GetGUID(), player->GetBGTeam(), _pvpStatIds);
     }
 
@@ -1332,7 +1333,8 @@ uint32 Battleground::GetFreeSlotsForTeam(Team team) const
     if (GetStatus() == STATUS_WAIT_JOIN && sWorld->getIntConfig(CONFIG_BATTLEGROUND_INVITATION_TYPE) == BG_QUEUE_INVITATION_TYPE_NO_BALANCE)
         // players already inside count too: the invited counter only holds the pending invitations (WSG 2026-10-11: 12 Alliance inside a
         // 10-a-side match, because 4 invited left 6 'free')
-        return PhysicalRoom(std::max(GetInvitedCount(team), GetPlayersCountByTeam(team)), GetMaxPlayersPerTeam());
+        return PhysicalRoom(sRuleset.Progression().BattlegroundCountsPlayersInsideAsInvited()
+            ? std::max(GetInvitedCount(team), GetPlayersCountByTeam(team)) : GetInvitedCount(team), GetMaxPlayersPerTeam());
 
     // if BG is already started or CONFIG_BATTLEGROUND_INVITATION_TYPE != BG_QUEUE_INVITATION_TYPE_NO_BALANCE, do not allow to join too much players of one faction
     uint32 otherTeamInvitedCount;
@@ -1356,18 +1358,21 @@ uint32 Battleground::GetFreeSlotsForTeam(Team team) const
     }
     if (GetStatus() == STATUS_IN_PROGRESS || GetStatus() == STATUS_WAIT_JOIN)
         return BalancedFreeSlots(thisTeamInvitedCount, otherTeamInvitedCount, thisTeamPlayersCount, otherTeamPlayersCount,
-            GetMaxPlayersPerTeam(), GetMinPlayersPerTeam());
+            GetMaxPlayersPerTeam(), GetMinPlayersPerTeam(), sRuleset.Progression().BattlegroundCountsPlayersInsideAsInvited());
     return 0;
 }
 
 uint32 Battleground::BalancedFreeSlots(uint32 thisTeamInvitedCount, uint32 otherTeamInvitedCount, uint32 thisTeamPlayersCount, uint32 otherTeamPlayersCount,
-    uint32 maxPlayersPerTeam, uint32 minPlayersPerTeam)
+    uint32 maxPlayersPerTeam, uint32 minPlayersPerTeam, bool playersInsideCountAsInvited /*= true*/)
 {
     // A player already inside was invited once: the invited counter only counts queue invitations, so a player who arrived another way
     // (the bots' direct ports, a claimed running match) was missing from it. AB 2026-10-11 had 10 Alliance and 4 Horde inside with invited
     // counters of 1 and 0, so only one Horde bot at a time was allowed in. The players inside count as invited.
-    thisTeamInvitedCount  = std::max(thisTeamInvitedCount, thisTeamPlayersCount);
-    otherTeamInvitedCount = std::max(otherTeamInvitedCount, otherTeamPlayersCount);
+    if (playersInsideCountAsInvited)
+    {
+        thisTeamInvitedCount  = std::max(thisTeamInvitedCount, thisTeamPlayersCount);
+        otherTeamInvitedCount = std::max(otherTeamInvitedCount, otherTeamPlayersCount);
+    }
     {
         // difference based on ppl invited (not necessarily entered battle)
         // default: allow 0

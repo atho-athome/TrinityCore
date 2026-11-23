@@ -42,6 +42,7 @@
 #include "CreatureAIImpl.h"
 #include "CreatureAIFactory.h"
 #include "CreatureGroups.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "Formulas.h"
 #include "GameObjectAI.h"
@@ -749,10 +750,13 @@ bool Unit::IsWithinMeleeRangeAt(Position const& pos, Unit const* obj) const
     // out of reach although they touched: auto attack never swung under water, on either side (Discord 2026-11-16, also the
     // Wailing Caverns lizards on uneven ground).
     float dz = pos.GetPositionZ() - obj->GetPositionZ();
-    if (dz > 0.0f)
-        dz = std::max(0.0f, dz - obj->GetCollisionHeight());
-    else
-        dz = std::min(0.0f, dz + GetCollisionHeight());
+    if (sRuleset.Melee().MeleeRangeHeightFromBodies())
+    {
+        if (dz > 0.0f)
+            dz = std::max(0.0f, dz - obj->GetCollisionHeight());
+        else
+            dz = std::min(0.0f, dz + GetCollisionHeight());
+    }
     float distsq = dx*dx + dy*dy + dz*dz;
 
     float maxdist = GetMeleeRange(obj) + GetTotalAuraModifier(SPELL_AURA_MOD_AUTOATTACK_RANGE);
@@ -3814,7 +3818,7 @@ void Unit::_UnapplyAura(AuraApplicationMap::iterator& i, AuraRemoveMode removeMo
     if (auraState)
     {
         // Classic 1.60: the defensive state also comes from a recent dodge, parry or block (reactive timer), which keeps it
-        if (!auraStateFound && !(auraState == AURA_STATE_DEFENSIVE && m_reactiveTimer[REACTIVE_DEFENSE]))
+        if (!auraStateFound && !(sRuleset.Melee().ReactiveTimerKeepsDefensiveState() && auraState == AURA_STATE_DEFENSIVE && m_reactiveTimer[REACTIVE_DEFENSE]))
             ModifyAuraState(auraState, false);
         else
         {
@@ -4404,7 +4408,7 @@ void Unit::RemoveAurasWithInterruptFlags(InterruptFlags flag, SpellInfo const* s
             // comes in, before the client has started the jump, and the aura was gone at once: only the sound played (Discord
             // 2026-11-09). It ends on the ground from the second second on.
             if constexpr (std::is_same_v<InterruptFlags, SpellAuraInterruptFlags2>)
-                if (flag == SpellAuraInterruptFlags2::Ground
+                if (flag == SpellAuraInterruptFlags2::Ground && sRuleset.SpellMechanics().GroundInterruptSparesNewAuras()
                     && (aura->GetMaxDuration() > 0 ? aura->GetMaxDuration() - aura->GetDuration() < 1000
                                                    : GameTime::GetGameTime() - aura->GetApplyTime() < 1))
                     continue;
@@ -9254,7 +9258,7 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
     speed = std::clamp(speed, min_speed, max_speed);
 
     // the catch-up scale drifts with every step, a packet for each drift floods the nearby clients
-    if (petCatchUp && !PetCatchUpSpeedWorthSending(m_speed_rate[mtype], speed))
+    if (petCatchUp && sRuleset.Creatures().PetCatchUpSpeedHysteresis() && !PetCatchUpSpeedWorthSending(m_speed_rate[mtype], speed))
         return;
 
     SetSpeedRate(mtype, speed);
@@ -9680,7 +9684,7 @@ DiminishingLevels Unit::GetDiminishing(DiminishingGroup group) const
         return DIMINISHING_LEVEL_1;
 
     // If last spell was cast more than 15 seconds ago - reset level (Classic 1.60, vanilla / VMaNGOS: 15, retail 18)
-    if (!diminish.stack && GetMSTimeDiffToNow(diminish.hitTime) > 15 * IN_MILLISECONDS)
+    if (!diminish.stack && GetMSTimeDiffToNow(diminish.hitTime) > sRuleset.SpellMechanics().DiminishingResetMs())
         return DIMINISHING_LEVEL_1;
 
     return DiminishingLevels(diminish.hitCount);
@@ -11433,7 +11437,7 @@ Unit* Unit::SelectNearbyTarget(Unit* exclude, float dist) const
     // nor pulls it (Blade Flurry and Sweeping Strikes on a second neutral mob, voldemargreed, Discord bugs 4, 17 Nov)
     for (std::list<Unit*>::iterator tIter = targets.begin(); tIter != targets.end();)
     {
-        if (!IsWithinLOSInMap(*tIter) || (*tIter)->IsTotem() || (*tIter)->IsSpiritService() || (*tIter)->IsCritter() || !IsValidAttackTarget(*tIter))
+        if (!IsWithinLOSInMap(*tIter) || (*tIter)->IsTotem() || (*tIter)->IsSpiritService() || (*tIter)->IsCritter() || (sRuleset.Melee().NearbyTargetsMustBeAttackable() && !IsValidAttackTarget(*tIter)))
             targets.erase(tIter++);
         else
             ++tIter;
@@ -11814,7 +11818,8 @@ void Unit::SetMeleeAnimKitId(uint16 animKitId)
     // victims are excluded: they are rewarded by Battleground::HandleKillPlayer/RewardXPAtKill, and
     // honoring them here too would pay twice and bypass Battleground.GiveXPForKills.
     Player* playerVictim = victim->ToPlayer();
-    if (isRewardAllowed && !creature && player && playerVictim && player != playerVictim && !playerVictim->InBattleground())
+    if (isRewardAllowed && sRuleset.Progression().OpenWorldPlayerKillsGiveHonor() && !creature && player && playerVictim && player != playerVictim
+        && !playerVictim->InBattleground())
         tappers.push_back(player);
 
     // Reward player, his pets, and group/raid members

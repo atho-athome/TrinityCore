@@ -91,6 +91,12 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: every threatening spell engages, also one flagged no initial threat
+    bool ForeverSpellMechanicsRules::NoInitialThreatSpellsThreaten() const
+    {
+        return true;
+    }
+
     bool ForeverSpellMechanicsRules::BlockedHitPaysFullPowerCost() const
     {
         // Classic 1.60: a blocked hit landed (partly blocked damage), it is no miss
@@ -247,5 +253,17 @@ namespace Trinity::Rules
     bool ForeverSpellMechanicsRules::UncrittableTicksIgnoreCritTaken() const
     {
         return true;
+    }
+
+    // Classic 1.60: landing does not take off an aura applied a moment before
+    bool ForeverSpellMechanicsRules::GroundInterruptSparesNewAuras() const
+    {
+        return true;
+    }
+
+    // Classic 1.60 (vanilla): diminishing returns reset 15 seconds after the last aura
+    uint32 ForeverSpellMechanicsRules::DiminishingResetMs() const
+    {
+        return 15000;
     }
 }

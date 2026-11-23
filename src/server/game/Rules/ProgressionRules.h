@@ -101,6 +101,8 @@ namespace Trinity::Rules
         virtual bool IsSoulstoneAura(uint32 spellId) const = 0;
         /// breath timer under water in milliseconds, before SPELL_AURA_MOD_WATER_BREATHING
         virtual int32 BreathTimerMs() const = 0;
+        /// true if a living player who falls below the map is sent to the graveyard alive; false: the fall to the void kills him
+        virtual bool FallingOutOfWorldReturnsToGraveyard() const = 0;
 
         // PvP
 
@@ -111,6 +113,11 @@ namespace Trinity::Rules
         /// win and loss mark of honor spells of a battleground map, or nullptr: the marks then replace the completion honor
         struct BattlegroundMarks { uint32 Win; uint32 Lose; };
         virtual BattlegroundMarks const* GetBattlegroundMarks(uint32 mapId) const = 0;
+        /// true if killing a player outside a battleground pays honor and counts a honorable kill (KillRewarder)
+        virtual bool OpenWorldPlayerKillsGiveHonor() const = 0;
+        /// true if a battleground's free slots count the players inside as invited, so no team goes past its size or out of balance;
+        /// false: only the pending invitations count
+        virtual bool BattlegroundCountsPlayersInsideAsInvited() const = 0;
 
         // Reputation and account progression
 
@@ -182,6 +189,11 @@ namespace Trinity::Rules
         virtual bool QuestMoneyObjectiveSpentOnTurnIn() const = 0;
         /// true if a quest started from its source item skips handing that item out only while the player holds it; false: always skips
         virtual bool QuestSourceItemGivenWhenMissing() const = 0;
+        /// true if a trainer without UNIT_NPC_FLAG_TRAINER whose list was opened through a gossip trainer option takes the buy requests
+        virtual bool TrainerBuyAcceptsGossipTrainer() const = 0;
+        /// true if a trainer teaches only the classes that own one of its class spells (Trainer::GetClassMask), also for a spell of a
+        /// shared skill line; false: each spell is checked against the player's class and race alone
+        virtual bool ClassTrainerTeachesOwnClassOnly() const = 0;
 
         // World: mail, bank, groups and instances
 
@@ -219,6 +231,17 @@ namespace Trinity::Rules
         virtual bool InstanceAttunementIgnored() const = 0;
         /// true if new characters know no flight points of their race (death knights keep theirs); false: the race start list
         virtual bool StartsWithoutFlightPaths() const = 0;
+        /// true if binding at an innkeeper hands out a Hearthstone (6948) to a player who has none
+        virtual bool BindingGivesHearthstone() const = 0;
+        /// true if the party leader may change the loot method, master looter and threshold (CMSG_SET_LOOT_METHOD); false: it is ignored
+        virtual bool PartyLeaderSetsLootMethod() const = 0;
+        /// true if a raid converted back to a party puts every member back in the first sub group
+        virtual bool PartyFromRaidResetsSubGroups() const = 0;
+        /// true if a player saved to the map enters his own save when the group's recent instance owner holds none; false: the group's
+        /// recent instance owner always decides
+        virtual bool SavedPlayerOverridesGroupInstanceOwner() const = 0;
+        /// true if logging in marks the account secured (an authenticator, or Classic.SecuredBagSlotsForAll) for the extra bag slots
+        virtual bool AccountSecuredGivesBagSlots() const = 0;
     };
 }
 

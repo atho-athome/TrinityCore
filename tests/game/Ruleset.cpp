@@ -262,6 +262,16 @@ TEST_CASE("Creature rules: creature damage and pets", "[Ruleset]")
         CHECK(forever.LoadsNewestUnslottedPet());
         CHECK_FALSE(retail.LoadsNewestUnslottedPet());
     }
+
+    SECTION("respawn, fleeing and pet speed behaviour is forever only")
+    {
+        CHECK(forever.RespawnWaitsForCorpse());
+        CHECK_FALSE(retail.RespawnWaitsForCorpse());
+        CHECK(forever.FleeStepsInWorldAngle());
+        CHECK_FALSE(retail.FleeStepsInWorldAngle());
+        CHECK(forever.PetCatchUpSpeedHysteresis());
+        CHECK_FALSE(retail.PetCatchUpSpeedHysteresis());
+    }
 }
 
 TEST_CASE("Item rules: random stats, auctions, procs", "[Ruleset]")
@@ -427,6 +437,16 @@ TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[
         CHECK(forever.UncrittableTicksIgnoreCritTaken());
         CHECK_FALSE(retail.UncrittableTicksIgnoreCritTaken());
     }
+
+    SECTION("threat, landing interrupts and diminishing returns")
+    {
+        CHECK(forever.NoInitialThreatSpellsThreaten());
+        CHECK_FALSE(retail.NoInitialThreatSpellsThreaten());
+        CHECK(forever.GroundInterruptSparesNewAuras());
+        CHECK_FALSE(retail.GroundInterruptSparesNewAuras());
+        CHECK(forever.DiminishingResetMs() == 15000);
+        CHECK(retail.DiminishingResetMs() == 18000);
+    }
 }
 
 TEST_CASE("Melee rules: damage rounding, attack power, speed bonuses", "[Ruleset]")
@@ -469,6 +489,16 @@ TEST_CASE("Melee rules: damage rounding, attack power, speed bonuses", "[Ruleset
     {
         CHECK(forever.DefensiveStateDuration() == 5000);
         CHECK(retail.DefensiveStateDuration() == 4000);
+    }
+
+    SECTION("melee range and target selection fixes are forever only")
+    {
+        CHECK(forever.ReactiveTimerKeepsDefensiveState());
+        CHECK_FALSE(retail.ReactiveTimerKeepsDefensiveState());
+        CHECK(forever.MeleeRangeHeightFromBodies());
+        CHECK_FALSE(retail.MeleeRangeHeightFromBodies());
+        CHECK(forever.NearbyTargetsMustBeAttackable());
+        CHECK_FALSE(retail.NearbyTargetsMustBeAttackable());
     }
 }
 
@@ -641,5 +671,29 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
         CHECK_FALSE(retail.DungeonCarryBlocksKillXp());
         CHECK_FALSE(retail.InstanceAttunementIgnored());
         CHECK(retail.QuestLogSize() == MAX_QUEST_LOG_SIZE);
+    }
+
+    SECTION("fork trainer, party, instance, battleground and world PvP behaviour is forever only")
+    {
+        CHECK(forever.TrainerBuyAcceptsGossipTrainer());
+        CHECK_FALSE(retail.TrainerBuyAcceptsGossipTrainer());
+        CHECK(forever.ClassTrainerTeachesOwnClassOnly());
+        CHECK_FALSE(retail.ClassTrainerTeachesOwnClassOnly());
+        CHECK(forever.BindingGivesHearthstone());
+        CHECK_FALSE(retail.BindingGivesHearthstone());
+        CHECK(forever.PartyLeaderSetsLootMethod());
+        CHECK_FALSE(retail.PartyLeaderSetsLootMethod());
+        CHECK(forever.PartyFromRaidResetsSubGroups());
+        CHECK_FALSE(retail.PartyFromRaidResetsSubGroups());
+        CHECK(forever.SavedPlayerOverridesGroupInstanceOwner());
+        CHECK_FALSE(retail.SavedPlayerOverridesGroupInstanceOwner());
+        CHECK(forever.AccountSecuredGivesBagSlots());
+        CHECK_FALSE(retail.AccountSecuredGivesBagSlots());
+        CHECK(forever.FallingOutOfWorldReturnsToGraveyard());
+        CHECK_FALSE(retail.FallingOutOfWorldReturnsToGraveyard());
+        CHECK(forever.OpenWorldPlayerKillsGiveHonor());
+        CHECK_FALSE(retail.OpenWorldPlayerKillsGiveHonor());
+        CHECK(forever.BattlegroundCountsPlayersInsideAsInvited());
+        CHECK_FALSE(retail.BattlegroundCountsPlayersInsideAsInvited());
     }
 }

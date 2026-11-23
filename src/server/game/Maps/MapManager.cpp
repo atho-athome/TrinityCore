@@ -202,7 +202,8 @@ static ObjectGuid GetInstanceOwner(Player const* player, Group const* group, Map
         return player->GetGUID();
 
     ObjectGuid owner = group->GetRecentInstanceOwner(entries.Map->ID);
-    if (owner != player->GetGUID() && !player->GetSession()->IsBot() && !sInstanceLockMgr.FindActiveInstanceLock(owner, entries)
+    if (sRuleset.Progression().SavedPlayerOverridesGroupInstanceOwner() && owner != player->GetGUID() && !player->GetSession()->IsBot()
+        && !sInstanceLockMgr.FindActiveInstanceLock(owner, entries)
         && sInstanceLockMgr.FindActiveInstanceLock(player->GetGUID(), entries))
         return player->GetGUID();
 

@@ -98,6 +98,12 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: the defensive state of a dodge, parry or block outlives an aura that gave it too
+    bool ForeverMeleeRules::ReactiveTimerKeepsDefensiveState() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (WoW Forever): throwing an explosive (dynamite, bombs, grenades: trade goods, explosives) does not hold the swing; a swing
     // due during the 1 s cast lands in it as a plain white swing. Six Forever throws by meleeing players had one land inside the cast, and
     // none of 271 swings inside an explosive's cast in Classic Era logs was a queued Heroic Strike or Cleave, so the cast drops the queued
@@ -118,6 +124,18 @@ namespace Trinity::Rules
     {
         return ClassicDaze::Chance(uint8(victim.GetLevelForTarget(&attacker)), int32(attacker.GetMaxSkillValueForLevel(&victim)),
             victim.GetClassicDefenseSkill(&attacker));
+    }
+
+    // Classic 1.60: a unit standing on a ledge above or below its target is in melee range when their bodies are
+    bool ForeverMeleeRules::MeleeRangeHeightFromBodies() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a unit that switches to a nearby target picks only one it may attack
+    bool ForeverMeleeRules::NearbyTargetsMustBeAttackable() const
+    {
+        return true;
     }
 
     // Classic 1.60: the stacking speed auras multiply with each other and with the main speed aura, as before the upstream merge

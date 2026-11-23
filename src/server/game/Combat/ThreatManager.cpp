@@ -24,7 +24,9 @@
 #include "MotionMaster.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "SpellAuraEffects.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "TemporarySummon.h"
 #include <boost/heap/fibonacci_heap.hpp>
@@ -391,8 +393,13 @@ void ThreatManager::AddThreat(Unit* target, float amount, SpellInfo const* spell
     // and Blade Flurry extra hit (12723) on a second boar regenerated (TestPlayer, 2026-11-20). The client data sets it on about 50 damage
     // spells, among them the Flamestrike, Hellfire and Starshards ranks.
     // Threat that is not damage still respects it: HandleThreatSpells returns for a spell without initial aggro.
-    if (spell && spell->HasAttribute(SPELL_ATTR1_NO_THREAT))
-        return;
+    if (spell)
+    {
+        if (spell->HasAttribute(SPELL_ATTR1_NO_THREAT))
+            return;
+        if (!sRuleset.SpellMechanics().NoInitialThreatSpellsThreaten() && !_owner->IsEngaged() && spell->HasAttribute(SPELL_ATTR2_NO_INITIAL_THREAT))
+            return;
+    }
 
     // if we cannot actually have a threat list, we instead just set combat state and avoid creating threat refs altogether
     if (!CanHaveThreatList())

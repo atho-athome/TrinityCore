@@ -29,7 +29,9 @@
 #include "MiscPackets.h"
 #include "ObjectAccessor.h"
 #include "PartyPackets.h"
+#include "ProgressionRules.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SocialMgr.h"
 #include "World.h"
@@ -394,6 +396,10 @@ void WorldSession::HandleLeaveGroupOpcode(WorldPackets::Party::LeaveGroup& packe
 
 void WorldSession::HandleSetLootMethodOpcode(WorldPackets::Party::SetLootMethod& packet)
 {
+    // not allowed to change (upstream), unless the leader chooses the loot method (PartyLeaderSetsLootMethod)
+    if (!sRuleset.Progression().PartyLeaderSetsLootMethod())
+        return;
+
     Group* group = GetPlayer()->GetGroup(packet.PartyIndex);
     if (!group)
         return;

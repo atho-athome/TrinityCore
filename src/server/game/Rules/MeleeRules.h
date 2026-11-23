@@ -68,6 +68,8 @@ namespace Trinity::Rules
         virtual bool ParryGivesHunterState(Unit const& victim) const = 0;
         /// true if an aura that gives AURA_STATE_DEFENSIVE keeps the state when the reactive timer runs out
         virtual bool AuraKeepsDefensiveState() const = 0;
+        /// true if removing an aura that gives AURA_STATE_DEFENSIVE keeps the state while the reactive timer (REACTIVE_DEFENSE) runs
+        virtual bool ReactiveTimerKeepsDefensiveState() const = 0;
 
         // Melee swing
 
@@ -77,6 +79,11 @@ namespace Trinity::Rules
         virtual bool PendingExtraAttacksBlockNew() const = 0;
         /// chance in percent that a creature's melee hit from behind dazes the victim
         virtual float DazeChance(Unit const& attacker, Unit const& victim) const = 0;
+        /// true if the melee range height check measures between the units' bodies (the collision heights are taken off the height
+        /// difference); false: between their feet
+        virtual bool MeleeRangeHeightFromBodies() const = 0;
+        /// true if a nearby target picked to switch to (Unit::SelectNearbyTarget) must be a valid attack target
+        virtual bool NearbyTargetsMustBeAttackable() const = 0;
 
         // Movement speed (Unit::UpdateSpeed)
 

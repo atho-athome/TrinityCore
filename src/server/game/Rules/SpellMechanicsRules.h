@@ -64,6 +64,8 @@ namespace Trinity::Rules
         /// true if a cooldown on hold (cooldown on event, e.g. Stealth) is always replaced by the real cooldown when the event comes,
         /// and ends when spell mods take the cooldown to zero
         virtual bool OnHoldCooldownAlwaysReplaced() const = 0;
+        /// true if a SPELL_ATTR2_NO_INITIAL_THREAT spell threatens an unengaged creature too; false: it adds no threat until it is engaged
+        virtual bool NoInitialThreatSpellsThreaten() const = 0;
 
         // Power costs and combo points
 
@@ -128,6 +130,10 @@ namespace Trinity::Rules
         virtual bool DispelImmunityMatchesDispelMask() const = 0;
         /// true if a periodic tick that cannot crit gets no crit chance from the target's side either (SpellCritChanceTaken)
         virtual bool UncrittableTicksIgnoreCritTaken() const = 0;
+        /// true if a landing (SpellAuraInterruptFlags2::Ground) spares auras applied in the last second
+        virtual bool GroundInterruptSparesNewAuras() const = 0;
+        /// milliseconds after the last diminished aura ends before diminishing returns reset
+        virtual uint32 DiminishingResetMs() const = 0;
     };
 }
 

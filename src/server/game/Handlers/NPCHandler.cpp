@@ -136,7 +136,8 @@ void WorldSession::HandleTrainerBuySpellOpcode(WorldPackets::NPC::TrainerBuySpel
 
     Creature* npc = GetPlayer()->GetNPCIfCanInteractWith(packet.TrainerGUID, UNIT_NPC_FLAG_TRAINER, UNIT_NPC_FLAG_2_NONE);
     // Classic 1.60: trainers without UNIT_NPC_FLAG_TRAINER open their list through a gossip trainer option (Player::OnGossipSelect)
-    if (!npc && _player->PlayerTalkClass->GetInteractionData().IsInteractingWith(packet.TrainerGUID, PlayerInteractionType::Trainer))
+    if (!npc && sRuleset.Progression().TrainerBuyAcceptsGossipTrainer()
+        && _player->PlayerTalkClass->GetInteractionData().IsInteractingWith(packet.TrainerGUID, PlayerInteractionType::Trainer))
         npc = GetPlayer()->GetNPCIfCanInteractWith(packet.TrainerGUID, UNIT_NPC_FLAG_GOSSIP, UNIT_NPC_FLAG_2_NONE);
     if (!npc)
     {
@@ -362,7 +363,7 @@ void WorldSession::SendBindPoint(Creature* npc)
 
     // binding at an inn hands out a Hearthstone when the player has none (an existing one simply follows the new home)
     constexpr uint32 ITEM_HEARTHSTONE = 6948;
-    if (!_player->HasItemCount(ITEM_HEARTHSTONE, 1, true))
+    if (sRuleset.Progression().BindingGivesHearthstone() && !_player->HasItemCount(ITEM_HEARTHSTONE, 1, true))
     {
         ItemPosCountVec dest;
         if (_player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_HEARTHSTONE, 1) == EQUIP_ERR_OK)

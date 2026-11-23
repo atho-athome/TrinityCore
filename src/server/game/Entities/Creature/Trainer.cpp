@@ -24,7 +24,9 @@
 #include "Log.h"
 #include "NPCPackets.h"
 #include "Pet.h"
+#include "ProgressionRules.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "StringFormat.h"
@@ -426,7 +428,7 @@ namespace Trainer
         // A class trainer teaches its own class only. A spell of a shared skill line passes the class check for other classes too:
         // Dual Wield (674) is fit for a shaman by the client's data, so a shaman learned it at the warrior trainer (Azeldof, 2026-11-01).
         // A trainer without class spells (weapon masters, professions) has every class in its mask.
-        if (!(GetClassMask() & player->GetClassMask()))
+        if (sRuleset.Progression().ClassTrainerTeachesOwnClassOnly() && !(GetClassMask() & player->GetClassMask()))
             return SpellState::Unavailable;
 
         // check race/class requirement

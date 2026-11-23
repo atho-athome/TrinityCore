@@ -283,6 +283,11 @@ namespace Trinity::Rules
         return 3 * MINUTE * IN_MILLISECONDS;
     }
 
+    bool RetailProgressionRules::FallingOutOfWorldReturnsToGraveyard() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::HonorIsCurrency() const
     {
         return false;
@@ -296,6 +301,16 @@ namespace Trinity::Rules
     ProgressionRules::BattlegroundMarks const* RetailProgressionRules::GetBattlegroundMarks(uint32 /*mapId*/) const
     {
         return nullptr;
+    }
+
+    bool RetailProgressionRules::OpenWorldPlayerKillsGiveHonor() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::BattlegroundCountsPlayersInsideAsInvited() const
+    {
+        return false;
     }
 
     bool RetailProgressionRules::RenownLevelCostCurve() const
@@ -449,6 +464,16 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailProgressionRules::TrainerBuyAcceptsGossipTrainer() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::ClassTrainerTeachesOwnClassOnly() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::MailAttachmentsAlwaysDelayed() const
     {
         return false;
@@ -523,6 +548,32 @@ namespace Trinity::Rules
 
     // the start list per race, class and level
     bool RetailProgressionRules::StartsWithoutFlightPaths() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::BindingGivesHearthstone() const
+    {
+        return false;
+    }
+
+    // the loot method cannot be changed
+    bool RetailProgressionRules::PartyLeaderSetsLootMethod() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::PartyFromRaidResetsSubGroups() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::SavedPlayerOverridesGroupInstanceOwner() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::AccountSecuredGivesBagSlots() const
     {
         return false;
     }

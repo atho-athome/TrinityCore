@@ -54,10 +54,13 @@ namespace Trinity::Rules
         double DurabilityLossPct(double percent, float auraMultiplier) const override;
         bool IsSoulstoneAura(uint32 spellId) const override;
         int32 BreathTimerMs() const override;
+        bool FallingOutOfWorldReturnsToGraveyard() const override;
 
         bool HonorIsCurrency() const override;
         bool HasRenownPvPRank() const override;
         BattlegroundMarks const* GetBattlegroundMarks(uint32 mapId) const override;
+        bool OpenWorldPlayerKillsGiveHonor() const override;
+        bool BattlegroundCountsPlayersInsideAsInvited() const override;
 
         bool RenownLevelCostCurve() const override;
         bool HasLegacySystem() const override;
@@ -89,6 +92,8 @@ namespace Trinity::Rules
         uint32 QuestLogSize() const override;
         bool QuestMoneyObjectiveSpentOnTurnIn() const override;
         bool QuestSourceItemGivenWhenMissing() const override;
+        bool TrainerBuyAcceptsGossipTrainer() const override;
+        bool ClassTrainerTeachesOwnClassOnly() const override;
 
         bool MailAttachmentsAlwaysDelayed() const override;
         bool BankTabsAfterFirstUnlockBagSlots() const override;
@@ -105,6 +110,11 @@ namespace Trinity::Rules
         bool FreeForAllLootCountsUnlootedItems() const override;
         bool InstanceAttunementIgnored() const override;
         bool StartsWithoutFlightPaths() const override;
+        bool BindingGivesHearthstone() const override;
+        bool PartyLeaderSetsLootMethod() const override;
+        bool PartyFromRaidResetsSubGroups() const override;
+        bool SavedPlayerOverridesGroupInstanceOwner() const override;
+        bool AccountSecuredGivesBagSlots() const override;
     };
 }
 

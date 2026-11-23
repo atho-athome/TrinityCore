@@ -102,6 +102,18 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: a creature respawns once its corpse is gone
+    bool ForeverCreatureRules::RespawnWaitsForCorpse() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a fleeing unit runs away from its attacker, not in a direction that depends on its facing
+    bool ForeverCreatureRules::FleeStepsInWorldAngle() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla): pets get no share of their owner's stamina, intellect, resistances or armor (that came with The Burning
     // Crusade), hunter pets nothing from their owner's attack power, demons nothing from their warlock's fire or shadow damage
     bool ForeverCreatureRules::PetsScaleWithOwner() const
@@ -149,6 +161,12 @@ namespace Trinity::Rules
     }
 
     bool ForeverCreatureRules::LoadsNewestUnslottedPet() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a pet catching up with its owner does not resend its speed on every small change
+    bool ForeverCreatureRules::PetCatchUpSpeedHysteresis() const
     {
         return true;
     }

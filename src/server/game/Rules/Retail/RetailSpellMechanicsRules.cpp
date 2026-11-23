@@ -82,6 +82,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailSpellMechanicsRules::NoInitialThreatSpellsThreaten() const
+    {
+        return false;
+    }
+
     bool RetailSpellMechanicsRules::BlockedHitPaysFullPowerCost() const
     {
         return false;
@@ -212,5 +217,16 @@ namespace Trinity::Rules
     bool RetailSpellMechanicsRules::UncrittableTicksIgnoreCritTaken() const
     {
         return false;
+    }
+
+    bool RetailSpellMechanicsRules::GroundInterruptSparesNewAuras() const
+    {
+        return false;
+    }
+
+    // upstream: 18 seconds
+    uint32 RetailSpellMechanicsRules::DiminishingResetMs() const
+    {
+        return 18000;
     }
 }

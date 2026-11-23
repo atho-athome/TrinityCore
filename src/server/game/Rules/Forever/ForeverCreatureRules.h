@@ -33,6 +33,8 @@ namespace Trinity::Rules
         float AttackPowerDamage(float attackPower, float baseAttackPower) const override;
         bool PlayerTotemsTakePlayerLevel() const override;
         bool AIScriptFixes() const override;
+        bool RespawnWaitsForCorpse() const override;
+        bool FleeStepsInWorldAngle() const override;
 
         bool PetsScaleWithOwner() const override;
         float PetAttackPowerPerDps() const override;
@@ -43,6 +45,7 @@ namespace Trinity::Rules
         bool HunterPetFollowPosition() const override;
         bool HunterPetScaleOverWholeLevelRange() const override;
         bool LoadsNewestUnslottedPet() const override;
+        bool PetCatchUpSpeedHysteresis() const override;
     };
 }
 

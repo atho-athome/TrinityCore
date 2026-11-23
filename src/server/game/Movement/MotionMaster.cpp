@@ -18,6 +18,7 @@
 #include "MotionMaster.h"
 #include "Creature.h"
 #include "CreatureAISelector.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "Errors.h"
 #include "G3DPosition.hpp"
@@ -29,6 +30,7 @@
 #include "Map.h"
 #include "PathGenerator.h"
 #include "PhasingHandler.h"
+#include "Ruleset.h"
 #include "Player.h"
 #include "ScriptSystem.h"
 #include "Types.h"
@@ -551,7 +553,7 @@ void MotionMaster::MoveIdle()
 
 float MotionMaster::GetHomeFollowAngle(Unit const& owner)
 {
-    return owner.IsPet() ? owner.GetFollowAngle() : PET_FOLLOW_ANGLE;
+    return owner.IsPet() && sRuleset.Creatures().HunterPetFollowPosition() ? owner.GetFollowAngle() : PET_FOLLOW_ANGLE;
 }
 
 void MotionMaster::MoveTargetedHome()

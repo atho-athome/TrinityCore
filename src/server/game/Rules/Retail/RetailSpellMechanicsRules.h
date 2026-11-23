@@ -38,6 +38,7 @@ namespace Trinity::Rules
         bool TrapSpellsSkipRangeCheck() const override;
         bool ChargePathLimitedByRealLength() const override;
         bool OnHoldCooldownAlwaysReplaced() const override;
+        bool NoInitialThreatSpellsThreaten() const override;
 
         bool BlockedHitPaysFullPowerCost() const override;
         bool PaysPowerCostOnMiss(SpellPowerCost& cost) const override;
@@ -66,6 +67,8 @@ namespace Trinity::Rules
         bool PPMOnNonDamageSpells() const override;
         bool DispelImmunityMatchesDispelMask() const override;
         bool UncrittableTicksIgnoreCritTaken() const override;
+        bool GroundInterruptSparesNewAuras() const override;
+        uint32 DiminishingResetMs() const override;
     };
 }
 

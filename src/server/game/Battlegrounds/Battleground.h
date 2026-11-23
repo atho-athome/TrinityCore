@@ -349,9 +349,10 @@ class TC_GAME_API Battleground
         {
             return humansA != humansB ? humansA > humansB : playersA < playersB;
         }
-        // The balance gate behind GetFreeSlotsForTeam: how many more of "this" team may join. Players already inside count as invited.
+        // The balance gate behind GetFreeSlotsForTeam: how many more of "this" team may join. Players already inside count as invited
+        // when playersInsideCountAsInvited (ProgressionRules::BattlegroundCountsPlayersInsideAsInvited).
         static uint32 BalancedFreeSlots(uint32 thisTeamInvitedCount, uint32 otherTeamInvitedCount, uint32 thisTeamPlayersCount, uint32 otherTeamPlayersCount,
-            uint32 maxPlayersPerTeam, uint32 minPlayersPerTeam);
+            uint32 maxPlayersPerTeam, uint32 minPlayersPerTeam, bool playersInsideCountAsInvited = true);
         // How many bots a running or preparing match asks for per top-up cycle for one team. The balance gate only lets one more join at a
         // time when the sides are level, but the queue invites both sides in turn, so the whole shortfall is asked for. Nothing is asked
         // for a team that is full.

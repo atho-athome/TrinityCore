@@ -39,10 +39,13 @@ namespace Trinity::Rules
         uint32 DefensiveStateDuration() const override;
         bool ParryGivesHunterState(Unit const& victim) const override;
         bool AuraKeepsDefensiveState() const override;
+        bool ReactiveTimerKeepsDefensiveState() const override;
 
         bool SwingsThroughExplosiveCast() const override;
         bool PendingExtraAttacksBlockNew() const override;
         float DazeChance(Unit const& attacker, Unit const& victim) const override;
+        bool MeleeRangeHeightFromBodies() const override;
+        bool NearbyTargetsMustBeAttackable() const override;
 
         float StackingSpeedBonus(Unit const& unit, AuraType auraType) const override;
         int32 GhostSpeedBonusPct(Player const& player) const override;

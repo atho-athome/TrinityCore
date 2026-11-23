@@ -82,6 +82,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailMeleeRules::ReactiveTimerKeepsDefensiveState() const
+    {
+        return false;
+    }
+
     bool RetailMeleeRules::SwingsThroughExplosiveCast() const
     {
         return false;
@@ -109,6 +114,16 @@ namespace Trinity::Rules
         // -probability is between 0% and 40%
         RoundToInterval(chance, 0.0f, 40.0f);
         return chance;
+    }
+
+    bool RetailMeleeRules::MeleeRangeHeightFromBodies() const
+    {
+        return false;
+    }
+
+    bool RetailMeleeRules::NearbyTargetsMustBeAttackable() const
+    {
+        return false;
     }
 
     float RetailMeleeRules::StackingSpeedBonus(Unit const& unit, AuraType auraType) const

@@ -52,6 +52,11 @@ namespace Trinity::Rules
         /// a SmartScript area trigger quest fills its ObjectID -1 objective, PlayerRange minDist 0 means no minimum, FARTHEST honours
         /// minDist, FRIENDLY_HEALTH_PCT needs the creature engaged and an instant timed action list called from a list runs inline
         virtual bool AIScriptFixes() const = 0;
+        /// true if a creature does not respawn while its corpse is still there, and a respawn removes the corpse first
+        virtual bool RespawnWaitsForCorpse() const = 0;
+        /// true if a fleeing unit picks its next step as a world angle (away from the attacker when near, back toward it when far,
+        /// ClassicFleeAngle.h); false: the angle is taken relative to its facing
+        virtual bool FleeStepsInWorldAngle() const = 0;
 
         // Pets
 
@@ -76,6 +81,8 @@ namespace Trinity::Rules
         virtual bool HunterPetScaleOverWholeLevelRange() const = 0;
         /// true if loading an unslotted pet by entry takes the one saved last; false: the first one found
         virtual bool LoadsNewestUnslottedPet() const = 0;
+        /// true if a pet's catch-up speed is only sent again when it changed enough to matter (Unit::UpdateSpeed)
+        virtual bool PetCatchUpSpeedHysteresis() const = 0;
     };
 }
 

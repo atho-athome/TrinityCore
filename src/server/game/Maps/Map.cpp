@@ -25,6 +25,7 @@
 #include "ClosedDoorShape.h"
 #include "ChatPackets.h"
 #include "Conversation.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "DynamicTree.h"
@@ -2220,7 +2221,7 @@ bool Map::CheckRespawn(RespawnInfo* info)
                 alreadyExists = true;
                 break;
             }
-            if (!alreadyExists && corpseStillThere)
+            if (!alreadyExists && corpseStillThere && sRuleset.Creatures().RespawnWaitsForCorpse())
             {
                 info->respawnTime = GameTime::GetGameTime() + 1; // look again next second
                 return false;
@@ -2269,7 +2270,7 @@ void Map::Respawn(RespawnInfo* info, CharacterDatabaseTransaction dbTrans)
     // goes now. CheckRespawn holds a spawn back while its corpse still lies there (one body per spawn), which made .respawn on a
     // dead boss wait until the body decayed (DoctorSun, 2026-11-20) and held back the scripted revives the same way. This runs
     // before the due check below: a respawn that is already due, and only waiting for the corpse, is let through as well.
-    if (info->type == SPAWN_TYPE_CREATURE)
+    if (info->type == SPAWN_TYPE_CREATURE && sRuleset.Creatures().RespawnWaitsForCorpse())
         for (auto const& pair : Trinity::Containers::MapEqualRange(GetCreatureBySpawnIdStore(), info->spawnId))
             if (pair.second->getDeathState() == CORPSE && !pair.second->IsSummon() && !pair.second->IsDestroyedObject())
                 pair.second->RemoveCorpse(false, true);

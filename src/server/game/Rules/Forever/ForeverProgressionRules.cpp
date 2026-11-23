@@ -296,6 +296,12 @@ namespace Trinity::Rules
         return MINUTE * IN_MILLISECONDS;
     }
 
+    // Classic 1.60: a player who falls below the map is put back at the graveyard, alive
+    bool ForeverProgressionRules::FallingOutOfWorldReturnsToGraveyard() const
+    {
+        return true;
+    }
+
     // Classic 1.60: honor is the Honor currency (1792). The PvP quartermasters (Lady Palanseer 12792, Brave Stonehide
     // 12793, Sergeant Thunderhorn 14581) price their goods in it through ItemExtendedCost (11575-11706: 1792 plus marks),
     // so honor that only fed the retail honor level bar could never be spent.
@@ -327,6 +333,18 @@ namespace Trinity::Rules
             if (marks.MapId == mapId)
                 classicMarks = &marks.Marks;
         return classicMarks;
+    }
+
+    // Classic 1.60: world PvP kills pay honor and count honorable kills
+    bool ForeverProgressionRules::OpenWorldPlayerKillsGiveHonor() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: players inside a battleground count as invited when its free slots are computed
+    bool ForeverProgressionRules::BattlegroundCountsPlayersInsideAsInvited() const
+    {
+        return true;
     }
 
     // Classic 1.60: the PvP rank track (faction 2800 "PvP Rank Points", renown currency 3473) gives every rank its own cost in
@@ -504,6 +522,18 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: trainers without the trainer flag open their list through a gossip trainer option (Player::OnGossipSelect)
+    bool ForeverProgressionRules::TrainerBuyAcceptsGossipTrainer() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a class trainer teaches its own class only (Dual Wield 674 is fit for a shaman by the client data)
+    bool ForeverProgressionRules::ClassTrainerTeachesOwnClassOnly() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla, VMaNGOS): mail carrying items or money arrives after the delivery delay (one hour) whoever it is sent
     // to, also between your own characters and guild members; text-only mail arrives instantly
     bool ForeverProgressionRules::MailAttachmentsAlwaysDelayed() const
@@ -598,6 +628,36 @@ namespace Trinity::Rules
 
     // Classic 1.60 (WoW Forever): flight points are found by visiting their flight masters (see PlayerTaxi::InitTaxiNodesForLevel)
     bool ForeverProgressionRules::StartsWithoutFlightPaths() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: binding at an inn hands out a Hearthstone when the player has none
+    bool ForeverProgressionRules::BindingGivesHearthstone() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: the leader chooses the loot method (free for all, round robin, master loot, group loot, need before greed)
+    bool ForeverProgressionRules::PartyLeaderSetsLootMethod() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a party has one sub group, so party auras, totems and party spells reach every member after the raid is back to a party
+    bool ForeverProgressionRules::PartyFromRaidResetsSubGroups() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a player saved to an instance is not sent to a fresh one because the group's recent owner (a companion) holds no save
+    bool ForeverProgressionRules::SavedPlayerOverridesGroupInstanceOwner() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a secured account (authenticator, or everyone with Classic.SecuredBagSlotsForAll) gets the extra bag slots
+    bool ForeverProgressionRules::AccountSecuredGivesBagSlots() const
     {
         return true;
     }

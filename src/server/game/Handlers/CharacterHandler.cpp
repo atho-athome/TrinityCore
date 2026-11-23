@@ -58,10 +58,12 @@
 #include "Pet.h"
 #include "Player.h"
 #include "PlayerDump.h"
+#include "ProgressionRules.h"
 #include "QueryHolder.h"
 #include "QueryPackets.h"
 #include "RealmList.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SocialMgr.h"
 #include "StringConvert.h"
@@ -1520,8 +1522,9 @@ void WorldSession::HandleLoadScreenOpcode(WorldPackets::Character::LoadingScreen
         // Classic 1.60 (client 70291): "Played in the WoW: Forever Beta", earned at login on the official beta (sniff 70291), gives
         // 16 Legacy Points (TraitCurrencySource 38875). Given after the loading screen so the client shows it and the points at once.
         static constexpr uint32 AchievementForeverBeta = 64283;
-        if (AchievementEntry const* foreverBeta = sAchievementStore.LookupEntry(AchievementForeverBeta))
-            _player->CompletedAchievement(foreverBeta);
+        if (sRuleset.Progression().HasLegacySystem())
+            if (AchievementEntry const* foreverBeta = sAchievementStore.LookupEntry(AchievementForeverBeta))
+                _player->CompletedAchievement(foreverBeta);
     }
 }
 
@@ -1903,6 +1906,7 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
 
     // Battle.net account with an authenticator (support site account page): "account secured", +4 backpack slots and no
     // "attach an Authenticator" prompts. Removing it takes the slots away again (items in them are mailed).
+    if (sRuleset.Progression().AccountSecuredGivesBagSlots())
     {
         bool secured = sWorld->getBoolConfig(CONFIG_CLASSIC_SECURED_BAG_SLOTS_FOR_ALL);
         if (!secured)

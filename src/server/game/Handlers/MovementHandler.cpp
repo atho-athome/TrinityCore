@@ -35,6 +35,8 @@
 #include "MovementPackets.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "ProgressionRules.h"
+#include "Ruleset.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "Transport.h"
@@ -621,11 +623,25 @@ void WorldSession::HandleMovementOpcode(OpcodeClient opcode, MovementInfo& movem
                 // NOTE: this is actually called many times while falling, so the repop is requested once per teleport.
                 // Falling out of the world is not the player's fault: an alive player goes back to the nearest graveyard
                 // instead of dying (RepopAtGraveyard revives at the teleport when he is below the map's minimum height)
-                if (plrMover->IsAlive() && !plrMover->IsBeingTeleported())
+                if (sRuleset.Progression().FallingOutOfWorldReturnsToGraveyard())
+                {
+                    if (plrMover->IsAlive() && !plrMover->IsBeingTeleported())
+                    {
+                        TC_LOG_DEBUG("entities.player.falldamage", "FALLDAMAGE Below map. Map min height: {} , Player debug info:\n{}", minHeight, plrMover->GetDebugInfo());
+                        plrMover->SetPlayerFlag(PLAYER_FLAGS_IS_OUT_OF_BOUNDS);
+                        plrMover->RepopAtGraveyard();
+                    }
+                }
+                else if (plrMover->IsAlive())
                 {
                     TC_LOG_DEBUG("entities.player.falldamage", "FALLDAMAGE Below map. Map min height: {} , Player debug info:\n{}", minHeight, plrMover->GetDebugInfo());
                     plrMover->SetPlayerFlag(PLAYER_FLAGS_IS_OUT_OF_BOUNDS);
-                    plrMover->RepopAtGraveyard();
+                    plrMover->EnvironmentalDamage(DAMAGE_FALL_TO_VOID, GetPlayer()->GetMaxHealth());
+                    // player can be alive if GM/etc
+                    // change the death state to CORPSE to prevent the death timer from
+                    // starting in the next player update
+                    if (plrMover->IsAlive())
+                        plrMover->KillPlayer();
                 }
             }
         }

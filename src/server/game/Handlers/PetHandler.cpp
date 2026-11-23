@@ -19,6 +19,7 @@
 #include "CharmInfo.h"
 #include "Common.h"
 #include "CreatureAI.h"
+#include "CreatureRules.h"
 #include "DatabaseEnv.h"
 #include "Group.h"
 #include "Log.h"
@@ -30,6 +31,7 @@
 #include "PetPackets.h"
 #include "Player.h"
 #include "QueryPackets.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
@@ -267,7 +269,10 @@ void WorldSession::HandlePetActionHelper(Unit* pet, ObjectGuid guid1, uint32 spe
                     charmInfo->SetIsReturning(false);
                     // The point movement above only starts on the next motion update, so the spline still ends where
                     // the pet stands now: store the clicked spot itself, which is where the pet returns after a fight.
-                    charmInfo->SetStayPosition(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ());
+                    if (sRuleset.Creatures().PetMoveToActsAsStay())
+                        charmInfo->SetStayPosition(pos.GetPositionX(), pos.GetPositionY(), pos.GetPositionZ());
+                    else
+                        charmInfo->SaveStayPosition();
                     break;
                 default:
                     TC_LOG_ERROR("entities.pet", "WORLD: unknown PET flag Action {} and spellid {}.", uint32(flag), spellid);
