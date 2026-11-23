@@ -229,4 +229,14 @@ namespace Trinity::Rules
     {
         return true;
     }
+
+    bool RetailStatRules::ResurrectSetsFixedPowers() const
+    {
+        return false;
+    }
+
+    bool RetailStatRules::PowerRegenAffectedByHaste() const
+    {
+        return true;
+    }
 }

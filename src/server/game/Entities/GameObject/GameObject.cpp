@@ -768,6 +768,13 @@ public:
         uint32 const maxTime = _owner.GetGOInfo()->controlZone.maxTime;
         uint32 const maxSuperiority = _owner.GetGOInfo()->controlZone.maxSuperiority;
 
+        if (!sRuleset.Progression().ControlZoneCaptureTimeCapped())
+        {
+            float const slope = static_cast<float>(minTime - maxTime) / static_cast<float>(std::max<uint32>(maxSuperiority - minSuperiority, 1));
+            float const intercept = static_cast<float>(maxTime) - slope * static_cast<float>(minSuperiority);
+            return slope * static_cast<float>(delta) + intercept;
+        }
+
         // superiority above maxSuperiority captures at minTime, the line must not be extrapolated past it
         uint32 const cappedDelta = std::min(delta, std::max(maxSuperiority, minSuperiority));
 
@@ -1686,7 +1693,7 @@ void GameObject::Update(uint32 diff)
                         args.SetOriginalCaster(GetOwnerGUID());
                         // playerCast: the unit that triggered the trap casts the spell on itself (e.g. Classic 1.60 Elemental Convergence
                         // 1271953, a self buff: cast by the trap it would land on the trap)
-                        if (goInfo->trap.spell && goInfo->trap.playerCast)
+                        if (goInfo->trap.spell && goInfo->trap.playerCast && sRuleset.Progression().TrapPlayerCastBySelf())
                             target->CastSpell(target, goInfo->trap.spell, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
                         else if (goInfo->trap.spell)
                             CastSpell(target, goInfo->trap.spell, args);
@@ -2421,7 +2428,7 @@ bool GameObject::ActivateToQuest(Player const* target) const
 
             // Excavation Tools also drops the item that offers quest 86613.
             // Enable the first interaction before the collection objective exists.
-            if (GetEntry() == 665282 && target->GetQuestStatus(86613) == QUEST_STATUS_NONE
+            if (sRuleset.Progression().QuestChestsOfferQuestStarters() && GetEntry() == 665282 && target->GetQuestStatus(86613) == QUEST_STATUS_NONE
                 && !target->HasItemCount(278049, 1, true))
                 if (Quest const* quest = sObjectMgr->GetQuestTemplate(86613))
                     if (target->CanTakeQuest(quest, false))
@@ -2843,7 +2850,7 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
             // Classic: a chest someone else opened first still shows its remaining items, and the quest items this player needs,
             // to the next player who opens it. The loot was filled for the first opener only, so later players got an empty window
             // (Discord 2026-10-27: quest objects and treasure chests sometimes give nothing).
-            if (m_loot && !m_loot->HasAllowedLooter(player->GetGUID()))
+            if (sRuleset.Progression().ChestShowsLootToLaterOpeners() && m_loot && !m_loot->HasAllowedLooter(player->GetGUID()))
                 m_loot->FillNotNormalLootFor(player);
 
             if (getLootState() != GO_ACTIVATED)
@@ -2857,7 +2864,7 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
         case GAMEOBJECT_TYPE_TRAP:                          //6
         {
             GameObjectTemplate const* goInfo = GetGOInfo();
-            if (goInfo->trap.spell && goInfo->trap.playerCast)
+            if (goInfo->trap.spell && goInfo->trap.playerCast && sRuleset.Progression().TrapPlayerCastBySelf())
                 user->CastSpell(user, goInfo->trap.spell, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
             else if (goInfo->trap.spell)
                 CastSpell(user, goInfo->trap.spell);
@@ -3074,7 +3081,8 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                     {
                         TC_LOG_ERROR("entities.gameobject", "Gameobject '{}' ({}) spawned in unknown area (x: {} y: {} z: {} map: {})",
                             GetEntry(), GetGUID().ToString(), GetPositionX(), GetPositionY(), GetPositionZ(), GetMapId());
-                        SetLootState(GO_JUST_DEACTIVATED); // no loot: do not leave the bobber in the water
+                        if (sRuleset.Progression().FishingUnknownAreaDespawnsBobber())
+                            SetLootState(GO_JUST_DEACTIVATED); // no loot: do not leave the bobber in the water
                         break;
                     }
 

@@ -114,6 +114,16 @@ namespace Trinity::Rules
         return true;
     }
 
+    bool RetailItemRules::RecastEquipSpellsOnResurrect() const
+    {
+        return false;
+    }
+
+    bool RetailItemRules::ReappliesZoneLimitedEquipSpells() const
+    {
+        return false;
+    }
+
     uint32 RetailItemRules::SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const
     {
         if (proto->HasFlag(ITEM_FLAG2_OVERRIDE_GOLD_COST))
@@ -177,5 +187,16 @@ namespace Trinity::Rules
     bool RetailItemRules::AuctionPricesInWholeSilver() const
     {
         return true;
+    }
+
+    bool RetailItemRules::VendorPricesRoundUp() const
+    {
+        return false;
+    }
+
+    // 5% per rank above neutral
+    float RetailItemRules::ReputationPriceFactor(ReputationRank rank) const
+    {
+        return rank <= REP_NEUTRAL ? 1.0f : 1.0f - 0.05f * (rank - REP_NEUTRAL);
     }
 }

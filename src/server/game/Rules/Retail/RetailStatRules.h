@@ -53,6 +53,8 @@ namespace Trinity::Rules
         bool ManaRegenPctScalesFlatRegen(Player const& player) const override;
         Optional<bool> IsManaRegenInterrupted(Player const& player) const override;
         bool RegeneratesComboPoints(Player const& player) const override;
+        bool ResurrectSetsFixedPowers() const override;
+        bool PowerRegenAffectedByHaste() const override;
     };
 }
 

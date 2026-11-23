@@ -43,6 +43,8 @@ namespace Trinity::Rules
         bool ProfessionBagsUseReagentBagSlot() const override;
         bool EquipRestartsSwingTimer() const override;
         bool AutoEquipNewBags() const override;
+        bool RecastEquipSpellsOnResurrect() const override;
+        bool ReappliesZoneLimitedEquipSpells() const override;
 
         uint32 SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const override;
         uint64 CommodityAuctionDeposit(uint32 sellPrice, uint32 quantity, uint32 depositRate) const override;
@@ -51,6 +53,8 @@ namespace Trinity::Rules
         uint32 MinAuctionTime() const override;
         bool IsValidAuctionRunTime(uint32 runTime) const override;
         bool AuctionPricesInWholeSilver() const override;
+        bool VendorPricesRoundUp() const override;
+        float ReputationPriceFactor(ReputationRank rank) const override;
     };
 }
 
