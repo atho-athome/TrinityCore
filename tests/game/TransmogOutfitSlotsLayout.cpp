@@ -1,4 +1,6 @@
 #include "tc_catch2.h"
+#include "ClassicOpcodes.h"
+#include "Ruleset.h"
 #include "TransmogrificationPackets.h"
 #include "Util.h"
 
@@ -60,4 +62,22 @@ TEST_CASE("TRANSMOG_OUTFIT_UPDATE_SLOTS still refuses more slots than the client
 
     WorldPackets::Transmogrification::TransmogOutfitUpdateSlots packet(MakeUpdateSlots(7, npc, 0, 46, false));
     CHECK_THROWS(packet.Read());
+}
+
+TEST_CASE("TRANSMOG_OUTFIT_UPDATE_SLOTS keeps upstream's 30 slot limit for the retail client", "[TransmogOutfitSlotsLayout]")
+{
+    ObjectGuid const npc = ObjectGuid::Create<HighGuid::Creature>(0, 4974, UI64LIT(30001234));
+
+    REQUIRE(Trinity::Rules::SelectRuleset(Trinity::Rules::RetailRulesetName));
+    CHECK_FALSE(ClassicOpcodes::IsClassicClient());
+
+    WorldPackets::Transmogrification::TransmogOutfitUpdateSlots packet30(MakeUpdateSlots(7, npc, 0, 30, false));
+    CHECK_NOTHROW(packet30.Read());
+    CHECK(packet30.Slots.size() == 30);
+
+    WorldPackets::Transmogrification::TransmogOutfitUpdateSlots packet31(MakeUpdateSlots(7, npc, 0, 31, false));
+    CHECK_THROWS(packet31.Read());
+
+    REQUIRE(Trinity::Rules::SelectRuleset(Trinity::Rules::ForeverRulesetName));
+    CHECK(ClassicOpcodes::IsClassicClient());
 }
