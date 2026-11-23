@@ -42,6 +42,7 @@
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellHistory.h"
+#include "SpellDataRules.h"
 #include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellRules.h"
@@ -629,7 +630,7 @@ NonDefaultConstructible<pAuraEffectHandler> AuraEffectHandler[TOTAL_AURAS]=
     &AuraEffect::HandleNULL,                                      //554
     &AuraEffect::HandleNULL,                                      //555
     &AuraEffect::HandleNULL,                                      //556
-    &AuraEffect::HandleModRangedHasteNoRegen,                     //557 Classic 1.60: ranged ammo haste (quivers and ammo pouches 14824 / 29418, VMaNGOS HandleRangedAmmoHaste); upstream renamed the old HandleAuraModRangedHaste, NoRegen is its exact behavior
+    &AuraEffect::HandleClassicRangedAmmoHaste,                    //557 Classic 1.60: ranged ammo haste (quivers and ammo pouches 14824 / 29418, VMaNGOS HandleRangedAmmoHaste); upstream renamed the old HandleAuraModRangedHaste, NoRegen is its exact behavior
     &AuraEffect::HandleNULL,                                      //558
     &AuraEffect::HandleNULL,                                      //559
     &AuraEffect::HandleNULL,                                      //560
@@ -4816,6 +4817,15 @@ void AuraEffect::HandleModRangedHasteNoRegen(AuraApplication const* aurApp, uint
     target->ApplyAttackTimePercentMod(RANGED_ATTACK, float(GetAmount()), apply);
 }
 
+void AuraEffect::HandleClassicRangedAmmoHaste(AuraApplication const* aurApp, uint8 mode, bool apply) const
+{
+    // aura 557 is only the ranged ammo haste in the Classic 1.60 data; upstream does not handle it
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;
+
+    HandleModRangedHasteNoRegen(aurApp, mode, apply);
+}
+
 void AuraEffect::HandleModMeleeRangedHasteNoRegen(AuraApplication const* aurApp, uint8 mode, bool apply) const
 {
     if (!(mode & (AURA_EFFECT_HANDLE_CHANGE_AMOUNT_MASK | AURA_EFFECT_HANDLE_STAT)))
@@ -5403,7 +5413,8 @@ void AuraEffect::HandleChannelDeathItem(AuraApplication const* aurApp, uint8 mod
 
     // Warlocks: only one soul shard when Shadowburn and Drain Soul were both on the target (vMaNGOS, GPL-2.0, Aura::HandleChannelDeathItem);
     // the other aura is still present while the first one is removed, so the second removal grants it
-    if (GetSpellInfo()->SpellFamilyName == SPELLFAMILY_WARLOCK && target->HasAuraTypeWithCaster(SPELL_AURA_CHANNEL_DEATH_ITEM, plCaster->GetGUID()))
+    if (sRuleset.SpellData().ClassicSpellData() && GetSpellInfo()->SpellFamilyName == SPELLFAMILY_WARLOCK
+        && target->HasAuraTypeWithCaster(SPELL_AURA_CHANNEL_DEATH_ITEM, plCaster->GetGUID()))
         return;
 
     // Soul Shard
@@ -5839,7 +5850,7 @@ void AuraEffect::HandlePeriodicTriggerSpellAuraTick(Unit* target, Unit* caster) 
             // Missiles 5143 -> 7268 with TARGET_UNIT_TARGET_ENEMY, older data had the channel target): aim it at the channel's
             // target, otherwise every missile is cast at the caster, fails and ends the channel after the first tick
             Unit* triggerTarget = target;
-            if (target == caster && m_spellInfo->IsChanneled() && triggeredSpellInfo->NeedsExplicitUnitTarget())
+            if (sRuleset.SpellData().ClassicSpellData() && target == caster && m_spellInfo->IsChanneled() && triggeredSpellInfo->NeedsExplicitUnitTarget())
                 if (Spell const* channel = caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
                     if (channel->GetSpellInfo()->Id == m_spellInfo->Id)
                         if (Unit* channelTarget = channel->m_targets.GetUnitTarget())

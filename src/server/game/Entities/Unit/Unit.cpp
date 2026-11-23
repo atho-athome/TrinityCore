@@ -86,6 +86,7 @@
 #include "ScheduledChangeAI.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellDataRules.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMechanicsRules.h"
@@ -2086,8 +2087,9 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
         // Let's copy the list so we can prevent iterator invalidation
         AuraEffectVector vSplitDamagePctCopy = CopyAuraEffectList(damageInfo.GetVictim()->GetAuraEffectsByType(SPELL_AURA_SPLIT_DAMAGE_PCT));
         // Classic 1.60 Blessing of Sacrifice: aura 562 moves a flat amount per hit to the caster (tooltip "transfering $s1 damage taken per hit to the caster")
-        for (AuraEffect* flatSplit : CopyAuraEffectList(damageInfo.GetVictim()->GetAuraEffectsByType(SPELL_AURA_562)))
-            vSplitDamagePctCopy.push_back(flatSplit);
+        if (sRuleset.SpellData().ClassicSpellData())
+            for (AuraEffect* flatSplit : CopyAuraEffectList(damageInfo.GetVictim()->GetAuraEffectsByType(SPELL_AURA_562)))
+                vSplitDamagePctCopy.push_back(flatSplit);
         for (auto itr = vSplitDamagePctCopy.begin(); itr != vSplitDamagePctCopy.end() && damageInfo.GetDamage() > 0; ++itr)
         {
             // Check if aura was removed during iteration - we don't need to work on such auras
@@ -11670,7 +11672,8 @@ bool Unit::InitTamedPet(Pet* pet, uint8 level, uint32 spell_id)
     // this enables pet details window (Shift+P)
     pet->InitPetCreateSpells();
     // Classic 1.60 (vanilla): the beast keeps the abilities it had in the wild
-    pet->LearnTameSpells();
+    if (sRuleset.SpellMechanics().HunterPetsTeachWildSpells())
+        pet->LearnTameSpells();
 
     // Classic 1.60: a freshly tamed beast is unhappy until it is fed
     if (pet->HasHappiness())

@@ -76,6 +76,7 @@
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
+#include "SpellDataRules.h"
 #include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
@@ -1410,7 +1411,7 @@ void Spell::DoCreateItem(uint32 itemId, ItemContext context /*= ItemContext::NON
     uint32 num_to_add = std::clamp<int32>(GetEffectValueAsInt(), 1, pProto->GetMaxStackSize());
 
     // Classic 1.60 Legacy perk Master Chef 1225457: cooking recipes have a chance to create an extra result
-    if (int32 extraChance = player->GetClassicLegacyPerkAmount(1225457, EFFECT_0))
+    if (int32 extraChance = sRuleset.SpellData().ClassicSpellData() ? player->GetClassicLegacyPerkAmount(1225457, EFFECT_0) : 0)
     {
         SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(m_spellInfo->Id);
         bool cooking = std::any_of(bounds.first, bounds.second, [](auto const& pair) { return pair.second->SkillLine == SKILL_COOKING; });
@@ -1420,7 +1421,7 @@ void Spell::DoCreateItem(uint32 itemId, ItemContext context /*= ItemContext::NON
 
     // Classic 1.60 Legacy perk Meticulous 1225465: "Grants a $s1% chance to gain extra results from First Aid recipes and from Alchemy
     // Elixir, Potion, Draught, and Flask recipes." (draughts are potions in the item data)
-    if (int32 extraChance = player->GetClassicLegacyPerkAmount(1225465, EFFECT_0))
+    if (int32 extraChance = sRuleset.SpellData().ClassicSpellData() ? player->GetClassicLegacyPerkAmount(1225465, EFFECT_0) : 0)
     {
         bool const alchemyConsumable = pProto->GetClass() == ITEM_CLASS_CONSUMABLE && (pProto->GetSubClass() == ITEM_SUBCLASS_POTION
             || pProto->GetSubClass() == ITEM_SUBCLASS_ELIXIR || pProto->GetSubClass() == ITEM_SUBCLASS_FLASK);
@@ -5403,7 +5404,7 @@ void Spell::EffectActivateSpec()
     Player* player = unitTarget->ToPlayer();
 
     // Classic 1.60 dual spec (checked in Spell::CheckCast)
-    if (m_spellInfo->Id == 63644 || m_spellInfo->Id == 63645)
+    if (sRuleset.SpellData().ClassicSpellData() && (m_spellInfo->Id == 63644 || m_spellInfo->Id == 63645))
     {
         player->ActivateClassicSpecGroup(m_spellInfo->Id == 63644);
         return;

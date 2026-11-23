@@ -54,6 +54,7 @@
 #include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
+#include "SpellDataRules.h"
 #include "SpellMechanicsRules.h"
 #include "SpellPackets.h"
 #include "WhoListStorage.h"
@@ -440,6 +441,10 @@ void WorldSession::UpdateCampfireRest(uint8 standState)
     static constexpr uint32 QUEST_CAMP_TUTORIAL_AREA_TRIGGER = 98289;
     static constexpr uint32 SPELL_FOCUS_CAMPFIRE = 4;
     static constexpr float CAMPFIRE_RANGE = 15.0f;
+
+    // the camp rest is Classic 1.60 data (spell 1289723); upstream has no camp rest
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;
 
     switch (standState)
     {

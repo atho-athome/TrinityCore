@@ -301,6 +301,7 @@ class TC_GAME_API AuraEffect
         void HandleModMeleeRangedCastingSlowNoStack(AuraApplication const* aurApp, uint8 mode, bool apply) const;
         void HandleModMeleeHasteNoRegen(AuraApplication const* aurApp, uint8 mode, bool apply) const;
         void HandleModRangedHasteNoRegen(AuraApplication const* aurApp, uint8 mode, bool apply) const;
+        void HandleClassicRangedAmmoHaste(AuraApplication const* aurApp, uint8 mode, bool apply) const;
         void HandleModMeleeRangedHasteNoRegen(AuraApplication const* aurApp, uint8 mode, bool apply) const;
         void HandleModAttackSpeed(AuraApplication const* aurApp, uint8 mode, bool apply) const;
         //   combat rating

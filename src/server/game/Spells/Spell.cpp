@@ -3319,7 +3319,7 @@ void Spell::DoSpellEffectHit(Unit* unit, SpellEffectInfo const& spellEffectInfo,
 
                             // Classic 1.60 Legacy perk Better Living Through Chemistry 1225504: "Increases the duration of beneficial effects
                             // from elixirs and flasks by $s1%" (the item cast is a consumable of the elixir or flask subclass)
-                            if (hitInfo.Positive && m_castItemEntry)
+                            if (hitInfo.Positive && m_castItemEntry && sRuleset.SpellData().ClassicSpellData())
                                 if (Player const* targetPlayer = unit->ToPlayer())
                                     if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(m_castItemEntry);
                                         proto && proto->GetClass() == ITEM_CLASS_CONSUMABLE
@@ -5873,7 +5873,7 @@ void Spell::TakeReagents()
 
     // Classic 1.60 Legacy perk Optimization 1225460: "Materials used by your Engineering, Blacksmithing, Leatherworking, and Tailoring recipes
     // have a $s1% chance per item to be refunded on completing the recipe." A refunded material is simply not taken.
-    int32 refundChance = p_caster->GetClassicLegacyPerkAmount(1225460, EFFECT_0);
+    int32 refundChance = sRuleset.SpellData().ClassicSpellData() ? p_caster->GetClassicLegacyPerkAmount(1225460, EFFECT_0) : 0;
     if (refundChance > 0)
     {
         SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(m_spellInfo->Id);
@@ -6993,7 +6993,7 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                     return SPELL_FAILED_TARGET_NOT_PLAYER;
 
                 // Classic 1.60 dual spec: Activate Secondary Spec (63644) / Activate Primary Spec (63645) switch spec groups
-                if (m_spellInfo->Id == 63644 || m_spellInfo->Id == 63645)
+                if (sRuleset.SpellData().ClassicSpellData() && (m_spellInfo->Id == 63644 || m_spellInfo->Id == 63645))
                 {
                     if (!player->GetClassicSpecGroupConfig(m_spellInfo->Id == 63644))
                         return SPELL_FAILED_NO_SPEC;

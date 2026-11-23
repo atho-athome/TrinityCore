@@ -38,6 +38,7 @@
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "Unit.h"
@@ -432,7 +433,7 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
             LearnPetPassives();
             InitLevelupSpellsForLevel();
             // Classic 1.60: a beast tamed before it kept its wild abilities has none (auto attack only); give them now
-            if (getPetType() == HUNTER_PET && !KnowsActiveSpell())
+            if (sRuleset.SpellMechanics().HunterPetsTeachWildSpells() && getPetType() == HUNTER_PET && !KnowsActiveSpell())
                 LearnTameSpells();
             if (GetMap()->IsBattleArena())
                 RemoveArenaAuras();

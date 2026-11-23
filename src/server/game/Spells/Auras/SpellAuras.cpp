@@ -35,6 +35,7 @@
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellHistory.h"
+#include "SpellDataRules.h"
 #include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
@@ -1922,8 +1923,8 @@ void Aura::PrepareProcToTrigger(AuraApplication* aurApp, ProcEventInfo& eventInf
 
 void Aura::PrepareProcChargeDrop(SpellProcEntry const* procEntry, ProcEventInfo const& eventInfo)
 {
-    // Failed attempts may burn a charge; unrelated event types must not.
-    if (GetSpellInfo()->HasAttribute(SPELL_ATTR15_UNK13) && !(eventInfo.GetTypeMask() & procEntry->ProcFlags))
+    // Classic 1.60 data: failed attempts may burn a charge; unrelated event types must not.
+    if (sRuleset.SpellData().ClassicSpellData() && GetSpellInfo()->HasAttribute(SPELL_ATTR15_UNK13) && !(eventInfo.GetTypeMask() & procEntry->ProcFlags))
         return;
 
     // take one charge, aura expiration will be handled in Aura::TriggerProcOnEvent (if needed)

@@ -137,6 +137,7 @@
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellCastRequest.h"
+#include "SpellDataRules.h"
 #include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
@@ -4754,7 +4755,7 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
     setDeathState(ALIVE);
 
     // Classic 1.60 Legacy perk The Quick and the Dead 1225500: helpful spells cost no resources for a while (EFFECT_1, ms)
-    if (int32 freeSpellsMs = GetClassicLegacyPerkAmount(1225500, EFFECT_1); freeSpellsMs > 0)
+    if (int32 freeSpellsMs = sRuleset.SpellData().ClassicSpellData() ? GetClassicLegacyPerkAmount(1225500, EFFECT_1) : 0; freeSpellsMs > 0)
         SetClassicFreeHelpfulSpellsUntil(GameTime::Now() + Milliseconds(freeSpellsMs));
 
     // add the flag to make sure opcode is always sent

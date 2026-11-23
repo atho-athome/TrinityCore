@@ -86,7 +86,8 @@ namespace Trinity::Rules
         virtual int32 FishingBiteEndSeconds(int32 channelDurationMs) const = 0;
         /// true: bows, guns and crossbows need the ammo in the ammo slot and every shot uses one
         virtual bool RangedShotsUseAmmo() const = 0;
-        /// true: a hunter pet using a spell it knew in the wild may teach its hunter the Beast Training rank (Pet::CheckLearning)
+        /// true: a tamed beast keeps the abilities it had in the wild (Pet::LearnTameSpells), and a hunter pet using one of them may teach
+        /// its hunter the Beast Training rank (Pet::CheckLearning)
         virtual bool HunterPetsTeachWildSpells() const = 0;
 
         // Auras and procs
