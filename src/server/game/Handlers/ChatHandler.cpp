@@ -21,6 +21,7 @@
 #include "ChannelMgr.h"
 #include "Chat.h"
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "CreatureAI.h"
 #include "DB2Stores.h"
@@ -305,8 +306,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             else
             {
                 // the unit menu hands over "Name " (name + empty surname): trim it, or the lookup says "No player named"
-                while (!target.empty() && (target.back() == ' ' || target.back() == '\t'))
-                    target.pop_back();
+                if (ClassicOpcodes::IsClassicClient())
+                    while (!target.empty() && (target.back() == ' ' || target.back() == '\t'))
+                        target.pop_back();
                 ExtendedPlayerName extName = ExtractExtendedPlayerName(target);
 
                 if (!normalizePlayerName(extName.Name))
@@ -570,7 +572,8 @@ void WorldSession::HandleChatAddonMessage(ChatMsg type, std::string prefix, std:
 
     sender->UpdateSpeakTime(Player::ChatFloodThrottle::ADDON);
 
-    if (prefix == Player::CombatNameplatePrefix)
+    // Classic client only (retail: upstream, the prefix is an ordinary addon message)
+    if (ClassicOpcodes::IsClassicClient() && prefix == Player::CombatNameplatePrefix)
     {
         // This protocol is local to the sender, including when a grouped
         // Classic client uses its group distribution instead of a self whisper.

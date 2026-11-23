@@ -16,6 +16,7 @@
  */
 
 #include "PetitionPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::Petition
@@ -90,7 +91,10 @@ void PetitionBuy::Read()
 {
     // Classic 1.60: the title length has 8 bits, as in SMSG_QUERY_PETITION_RESPONSE. Read with 7, the last bit was dropped and
     // the name came out half as long ("Knights of Valor", 16, became "Knights ", 8: player report 2026-11-13).
-    _worldPacket >> SizedString::BitsSize<8>(Title);
+    if (ClassicOpcodes::IsClassicClient())
+        _worldPacket >> SizedString::BitsSize<8>(Title);
+    else
+        _worldPacket >> SizedString::BitsSize<7>(Title);
 
     _worldPacket >> Unit;
     _worldPacket >> Muid;
