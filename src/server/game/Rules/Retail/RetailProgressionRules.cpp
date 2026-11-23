@@ -296,4 +296,101 @@ namespace Trinity::Rules
     {
         return false;
     }
+
+    bool RetailProgressionRules::PartyKillXpIsPersonal() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::BattlegroundKillsGiveHonor() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::LearnedSkillStartsAtOne() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::GossipHelloCreditsTalkTo() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::UiMapListsOnlyClassicQuests() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::FishingNeedsAreaContentTuning() const
+    {
+        return true;
+    }
+
+    bool RetailProgressionRules::FishingSkillUpOnCatchOnly() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::IsFishCaught(int32 playerSkill, int32 areaSkill, int32 roll, int32& chance) const
+    {
+        chance = 100;
+        if (playerSkill < areaSkill)
+        {
+            chance = int32(pow((double)playerSkill / areaSkill, 2) * 100);
+            if (chance < 1)
+                chance = 1;
+        }
+        return chance >= roll;
+    }
+
+    bool RetailProgressionRules::FishingPoolAlwaysCatches() const
+    {
+        return true;
+    }
+
+    bool RetailProgressionRules::FailedFishingCastLosesFish() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::FishEscapeEndsFishing() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::MailAttachmentsAlwaysDelayed() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::BankTabsAfterFirstUnlockBagSlots() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::SharedCorpseLoot() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::MeetingStonesSummon() const
+    {
+        return true;
+    }
+
+    bool RetailProgressionRules::RecentInstanceIgnoresResetSchedule() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::EncounterBlocksDungeonEntry() const
+    {
+        return true;
+    }
+
+    bool RetailProgressionRules::MountIndoorsRules() const
+    {
+        return false;
+    }
 }

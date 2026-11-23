@@ -59,6 +59,27 @@ namespace Trinity::Rules
 
         bool RenownLevelCostCurve() const override;
         bool HasLegacySystem() const override;
+
+        bool PartyKillXpIsPersonal() const override;
+        bool BattlegroundKillsGiveHonor() const override;
+
+        bool LearnedSkillStartsAtOne() const override;
+        bool GossipHelloCreditsTalkTo() const override;
+        bool UiMapListsOnlyClassicQuests() const override;
+        bool FishingNeedsAreaContentTuning() const override;
+        bool FishingSkillUpOnCatchOnly() const override;
+        bool IsFishCaught(int32 playerSkill, int32 areaSkill, int32 roll, int32& chance) const override;
+        bool FishingPoolAlwaysCatches() const override;
+        bool FailedFishingCastLosesFish() const override;
+        bool FishEscapeEndsFishing() const override;
+
+        bool MailAttachmentsAlwaysDelayed() const override;
+        bool BankTabsAfterFirstUnlockBagSlots() const override;
+        bool SharedCorpseLoot() const override;
+        bool MeetingStonesSummon() const override;
+        bool RecentInstanceIgnoresResetSchedule() const override;
+        bool EncounterBlocksDungeonEntry() const override;
+        bool MountIndoorsRules() const override;
     };
 }
 

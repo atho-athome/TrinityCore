@@ -52,6 +52,8 @@
 #include "Pet.h"
 #include "PhasingHandler.h"
 #include "PoolMgr.h"
+#include "ProgressionRules.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellAuras.h"
 #include "TerrainMgr.h"
@@ -3159,8 +3161,8 @@ TransferAbortParams InstanceMap::CannotEnter(Player* player)
 
     // cannot enter while an encounter is in progress (unless this is a relog, in which case it is permitted); a companion bot is let in:
     // its owner calls it to the fight (otherwise the whole companion group stays outside "encounter in progress" while the owner is inside)
-    // Classic 1.60: only raids, as before upstream 4d6cf62d84 extended it to dungeons
-    if (!player->IsLoading() && !player->GetSession()->IsBot() && (IsRaid() || !ClassicOpcodes::IsClassicClient()) && GetInstanceScript() && GetInstanceScript()->IsEncounterInProgress())
+    // Classic 1.60: only raids, as before upstream 4d6cf62d84 extended it to dungeons (EncounterBlocksDungeonEntry)
+    if (!player->IsLoading() && !player->GetSession()->IsBot() && (IsRaid() || sRuleset.Progression().EncounterBlocksDungeonEntry()) && GetInstanceScript() && GetInstanceScript()->IsEncounterInProgress())
         return TRANSFER_ABORT_ZONE_IN_COMBAT;
 
     if (i_instanceLock)

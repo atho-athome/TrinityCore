@@ -34,7 +34,9 @@
 #include "Pet.h"
 #include "PetPackets.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellInfo.h"
 #include "Trainer.h"
@@ -187,7 +189,8 @@ void WorldSession::HandleGossipHelloOpcode(WorldPackets::NPC::Hello& packet)
 
     // Classic 1.60: "talk to" objectives are credited when the gossip opens (official beta sniff 70205: Find Valennia on the Road,
     // Making Our Move, The Turncoat... credit right after the hello), scripted creatures included
-    _player->TalkedToCreature(unit->GetEntry(), unit->GetGUID());
+    if (sRuleset.Progression().GossipHelloCreditsTalkTo())
+        _player->TalkedToCreature(unit->GetEntry(), unit->GetGUID());
 
     _player->PlayerTalkClass->ClearMenus();
     if (!unit->AI()->OnGossipHello(_player))

@@ -327,4 +327,123 @@ namespace Trinity::Rules
     {
         return true;
     }
+
+    // Classic 1.60 (Forever beta notes, October 8 2026): party kill XP depends only on the member's own level against the victim
+    // (see KillRewarder::_RewardXP)
+    bool ForeverProgressionRules::PartyKillXpIsPersonal() const
+    {
+        return true;
+    }
+
+    // A player victim is an honorable kill in a battleground too; Battleground.GiveXPForKills only decides the kill XP
+    bool ForeverProgressionRules::BattlegroundKillsGiveHonor() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: vanilla trainers teach profession ranks (e.g. First Aid 3273) directly instead of casting them, so the skill
+    // starts when the spell is learned; value 0 would mean "no skill" (Spell::EffectSkill uses at least 1 too)
+    bool ForeverProgressionRules::LearnedSkillStartsAtOne() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: "talk to" objectives are credited when the gossip opens (official beta sniff 70205: Find Valennia on the Road,
+    // Making Our Move, The Turncoat... credit right after the hello), scripted creatures included
+    bool ForeverProgressionRules::GossipHelloCreditsTalkTo() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: the map lists come from retail data, most of their quests are later-expansion quests nobody gives in this world
+    // (see WorldSession::HandleUiMapQuestLinesRequest)
+    bool ForeverProgressionRules::UiMapListsOnlyClassicQuests() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: many areas (Zephras Isle...) have no ContentTuning: Classic fishing, do not stop there without loot
+    bool ForeverProgressionRules::FishingNeedsAreaContentTuning() const
+    {
+        return false;
+    }
+
+    // Classic 1.60 (vanilla, VMaNGOS): skill only rises on a catch
+    bool ForeverProgressionRules::FishingSkillUpOnCatchOnly() const
+    {
+        return true;
+    }
+
+    // Classic 1.60 (vanilla, VMaNGOS): catch only with at least the zone skill, then (skill - zone skill + 5)%
+    bool ForeverProgressionRules::IsFishCaught(int32 playerSkill, int32 areaSkill, int32 roll, int32& chance) const
+    {
+        chance = playerSkill - areaSkill + 5;
+        return playerSkill >= areaSkill && chance >= roll;
+    }
+
+    // Classic 1.60 (vanilla, VMaNGOS): a fishing pool does not save a failed cast
+    bool ForeverProgressionRules::FishingPoolAlwaysCatches() const
+    {
+        return false;
+    }
+
+    // Classic 1.60 (vanilla, VMaNGOS): a failed cast loses the fish (no junk)
+    bool ForeverProgressionRules::FailedFishingCastLosesFish() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: the fish got away, stop fishing (the channel lasts longer than the bobber)
+    bool ForeverProgressionRules::FishEscapeEndsFishing() const
+    {
+        return true;
+    }
+
+    // Classic 1.60 (vanilla, VMaNGOS): mail carrying items or money arrives after the delivery delay (one hour) whoever it is sent
+    // to, also between your own characters and guild members; text-only mail arrives instantly
+    bool ForeverProgressionRules::MailAttachmentsAlwaysDelayed() const
+    {
+        return true;
+    }
+
+    // Classic 1.60 (official sniff 70170): only the first character tab comes with the tab bag (the bank's own slots); every later
+    // purchase unlocks a bank bag slot for one of the player's bags (8 of them, slots 64..71)
+    bool ForeverProgressionRules::BankTabsAfterFirstUnlockBagSlots() const
+    {
+        return true;
+    }
+
+    // Classic 1.60 (vanilla): Loot.SharedEncounterLoot - a grouped kill leaves one shared corpse under the group's loot method and
+    // new groups start on group loot
+    bool ForeverProgressionRules::SharedCorpseLoot() const
+    {
+        return sWorld->getBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT);
+    }
+
+    // Classic 1.60 (WoW Forever): meeting stones don't summon; Blizzard ruled summoning stones out ("easy quick access to teleports
+    // shrink the world"). A warlock's Ritual of Summoning is the only summon. The Wrath summoning spell 59782 is not in the Forever
+    // client either.
+    bool ForeverProgressionRules::MeetingStonesSummon() const
+    {
+        return false;
+    }
+
+    // Classic 1.60: vanilla keeps the same instance until it resets even without a boss kill lock, but Classic MapDifficulty rows
+    // have a reset schedule - always reuse the recent instance
+    bool ForeverProgressionRules::RecentInstanceIgnoresResetSchedule() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: an encounter in progress blocks only raids, as before upstream 4d6cf62d84 extended it to dungeons
+    bool ForeverProgressionRules::EncounterBlocksDungeonEntry() const
+    {
+        return false;
+    }
+
+    // Classic.MountIndoorsRules: the mount spells of the client data do not carry SPELL_ATTR0_ONLY_OUTDOORS
+    bool ForeverProgressionRules::MountIndoorsRules() const
+    {
+        return sWorld->getBoolConfig(CONFIG_CLASSIC_MOUNT_INDOORS_RULES);
+    }
 }

@@ -49,7 +49,9 @@
 #include "OutdoorPvPMgr.h"
 #include "PhasingHandler.h"
 #include "PoolMgr.h"
+#include "ProgressionRules.h"
 #include "QueryPackets.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuras.h"
 #include "SpellInfo.h"
@@ -1467,9 +1469,10 @@ void GameObject::Update(uint32 diff)
                                     caster->ToPlayer()->SendDirectMessage(WorldPackets::GameObject::FishEscaped().Write());
 
                                     // Classic 1.60: the fish got away, stop fishing (the channel lasts longer than the bobber)
-                                    if (Spell const* channel = caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
-                                        if (channel->GetSpellInfo()->Id == fishingSpellId)
-                                            caster->FinishSpell(CURRENT_CHANNELED_SPELL);
+                                    if (sRuleset.Progression().FishEscapeEndsFishing())
+                                        if (Spell const* channel = caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
+                                            if (channel->GetSpellInfo()->Id == fishingSpellId)
+                                                caster->FinishSpell(CURRENT_CHANNELED_SPELL);
                                 }
                                 // can be delete
                                 m_lootState = GO_JUST_DEACTIVATED;
@@ -3078,8 +3081,17 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
 
                     // Update the correct fishing skill according to the area's ContentTuning
                     // Classic 1.60: many areas (Zephras Isle...) have no ContentTuning: Classic fishing, do not stop here without loot
+                    auto const& rules = sRuleset.Progression();
                     ContentTuningEntry const* areaContentTuning = DB2Manager::GetContentTuningForArea(areaEntry);
+                    if (!areaContentTuning && rules.FishingNeedsAreaContentTuning())
+                        break;
+
                     int32 fishingExpansion = areaContentTuning ? areaContentTuning->ExpansionID : 0;
+
+                    // Classic 1.60 (vanilla, VMaNGOS): skill only rises on a catch (below)
+                    bool const skillUpOnCatchOnly = rules.FishingSkillUpOnCatchOnly();
+                    if (!skillUpOnCatchOnly)
+                        player->UpdateFishingSkill(fishingExpansion);
 
                     // Send loot
                     int32 areaFishingLevel = sObjectMgr->GetFishingBaseSkillLevel(areaEntry);
@@ -3091,17 +3103,22 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                     // a fishing pool does not save a failed cast and a failed cast loses the fish (no junk); skill only rises
                     // on a catch (Player::UpdateFishingSkill)
                     int32 roll = irand(1, 100);
-                    int32 chance = playerFishingLevel - areaFishingLevel + 5;
-                    bool caught = playerFishingLevel >= areaFishingLevel && chance >= roll;
+                    int32 chance = 0;
+                    bool caught = rules.IsFishCaught(playerFishingLevel, areaFishingLevel, roll, chance);
 
                     TC_LOG_DEBUG("misc", "Fishing check (skill {} level: {} area skill level: {} chance {} roll: {}", playerFishingSkill, playerFishingLevel, areaFishingLevel, chance, roll);
 
                     /// @todo find reasonable value for fishing hole search
-                    GameObject* fishingPool = caught ? LookupFishingHoleAround(20.0f + CONTACT_DISTANCE) : nullptr;
+                    // Fishing pools have no skill requirement as of patch 3.3.0 (undocumented change).
+                    bool const poolAlwaysCatches = rules.FishingPoolAlwaysCatches();
+                    GameObject* fishingPool = (caught || poolAlwaysCatches) ? LookupFishingHoleAround(20.0f + CONTACT_DISTANCE) : nullptr;
+                    if (fishingPool && poolAlwaysCatches)
+                        caught = true;
 
-                    if (caught)
+                    if (caught && skillUpOnCatchOnly)
                         player->UpdateFishingSkill(fishingExpansion);
 
+                    // If fishing skill is high enough, or if fishing on a pool, send correct loot.
                     if (caught)
                     {
                         /// @todo I do not understand this hack. Need some explanation.
@@ -3121,10 +3138,15 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                             player->SendLoot(*m_loot);
                         }
                     }
-                    else // vanilla: the fish escaped
+                    else if (rules.FailedFishingCastLosesFish()) // vanilla: the fish escaped
                     {
                         SetLootState(GO_JUST_DEACTIVATED);
                         player->SendDirectMessage(WorldPackets::GameObject::FishEscaped().Write());
+                    }
+                    else // If fishing skill is too low, send junk loot.
+                    {
+                        m_loot.reset(GetFishLootJunk(player));
+                        player->SendLoot(*m_loot);
                     }
                     break;
                 }
@@ -3303,11 +3325,13 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
 
             // Classic 1.60 (WoW Forever): meeting stones don't summon; Blizzard ruled summoning stones out ("easy quick access to
             // teleports shrink the world"). A warlock's Ritual of Summoning is the only summon. The Wrath summoning spell 59782 is not
-            // in the Forever client either.
-            if (info->entry != 194097)
+            // in the Forever client either (MeetingStonesSummon).
+            if (info->entry == 194097)
+                spellId = 61994;                            // Ritual of Summoning
+            else if (sRuleset.Progression().MeetingStonesSummon())
+                spellId = 59782;                            // Summoning Stone Effect
+            else
                 return;
-
-            spellId = 61994;                                // Ritual of Summoning
 
             break;
         }
