@@ -729,3 +729,68 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
         CHECK_FALSE(retail.BattlegroundCountsPlayersInsideAsInvited());
     }
 }
+
+TEST_CASE("Update fields: retail writes upstream's layout", "[Ruleset][UpdateFields]")
+{
+    SECTION("StablePetInfo create: Classic loyalty layout, retail upstream's Specialization layout")
+    {
+        UF::StablePetInfo pet;
+        ByteBuffer classic, retail;
+        pet.WriteCreate(classic, nullptr, nullptr);
+        CHECK(SelectRuleset(RetailRulesetName));
+        pet.WriteCreate(retail, nullptr, nullptr);
+        REQUIRE(SelectRuleset(ForeverRulesetName));
+        CHECK(classic.size() == 39);
+        CHECK(retail.size() == 26);
+    }
+
+    SECTION("StablePetInfo mask: Classic bits are dropped, Specialization is upstream bit 8")
+    {
+        UF::StablePetInfo::Mask mask;
+        mask.Set(0);
+        mask.Set(9);
+        CHECK_FALSE(UF::StablePetInfo::GetRetailMask(mask).IsAnySet());
+        mask.Set(2);
+        mask.Set(13);
+        UF::StablePetInfo::RetailMask retail = UF::StablePetInfo::GetRetailMask(mask);
+        CHECK(retail[0]);
+        CHECK(retail[2]);
+        CHECK(retail[8]);
+    }
+
+    SECTION("ActivePlayerData mask: bank bag slots 7..9 and NumStableSlots are dropped, later bits move down by 3")
+    {
+        UF::ActivePlayerData::Mask mask;
+        mask.Set(163);
+        mask.Set(164 + 70);
+        mask.Set(134);
+        mask.Set(401);
+        CHECK_FALSE(UF::ActivePlayerData::GetRetailMask(mask).IsAnySet());
+        mask.Set(164 + 72);
+        mask.Set(272);
+        UF::ActivePlayerData::RetailMask retail = UF::ActivePlayerData::GetRetailMask(mask);
+        CHECK(retail[163]);
+        CHECK(retail[164 + 69]);
+        CHECK(retail[269]);
+        CHECK_FALSE(retail[134]);
+        CHECK(UF::ActivePlayerData::RetailInvSlotIndex(68) == 68);
+        CHECK(UF::ActivePlayerData::RetailInvSlotIndex(69) == 72);
+        CHECK(UF::ActivePlayerData::RetailInvSlotIndex(UF::ActivePlayerData::RetailInvSlotCount - 1) == 107);  // PLAYER_SLOT_END - 1
+    }
+
+    SECTION("UnitData mask: the Classic training points and combo target bits are dropped with their otherwise empty groups")
+    {
+        UF::UnitData::Mask mask;
+        mask.Set(64);
+        mask.Set(231);
+        mask.Set(128);
+        mask.Set(230);
+        CHECK_FALSE(UF::UnitData::GetRetailMask(mask).IsAnySet());
+        mask.Set(70);
+        UF::UnitData::Mask retail = UF::UnitData::GetRetailMask(mask);
+        CHECK(retail[64]);
+        CHECK(retail[70]);
+        CHECK_FALSE(retail[231]);
+        CHECK_FALSE(retail[128]);
+    }
+}

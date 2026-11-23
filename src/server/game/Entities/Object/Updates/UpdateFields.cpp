@@ -7927,7 +7927,6 @@ void ActivePlayerData::WriteUpdate(Mask const& changesMask, ByteBuffer& data, Pl
         return;
     }
 
-
     std::array<uint32, 14> classicBlocks = WriteClassicChangesMaskHeader<14>(data, changesMask, &ClassicActivePlayerDataBit,
         ClassicOpcodes::IsBuild70425OrLater() ? ClassicActivePlayerDataGroups70425 : ClassicActivePlayerDataGroups);
     bool classicGroup134 = (classicBlocks[4] & (1u << (134 % 32))) != 0;
