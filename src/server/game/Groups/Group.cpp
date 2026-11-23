@@ -20,6 +20,7 @@
 #include "BattlegroundMgr.h"
 #include "BotGroupRules.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "Formulas.h"
@@ -552,7 +553,7 @@ bool Group::AddMember(Player* player)
     player->FailCriteria(CriteriaFailEvent::ModifyPartyStatus, 0);
 
     // Classic 1.60: group members do not get each other's party member fields (see Player::GetUpdateFieldFlagsFor)
-    if (false)
+    if (!ClassicOpcodes::IsClassicClient())
     {
         // Broadcast new player group member fields to rest of the group
         UpdateData groupData(player->GetMapId());

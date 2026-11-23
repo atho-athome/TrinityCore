@@ -2476,7 +2476,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         uint64 ApplyClassicLegacyPriceMod(uint64 price, int32 priceType) const;
         void SetClassicFreeHelpfulSpellsUntil(TimePoint until) { _classicFreeHelpfulSpellsUntil = until; }
         bool HasClassicFreeHelpfulSpells() const;
-        void GrantClassicFreeBankTab();
         bool HasSkill(uint32 skill) const;
         void LearnSkillRewardedSpells(uint32 skillId, uint32 skillValue, Races race);
         int32 GetProfessionSlotFor(uint32 skillId) const;

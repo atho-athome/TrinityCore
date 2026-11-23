@@ -156,6 +156,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailProgressionRules::ExplorationLevelWithoutContentTuning() const
+    {
+        return false;
+    }
+
     // all health comes from stamina
     uint32 RetailProgressionRules::LevelBaseHealth(PlayerLevelInfo const& /*info*/) const
     {
@@ -267,9 +272,9 @@ namespace Trinity::Rules
         return false;
     }
 
-    bool RetailProgressionRules::IndoorsDismounts() const
+    int32 RetailProgressionRules::BreathTimerMs() const
     {
-        return false;
+        return 3 * MINUTE * IN_MILLISECONDS;
     }
 
     bool RetailProgressionRules::HonorIsCurrency() const
@@ -359,6 +364,12 @@ namespace Trinity::Rules
         return false;
     }
 
+    // the last matching text wins
+    bool RetailProgressionRules::ConditionedGossipTextWins() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::MailAttachmentsAlwaysDelayed() const
     {
         return false;
@@ -390,6 +401,17 @@ namespace Trinity::Rules
     }
 
     bool RetailProgressionRules::MountIndoorsRules() const
+    {
+        return false;
+    }
+
+    // the template radius is halved for every trap
+    bool RetailProgressionRules::UnownedTrapUsesFullRadius() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::ChestsOpenSeveralTimes() const
     {
         return false;
     }

@@ -524,5 +524,15 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
         CHECK_FALSE(forever.EncounterBlocksDungeonEntry());
         CHECK(retail.EncounterBlocksDungeonEntry());
         CHECK_FALSE(retail.MountIndoorsRules());
+        CHECK(forever.ExplorationLevelWithoutContentTuning());
+        CHECK_FALSE(retail.ExplorationLevelWithoutContentTuning());
+        CHECK(forever.BreathTimerMs() == 60000);
+        CHECK(retail.BreathTimerMs() == 180000);
+        CHECK(forever.ConditionedGossipTextWins());
+        CHECK_FALSE(retail.ConditionedGossipTextWins());
+        CHECK(forever.UnownedTrapUsesFullRadius());
+        CHECK_FALSE(retail.UnownedTrapUsesFullRadius());
+        CHECK(forever.ChestsOpenSeveralTimes());
+        CHECK_FALSE(retail.ChestsOpenSeveralTimes());
     }
 }
