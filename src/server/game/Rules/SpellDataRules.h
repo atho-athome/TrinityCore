@@ -42,8 +42,10 @@ namespace Trinity::Rules
         /// data, so every fixup keyed by them is gated here: SpellMgr spell info corrections, custom attributes (binary spells, behind the
         /// target), target caps, default proc entries, Forever copies of legacy spells, pet teach spells, and SpellInfo spell specifics,
         /// aura states, positivity, Auto Shot and the one tracking at a time rule; at runtime: auras 557 (ranged ammo haste) and 562 (flat
-        /// damage split), the Legacy perks keyed by spell id, dual spec 63644 / 63645, the campfire rest 1289723, the one soul shard rule, the
-        /// SPELL_ATTR15_UNK13 charge rule and channel triggered spells aimed at the channel target
+        /// damage split), the Legacy perks keyed by spell id (Player::GetClassicLegacyPerkAmount, Personal Banking, Reagent Economy, Second
+        /// Chance, Talented) or by their aura types (386 / 656 rested experience, 388 taxi flight speed, 620 gold prices), the Forever
+        /// loot spell refused without loot, dual spec 63644 / 63645, the campfire rest 1289723 and the sit emote sitting the player down,
+        /// the one soul shard rule, the SPELL_ATTR15_UNK13 charge rule and channel triggered spells aimed at the channel target
         virtual bool ClassicSpellData() const = 0;
         /// true: diminishing returns groups and duration limits are vanilla's (VMaNGOS): a few explicit spells, everything else by mechanic,
         /// no PvP duration cap

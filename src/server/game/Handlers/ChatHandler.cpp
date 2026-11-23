@@ -36,8 +36,10 @@
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
+#include "SpellDataRules.h"
 #include "Util.h"
 #include "World.h"
 #include <algorithm>
@@ -828,8 +830,9 @@ void WorldSession::HandleTextEmoteOpcode(WorldPackets::Chat::CTextEmote& packet)
     switch (emote)
     {
         case EMOTE_STATE_SIT:
-            // the sit emote sits the player down (the client may send it without a stand state change, see UpdateCampfireRest)
-            if (_player->GetStandState() == UNIT_STAND_STATE_STAND && !_player->IsMounted() && !_player->IsInCombat())
+            // the sit emote sits the player down (the client may send it without a stand state change, see UpdateCampfireRest);
+            // upstream leaves the stand state alone (Classic 1.60 camp rest)
+            if (sRuleset.SpellData().ClassicSpellData() && _player->GetStandState() == UNIT_STAND_STATE_STAND && !_player->IsMounted() && !_player->IsInCombat())
             {
                 _player->SetStandState(UNIT_STAND_STATE_SIT);
                 UpdateCampfireRest(UNIT_STAND_STATE_SIT);

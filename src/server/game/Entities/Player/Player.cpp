@@ -2475,8 +2475,12 @@ void Player::UpdateClassicProfessionTitles()
 }
 
 // Classic 1.60 Legacy perks: most are dummy auras whose amount (scaled by rank through TraitDefinitionEffectPoints) the server applies.
+// The perk spell ids exist in the retail data too: retail (upstream) has no Legacy perks, so every perk amount is 0 there.
 int32 Player::GetClassicLegacyPerkAmount(uint32 spellId, SpellEffIndex effIndex) const
 {
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return 0;
+
     AuraEffect const* perk = GetAuraEffect(spellId, effIndex);
     return perk ? perk->GetAmount() : 0;
 }
@@ -2485,6 +2489,10 @@ int32 Player::GetClassicLegacyPerkAmount(uint32 spellId, SpellEffIndex effIndex)
 // Frequent Flier 1225490: 4 = flight paths.
 uint64 Player::ApplyClassicLegacyPriceMod(uint64 price, int32 priceType) const
 {
+    // retail (upstream): aura 620 does not change prices
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return price;
+
     int32 pct = GetTotalAuraModifierByMiscValue(SPELL_AURA_620, priceType);
     if (!pct || !price)
         return price;
@@ -15019,7 +15027,8 @@ static constexpr int32 CLASSIC_GOSSIP_OPTION_AUTO_BANK    = 2146000003;
 // (WorldSession::CanUseBank accepts such an innkeeper for the bank actions)
 static bool IsClassicPersonalBankingInnkeeper(Player const* player, Creature const* creature)
 {
-    return creature && creature->HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER) && !creature->HasNpcFlag(UNIT_NPC_FLAG_BANKER) && player->HasAura(1225493);
+    return sRuleset.SpellData().ClassicSpellData() && creature && creature->HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER)
+        && !creature->HasNpcFlag(UNIT_NPC_FLAG_BANKER) && player->HasAura(1225493);
 }
 
 void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQuests /*= false*/)
@@ -27964,7 +27973,7 @@ bool Player::CanNoReagentCast(SpellInfo const* spellInfo) const
 
     // Classic 1.60 Legacy perk Reagent Economy 1225503 (aura 215, its arena preparation effect is prevented by
     // classic_spell_legacy_reagent_economy): class abilities no longer require reagents purchasable from vendors
-    if (spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC && HasAura(1225503))
+    if (sRuleset.SpellData().ClassicSpellData() && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC && HasAura(1225503))
     {
         bool anyReagent = false;
         bool allFromVendors = true;
@@ -33627,6 +33636,9 @@ int32 TraitMgr::PlayerDataAccessor::GetClassicTalentedStartLevel() const
     // advocaite/TrinityCore #150). Every entry granting the perk counts: the 5 rank node's curve gives 9..5 by rank, the
     // single rank nodes give a fixed 9, 8, 7, 6 or 5 (TraitDefinitionEffectPoints, Set); the lowest start level wins.
     static constexpr uint32 TalentedSpellId = 1225474;
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return 0;
+
     int32 startLevel = 0;
     for (auto const& [configId, config] : _player->m_activePlayerData->TraitConfigs)
     {

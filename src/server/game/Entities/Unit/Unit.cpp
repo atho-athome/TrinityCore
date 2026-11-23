@@ -4632,7 +4632,7 @@ void Unit::RemoveAllAurasOnDeath()
     // Classic 1.60 Legacy perk Second Chance 1225508: "Effects gained from celebrating the defeat of bosses will not cancel the first time
     // you die while they are active." 1262777 (death persistent) marks that they already survived one; the boss buffs' script removes it
     // when the last of them is gone.
-    bool const keepBossBuffs = IsPlayer() && HasAura(ClassicLegacyPerks::SECOND_CHANCE) && !HasAura(ClassicLegacyPerks::SECOND_CHANCE_USED)
+    bool const keepBossBuffs = IsPlayer() && sRuleset.SpellData().ClassicSpellData() && HasAura(ClassicLegacyPerks::SECOND_CHANCE) && !HasAura(ClassicLegacyPerks::SECOND_CHANCE_USED)
         && std::ranges::any_of(m_ownedAuras, [](AuraMap::value_type const& pair) { return ClassicLegacyPerks::IsBossCelebrationBuff(pair.first); });
     auto removedOnDeath = [keepBossBuffs](Aura const* aura)
     {

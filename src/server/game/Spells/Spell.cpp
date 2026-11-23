@@ -8260,7 +8260,7 @@ SpellCastResult Spell::CheckItems(int32* param1 /*= nullptr*/, int32* param2 /*=
             case SPELL_EFFECT_LOOT:
             {
                 // nothing to give: refuse an item's cast so the item (a Waylaid Crate, a sealed writ) is not used up for nothing
-                if (m_CastItem && !LootTemplates_Spell.HaveLootFor(m_spellInfo->Id))
+                if (sRuleset.SpellData().ClassicSpellData() && m_CastItem && !LootTemplates_Spell.HaveLootFor(m_spellInfo->Id))
                     return SPELL_FAILED_BAD_TARGETS;
                 break;
             }
