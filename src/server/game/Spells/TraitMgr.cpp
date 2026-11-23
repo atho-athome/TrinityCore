@@ -23,6 +23,8 @@
 #include "IteratorPair.h"
 #include "Log.h"
 #include "MapUtils.h"
+#include "Ruleset.h"
+#include "SpellDataRules.h"
 #include "TraitPacketsCommon.h"
 #include "UpdateFields.h"
 #include <cmath>
@@ -572,7 +574,7 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                                 continue;
 
                             // Classic 1.60: a Legacy Points challenge counts when any character of the account did it
-                            if (currencySource->AchievementID && !player.HasAchievedOnAccount(currencySource->AchievementID))
+                            if (currencySource->AchievementID && !(sRuleset.SpellData().TraitAchievementsAccountWide() ? player.HasAchievedOnAccount(currencySource->AchievementID) : player.HasAchieved(currencySource->AchievementID)))
                                 continue;
 
                             if (currencySource->PlayerLevel && player.GetLevel() < currencySource->PlayerLevel)
@@ -602,7 +604,7 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
 
                         // SourcedMax is the most a trait-sourced currency gives, whatever was earned: the account earns more Legacy
                         // Points (4225) than can be spent, and the client's own count of the points stops at it too
-                        if (currency->SourcedMax > 0)
+                        if (sRuleset.SpellData().CapsTraitCurrencyAtSourcedMax() && currency->SourcedMax > 0)
                             if (int32* amount = Trinity::Containers::MapGetValuePtr(currencies, currency->ID))
                                 *amount = std::min(*amount, currency->SourcedMax);
                     }
@@ -753,7 +755,7 @@ bool MeetsTraitCondition(WorldPackets::Traits::TraitConfig const& traitConfig, P
     if (condition->QuestID && !player.IsQuestRewarded(condition->QuestID))
         return false;
 
-    if (condition->AchievementID && !player.HasAchievedOnAccount(condition->AchievementID))
+    if (condition->AchievementID && !(sRuleset.SpellData().TraitAchievementsAccountWide() ? player.HasAchievedOnAccount(condition->AchievementID) : player.HasAchieved(condition->AchievementID)))
         return false;
 
     if (condition->SpecSetID)
