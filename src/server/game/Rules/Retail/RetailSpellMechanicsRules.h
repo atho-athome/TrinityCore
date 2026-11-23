@@ -56,7 +56,7 @@ namespace Trinity::Rules
         bool RangedShotsUseAmmo() const override;
         bool HunterPetsTeachWildSpells() const override;
         bool EmptyPickPocketSendsLootError() const override;
-        bool ProfessionsWorkWithoutClientSkillData() const override;
+        bool SkinningIgnoresMissingContentTuning() const override;
 
         uint32 MoonkinFormPassiveSpell() const override;
         bool UnchainedRanksDoNotStack() const override;

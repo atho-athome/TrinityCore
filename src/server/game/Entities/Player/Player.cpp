@@ -2454,6 +2454,9 @@ bool Player::IsClassicCertificationSkill(uint32 skillId)
 
 void Player::UpdateClassicProfessionTitles()
 {
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;     // retail: no account_classic_certification
+
     QueryResult result = CharacterDatabase.PQuery("SELECT skill FROM account_classic_certification WHERE account = {}", GetSession()->GetAccountId());
     if (!result)
         return;
@@ -15352,7 +15355,7 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
         {
             // Classic 1.60: vanilla menus point at sniffed trainers (and the added "Train me." option has no creature_trainer
             // row): fall back to the creature's trainer
-            uint32 trainerId = sObjectMgr->GetCreatureTrainerForGossipOption(source->GetEntry(), menuId, item->OrderIndex);
+            uint32 trainerId = sObjectMgr->GetCreatureTrainerForGossipOption(source->GetEntry(), menuId, optionOrderIndex);
             if (!trainerId)
                 if (Creature* trainerCreature = source->ToCreature())
                     trainerId = trainerCreature->GetTrainerId();

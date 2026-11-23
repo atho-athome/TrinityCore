@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "ProgressionRules.h"
 #include "Spell.h"
 #include "AccountMgr.h"
 #include "AreaTrigger.h"
@@ -2530,7 +2531,7 @@ void Spell::EffectLearnSkill()
         // the skill is never granted). Mirror the Player::AddSpell fallback:
         // for a primary profession with no rcInfo, derive the max from the
         // classic apprentice→grand-master tier table and grant the skill.
-        if (sRuleset.SpellMechanics().ProfessionsWorkWithoutClientSkillData() && IsPrimaryProfessionSkill(skillid))
+        if (sRuleset.Progression().PrimaryProfessionsWithoutRaceClassInfo() && IsPrimaryProfessionSkill(skillid))
         {
             static constexpr uint16 kPrimaryProfessionTierMax[] = { 75, 150, 225, 300, 375, 450 };
             uint16 tierIdx = skillTier >= 1 ? uint16(skillTier - 1) : uint16(0);
@@ -4120,7 +4121,7 @@ void Spell::EffectSkinning()
 
         // Classic 1.60: many creatures (the Zephras Isle beasts from the sniffs) have no content tuning; they are Classic content
         ContentTuningEntry const* contentTuning = sContentTuningStore.LookupEntry(creature->GetContentTuning());
-        if (!contentTuning && !sRuleset.SpellMechanics().ProfessionsWorkWithoutClientSkillData())
+        if (!contentTuning && !sRuleset.SpellMechanics().SkinningIgnoresMissingContentTuning())
             return;
 
         uint32 skinningSkill = player->GetProfessionSkillForExp(skill, contentTuning ? contentTuning->ExpansionID : 0);

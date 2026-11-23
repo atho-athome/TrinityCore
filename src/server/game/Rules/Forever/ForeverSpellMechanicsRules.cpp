@@ -200,7 +200,7 @@ namespace Trinity::Rules
         return true;
     }
 
-    bool ForeverSpellMechanicsRules::ProfessionsWorkWithoutClientSkillData() const
+    bool ForeverSpellMechanicsRules::SkinningIgnoresMissingContentTuning() const
     {
         return true;
     }

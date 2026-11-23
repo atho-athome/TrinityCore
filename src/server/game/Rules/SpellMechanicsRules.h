@@ -105,9 +105,9 @@ namespace Trinity::Rules
         virtual bool HunterPetsTeachWildSpells() const = 0;
         /// true if Pick Pocket on pockets that rolled no item and no money sends the no loot error
         virtual bool EmptyPickPocketSendsLootError() const = 0;
-        /// true if a primary profession with no SkillRaceClassInfo is still learned (classic tier caps 75 to 450) and a creature without
-        /// content tuning can still be skinned (expansion 0)
-        virtual bool ProfessionsWorkWithoutClientSkillData() const = 0;
+        /// true if a creature without content tuning can still be skinned (expansion 0); the primary profession fallback without
+        /// SkillRaceClassInfo is ProgressionRules::PrimaryProfessionsWithoutRaceClassInfo
+        virtual bool SkinningIgnoresMissingContentTuning() const = 0;
 
         // Auras and procs
 

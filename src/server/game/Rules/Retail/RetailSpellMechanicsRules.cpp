@@ -169,7 +169,7 @@ namespace Trinity::Rules
         return false;
     }
 
-    bool RetailSpellMechanicsRules::ProfessionsWorkWithoutClientSkillData() const
+    bool RetailSpellMechanicsRules::SkinningIgnoresMissingContentTuning() const
     {
         return false;
     }

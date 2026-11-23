@@ -163,7 +163,8 @@ namespace Trinity::Rules
         virtual bool FishEscapeEndsFishing() const = 0;
         /// true if a gossip text whose conditions are met wins over an unconditioned one of the same menu; false: the last matching text wins
         virtual bool ConditionedGossipTextWins() const = 0;
-        /// true if a class trainer's gossip train option is hidden from players of another class
+        /// true if a class trainer's gossip train option is hidden from players of another class (flip together with
+        /// ClassTrainerTeachesOwnClassOnly)
         virtual bool ClassTrainerHidesOtherClasses() const = 0;
         /// true if a vendor gossip option is hidden while the vendor has no items for the player
         virtual bool VendorOptionNeedsItems() const = 0;
@@ -193,6 +194,7 @@ namespace Trinity::Rules
         virtual bool TrainerBuyAcceptsGossipTrainer() const = 0;
         /// true if a trainer teaches only the classes that own one of its class spells (Trainer::GetClassMask), also for a spell of a
         /// shared skill line; false: each spell is checked against the player's class and race alone
+        /// (flip together with ClassTrainerHidesOtherClasses)
         virtual bool ClassTrainerTeachesOwnClassOnly() const = 0;
 
         // World: mail, bank, groups and instances

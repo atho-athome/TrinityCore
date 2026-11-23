@@ -5912,8 +5912,8 @@ void ObjectMgr::LoadQuests()
         if (Quest const* quest = GetQuestTemplate(paragonReputation->QuestID))
             const_cast<Quest*>(quest)->SetSpecialFlag(QUEST_SPECIAL_FLAGS_REPEATABLE);
 
-    // Classic 1.60: quest levels for the quest log
-    if (QueryResult result = WorldDatabase.Query("SELECT ID, LevelType, QuestLevel FROM quest_template_classic_level"))
+    // Classic 1.60: quest levels for the quest log (retail: no classic quest data, upstream quest levels, money and level ranges)
+    if (QueryResult result = sRuleset.SpellData().ClassicSpellData() ? WorldDatabase.Query("SELECT ID, LevelType, QuestLevel FROM quest_template_classic_level") : QueryResult())
     {
         uint32 count = 0;
         do
@@ -5929,7 +5929,7 @@ void ObjectMgr::LoadQuests()
     }
 
     // Classic 1.60: vanilla quest money (VMaNGOS RewOrReqMoney / RewMoneyMaxLevel) for quests not taken from a Forever sniff
-    if (QueryResult result = WorldDatabase.Query("SELECT ID, RewardMoney, RewardMoneyMaxLevel FROM quest_classic_money"))
+    if (QueryResult result = sRuleset.SpellData().ClassicSpellData() ? WorldDatabase.Query("SELECT ID, RewardMoney, RewardMoneyMaxLevel FROM quest_classic_money") : QueryResult())
     {
         uint32 count = 0;
         do
@@ -5945,7 +5945,7 @@ void ObjectMgr::LoadQuests()
     }
 
     // Classic 1.60: level range in which a quest is offered (vanilla data and the Forever quests)
-    if (QueryResult result = WorldDatabase.Query("SELECT ID, MinLevel, MaxLevel FROM quest_classic_level"))
+    if (QueryResult result = sRuleset.SpellData().ClassicSpellData() ? WorldDatabase.Query("SELECT ID, MinLevel, MaxLevel FROM quest_classic_level") : QueryResult())
     {
         uint32 count = 0;
         do

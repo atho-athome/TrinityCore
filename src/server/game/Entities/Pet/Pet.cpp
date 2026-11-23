@@ -37,6 +37,7 @@
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellDataRules.h"
 #include "SpellHistory.h"
 #include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
@@ -1100,6 +1101,9 @@ void Pet::KillLoyaltyBonus(uint8 level)
 
 uint32 Pet::GetSpellTrainingPoints(uint32 spellId)
 {
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return 0;   // retail: no classic_pet_spell_training_points
+
     static std::unordered_map<uint32, uint32> const costs = []
     {
         std::unordered_map<uint32, uint32> result;

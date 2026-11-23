@@ -430,8 +430,8 @@ TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[
         CHECK_FALSE(retail.OnHoldCooldownAlwaysReplaced());
         CHECK(forever.EmptyPickPocketSendsLootError());
         CHECK_FALSE(retail.EmptyPickPocketSendsLootError());
-        CHECK(forever.ProfessionsWorkWithoutClientSkillData());
-        CHECK_FALSE(retail.ProfessionsWorkWithoutClientSkillData());
+        CHECK(forever.SkinningIgnoresMissingContentTuning());
+        CHECK_FALSE(retail.SkinningIgnoresMissingContentTuning());
         CHECK(forever.DispelImmunityMatchesDispelMask());
         CHECK_FALSE(retail.DispelImmunityMatchesDispelMask());
         CHECK(forever.UncrittableTicksIgnoreCritTaken());
