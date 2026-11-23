@@ -19,6 +19,7 @@
 #include "ClassicOpcodes.h"
 #include "CombatRules.h"
 #include "CreatureRules.h"
+#include "DuelPackets.h"
 #include "ForeverCombatRules.h"
 #include "ForeverCreatureRules.h"
 #include "ForeverItemRules.h"
@@ -50,6 +51,7 @@
 #include "SpellDataRules.h"
 #include "SpellInfo.h"
 #include "SpellMechanicsRules.h"
+#include "SpellPackets.h"
 #include "SpellRules.h"
 #include "StatRules.h"
 #include "Unit.h"
@@ -851,5 +853,61 @@ TEST_CASE("Update fields: retail writes upstream's layout", "[Ruleset][UpdateFie
         CHECK(retail[70]);
         CHECK_FALSE(retail[231]);
         CHECK_FALSE(retail[128]);
+    }
+}
+
+TEST_CASE("Protocol packets: retail writes upstream's layout", "[Ruleset][Protocol]")
+{
+    SECTION("DuelWinner: Classic 24 bit terminated names, retail 6 bit lengths without terminators")
+    {
+        auto build = []()
+        {
+            WorldPackets::Duel::DuelWinner winner;
+            winner.BeatenName = "Ab";
+            winner.WinnerName = "C";
+            winner.BeatenVirtualRealmAddress = 1;
+            winner.WinnerVirtualRealmAddress = 2;
+            WorldPacket const* data = winner.Write();
+            return std::vector<uint8>(data->data(), data->data() + data->size());
+        };
+
+        std::vector<uint8> classic = build();
+        CHECK(SelectRuleset(RetailRulesetName));
+        std::vector<uint8> retail = build();
+        REQUIRE(SelectRuleset(ForeverRulesetName));
+
+        CHECK(classic.size() == 20);
+        REQUIRE(retail.size() == 13);
+        CHECK(retail[0] == 0x08);
+        CHECK(retail[1] == 0x08);
+        CHECK(retail[2] == 1);
+        CHECK(retail[6] == 2);
+        CHECK(retail[10] == 'A');
+        CHECK(retail[11] == 'b');
+        CHECK(retail[12] == 'C');
+    }
+
+    SECTION("SetActionButton: Classic uint16 index, retail uint8 index")
+    {
+        auto read = []()
+        {
+            WorldPacket packet(CMSG_SET_ACTION_BUTTON);
+            packet << uint64(0x1234);
+            packet << uint8(200);
+            packet << uint8(1);
+            WorldPackets::Spells::SetActionButton button(std::move(packet));
+            button.Read();
+            return std::pair<uint64, uint16>(button.Action, button.Index);
+        };
+
+        std::pair<uint64, uint16> classic = read();
+        CHECK(SelectRuleset(RetailRulesetName));
+        std::pair<uint64, uint16> retail = read();
+        REQUIRE(SelectRuleset(ForeverRulesetName));
+
+        CHECK(classic.first == 0x1234);
+        CHECK(retail.first == 0x1234);
+        CHECK(classic.second == 456);
+        CHECK(retail.second == 200);
     }
 }
