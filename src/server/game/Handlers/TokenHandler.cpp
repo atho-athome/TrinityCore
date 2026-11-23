@@ -17,6 +17,7 @@
 
 #include "CharacterCache.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "Config.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
@@ -143,6 +144,10 @@ void WorldSession::HandleBattlePayGetProductList(WorldPackets::Null& /*null*/)
 // boost / character service tokens of the account (also sent with the character list, see HandleCharEnum)
 void WorldSession::SendShopDistributionList()
 {
+    // retail: upstream has no shop and leaves the BattlePay messages unhandled
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
+
     WorldPackets::BattlePay::DistributionListResponse distributions;
     // Hardcore Character Transfer token on the character screen: on realms whose characters may leave once dead (transfer rules), while
     // the account has a dead character there (died before or after, like official); anywhere with Classic.Shop.VasTest

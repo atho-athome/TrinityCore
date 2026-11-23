@@ -16,6 +16,7 @@
  */
 
 #include "WorldSession.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
@@ -39,8 +40,11 @@ void WorldSession::HandleGMTicketSystemStatusOpcode(WorldPackets::Ticket::GMTick
 
     // Classic 1.60: sent when the Help window opens, which then loads our support site without a token in the URL. A token issued now
     // tells the site which session (account, character) opened it, also when several accounts play from one address.
-    time_t now = GameTime::GetGameTime();
-    CreateSsoToken(now, now + SsoTokenDuration);
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        time_t now = GameTime::GetGameTime();
+        CreateSsoToken(now, now + SsoTokenDuration);
+    }
 }
 
 void WorldSession::HandleSubmitUserFeedback(WorldPackets::Ticket::SubmitUserFeedback& userFeedback)

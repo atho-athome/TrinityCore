@@ -34,6 +34,7 @@
 #include "MeleeRules.h"
 #include "Opcodes.h"
 #include "ProgressionRules.h"
+#include "QueryPackets.h"
 #include "QuestDef.h"
 #include "ResistRules.h"
 #include "RetailCreatureRules.h"
@@ -103,6 +104,64 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         REQUIRE(SelectRuleset(ForeverRulesetName));
         CHECK(ClassicOpcodes::IsClassicClient());
         CHECK(ClassicOpcodes::TranslateServerOpcode(SMSG_AUTH_CHALLENGE) == classicAuthChallenge);
+    }
+
+    SECTION("the handler table follows the client protocol: upstream's entries in retail, the fork's in forever")
+    {
+        auto checkForever = []
+        {
+            opcodeTable.Initialize();
+            REQUIRE(opcodeTable[CMSG_BATTLE_PAY_GET_PRODUCT_LIST]);
+            CHECK(opcodeTable[CMSG_BATTLE_PAY_GET_PRODUCT_LIST]->Status == STATUS_AUTHED);
+            REQUIRE(opcodeTable[CMSG_BUY_STABLE_SLOT]);
+            CHECK(opcodeTable[CMSG_BUY_STABLE_SLOT]->Status == STATUS_LOGGEDIN);
+            REQUIRE(opcodeTable[CMSG_GENERATE_SSO_TOKEN]);
+            CHECK(std::string_view(opcodeTable[CMSG_GENERATE_SSO_TOKEN]->Name) == "CMSG_GENERATE_SSO_TOKEN");
+            REQUIRE(opcodeTable[SMSG_ENCOUNTER_START]);
+            CHECK(opcodeTable[SMSG_ENCOUNTER_START]->Status == STATUS_NEVER);
+            CHECK(opcodeTable[SMSG_RECENT_ALLY_LIST] != nullptr);
+        };
+
+        checkForever();
+
+        REQUIRE(SelectRuleset(RetailRulesetName));
+        opcodeTable.Initialize();
+        REQUIRE(opcodeTable[CMSG_BATTLE_PAY_GET_PRODUCT_LIST]);
+        CHECK(opcodeTable[CMSG_BATTLE_PAY_GET_PRODUCT_LIST]->Status == STATUS_IGNORED);
+        CHECK(opcodeTable[CMSG_BUY_STABLE_SLOT] == nullptr);
+        CHECK(opcodeTable[CMSG_SET_AMMO] == nullptr);
+        REQUIRE(opcodeTable[CMSG_BATTLE_PAY_OPEN_CHECKOUT]);
+        CHECK(std::string_view(opcodeTable[CMSG_BATTLE_PAY_OPEN_CHECKOUT]->Name) == "CMSG_BATTLE_PAY_OPEN_CHECKOUT");
+        CHECK(opcodeTable[CMSG_BATTLE_PAY_OPEN_CHECKOUT]->Status == STATUS_IGNORED);
+        REQUIRE(opcodeTable[CMSG_LFG_LIST_JOIN]);
+        CHECK(opcodeTable[CMSG_LFG_LIST_JOIN]->Status == STATUS_UNHANDLED);
+        REQUIRE(opcodeTable[SMSG_ENCOUNTER_START]);
+        CHECK(opcodeTable[SMSG_ENCOUNTER_START]->Status == STATUS_UNHANDLED);
+        CHECK(opcodeTable[SMSG_RECENT_ALLY_LIST] == nullptr);
+
+        // retail creature query response: uint32 id, Allow bit (flushed)
+        {
+            WorldPackets::Query::QueryCreatureResponse response;
+            response.CreatureID = 0x01020304;
+            WorldPacket const* packet = response.Write();
+            REQUIRE(packet->size() == 5);
+            CHECK((*packet)[0] == 0x04);
+            CHECK((*packet)[4] == 0x00);
+        }
+
+        REQUIRE(SelectRuleset(ForeverRulesetName));
+        checkForever();
+
+        // Classic creature query response: 6 bit count 1 (flushed), uint32 id, result byte 1 (no stats)
+        {
+            WorldPackets::Query::QueryCreatureResponse response;
+            response.CreatureID = 0x01020304;
+            WorldPacket const* packet = response.Write();
+            REQUIRE(packet->size() == 6);
+            CHECK((*packet)[0] == 0x04);
+            CHECK((*packet)[1] == 0x04);
+            CHECK((*packet)[5] == 0x01);
+        }
     }
 
     SECTION("a registered ruleset can reuse built-in rule groups")

@@ -196,6 +196,7 @@ namespace WorldPackets
             std::vector<GameRuleValuePair> GameRules;
             int32 ActiveTimerunningSeasonID          = 0;
             int32 RemainingTimerunningSeasonSeconds  = 0;
+            std::string Unknown1027;                          // related to movement lua functions used by keybinds
             uint16 ClassicFlagBits10                 = 0;       ///< Classic 1.60: 10 bits where retail has the Unknown1027 string length; no string follows (official: 2)
             ChatThrottleParams AddonChatThrottle;
             ChatThrottleParams GuildChatThrottle;
@@ -218,6 +219,7 @@ namespace WorldPackets
             explicit FeatureSystemStatusGlueScreen() : ServerPacket(SMSG_FEATURE_SYSTEM_STATUS_GLUE_SCREEN, 64) { }
 
             WorldPacket const* Write() override;
+            WorldPacket const* WriteRetail();
 
             bool BpayStoreAvailable                  = false; // NYI
             bool BpayStoreDisabledByParentalControls = false; // NYI

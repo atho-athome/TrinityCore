@@ -136,6 +136,8 @@ WorldPacket const* FeatureSystemStatus::Write()
 
     _worldPacket << uint32(CommercePricePollTimeSeconds);
     // Classic 1.60.1.70009 (client reader rva 0x7F9200): no KioskSessionDurationMinutes
+    if (!ClassicOpcodes::IsClassicClient())
+        _worldPacket << uint32(KioskSessionDurationMinutes);
     _worldPacket << QuickJoinConfig;
     _worldPacket << int64(RedeemForBalanceAmount);
 
@@ -149,7 +151,8 @@ WorldPacket const* FeatureSystemStatus::Write()
 
     // Classic 1.60: the social restriction comes first, then the content set (every official sniff, 70170-70235: 0, then 137 / 136).
     // In the other order the client 70235 took the content set for a restriction: "Verify your age" and no whispers or chat.
-    _worldPacket << int32(SocialRestriction);   // 2 = age verification popup
+    if (ClassicOpcodes::IsClassicClient())
+        _worldPacket << int32(SocialRestriction);   // 2 = age verification popup
     _worldPacket << int32(ContentSetID);
     _worldPacket << Size<uint32>(DisabledGameModes);
     _worldPacket << Size<uint32>(GameRules);
@@ -226,7 +229,10 @@ WorldPacket const* FeatureSystemStatus::Write()
     _worldPacket << Bits<1>(GuildEventsEditsEnabled);
 
     _worldPacket << Bits<1>(GuildTradeSkillsEnabled);
-    _worldPacket << Bits<10>(ClassicFlagBits10);
+    if (ClassicOpcodes::IsClassicClient())
+        _worldPacket << Bits<10>(ClassicFlagBits10);
+    else
+        _worldPacket << SizedString::BitsSize<10>(Unknown1027);
     _worldPacket << Bits<1>(IsAccountCurrencyTransferEnabled);
     _worldPacket << Bits<1>(NetEaseChatTelemetryEnabled);
     _worldPacket << Bits<1>(LobbyMatchmakerQueueFromMainlineEnabled);
@@ -245,11 +251,17 @@ WorldPacket const* FeatureSystemStatus::Write()
     if (SessionAlert)
         _worldPacket << *SessionAlert;
 
+    if (!ClassicOpcodes::IsClassicClient())
+        _worldPacket << SizedString::Data(Unknown1027);
+
     return &_worldPacket;
 }
 
 WorldPacket const* FeatureSystemStatusGlueScreen::Write()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+        return WriteRetail();
+
     // WoW Classic 1.60.1.70009 layout, from the client's reader (0x7F9E70): 6 bytes of flags (their order differs from retail and is not
     // mapped yet, so all flags are sent as off), no KioskSessionDurationMinutes, array elements directly after the counts.
     // Retail flags misread by the Classic client enabled the Timerunning (Remix) UI and disabled character creation.
@@ -288,8 +300,8 @@ WorldPacket const* FeatureSystemStatusGlueScreen::Write()
     return &_worldPacket;
 }
 
-#if 0 // retail 12.1 layout, kept for reference
-WorldPacket const* FeatureSystemStatusGlueScreen::Write()
+// retail layout (upstream)
+WorldPacket const* FeatureSystemStatusGlueScreen::WriteRetail()
 {
     _worldPacket << Bits<1>(BpayStoreAvailable);
     _worldPacket << Bits<1>(CharUndeleteEnabled);
@@ -382,7 +394,6 @@ WorldPacket const* FeatureSystemStatusGlueScreen::Write()
 
     return &_worldPacket;
 }
-#endif
 
 ByteBuffer& operator<<(ByteBuffer& data, MirrorVarSingle const& variable)
 {
