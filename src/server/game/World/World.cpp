@@ -36,12 +36,12 @@
 #include "CalendarMgr.h"
 #include "ChannelMgr.h"
 #include "CharacterCache.h"
-#include "ClassicOpcodes.h"
 #include "CharacterDatabaseCleaner.h"
 #include "CharacterTemplateDataStore.h"
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "Config.h"
 #include "Containers.h"
 #include "ConversationDataStore.h"
@@ -582,12 +582,12 @@ static void StoreConfigValue(T& oldValue, std::type_identity_t<T> value, ConfigO
     oldValue = value;
 }
 
-/// Initialize config values
 std::vector<World::GameRule> const& World::GetGameRules() const
 {
     return ClassicOpcodes::IsClassicClient() ? _gameRules : _retailGameRules;
 }
 
+/// Initialize config values
 void World::LoadConfigSettings(bool reload)
 {
     if (reload)

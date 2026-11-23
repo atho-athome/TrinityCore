@@ -30,6 +30,7 @@
 #include "CharacterCache.h"
 #include "CharmInfo.h"
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "ChatTextBuilder.h"
 #include "CombatLogPackets.h"
 #include "CombatPackets.h"
@@ -5864,7 +5865,7 @@ void Unit::SendAttackStateUpdate(CalcDamageInfo* damageInfo)
 
     // Classic 1.60: the official server follows every swing with SMSG_ATTACK_SWING_LANDED_LOG to the players in it (sniff 70205:
     // uint32 0, then the same swing with the victim's log data); the client's combat log swing events use it
-    if (damageInfo->Attacker->GetTypeId() == TYPEID_PLAYER || damageInfo->Target->GetTypeId() == TYPEID_PLAYER)
+    if (ClassicOpcodes::IsClassicClient() && (damageInfo->Attacker->GetTypeId() == TYPEID_PLAYER || damageInfo->Target->GetTypeId() == TYPEID_PLAYER))
     {
         WorldPackets::CombatLog::AttackerStateUpdate landed;
         landed.Flags = packet.Flags;
@@ -10474,7 +10475,7 @@ void Unit::SetPower(Powers power, int32 val, bool withPowerUpdate /*= true*/)
 
     // Classic 1.60: also send combo point changes as a power update (the official rogue sniff 70338 has type 4 power updates);
     // energize changes the power without one. The client shows them only on UnitData ClassicComboTarget (Spell::EffectEnergize)
-    if (power == POWER_COMBO_POINTS && IsPlayer() && oldPower != val)
+    if (power == POWER_COMBO_POINTS && IsPlayer() && oldPower != val && ClassicOpcodes::IsClassicClient())
         withPowerUpdate = true;
 
     // no points left, no combo target (finishers, resets, logout)

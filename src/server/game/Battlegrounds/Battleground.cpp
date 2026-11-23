@@ -21,6 +21,7 @@
 #include "BattlegroundScore.h"
 #include "BattlegroundScript.h"
 #include "ChatTextBuilder.h"
+#include "ClassicOpcodes.h"
 #include "Config.h"
 #include "Creature.h"
 #include "CreatureTextMgr.h"
@@ -1012,7 +1013,7 @@ void Battleground::RemovePlayerAtLeave(ObjectGuid guid, bool Transport, bool Sen
 
             // close the match state opened at the start on every way out (leave, kick, teleport away, the leave after the scoreboard);
             // the client keeps its PvP match (restricted addon environment) active until told otherwise and the chat box stays broken
-            if (SendPacket && player->GetSession() && !player->GetSession()->IsBot())
+            if (SendPacket && player->GetSession() && !player->GetSession()->IsBot() && ClassicOpcodes::IsClassicClient())
                 player->SendDirectMessage(WorldPackets::Battleground::PVPMatchSetState(WorldPackets::Battleground::PVPMatchState::Inactive).Write());
 
             if (SendPacket && bgQueueTypeId)

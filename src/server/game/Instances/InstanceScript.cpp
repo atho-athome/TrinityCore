@@ -17,6 +17,7 @@
 
 #include "InstanceScript.h"
 #include "AreaBoundary.h"
+#include "ClassicOpcodes.h"
 #include "Creature.h"
 #include "CreatureAI.h"
 #include "CreatureAIImpl.h"
@@ -928,7 +929,8 @@ void InstanceScript::SendEncounterEnd()
 void InstanceScript::SendClassicEncounterStart(DungeonEncounterEntry const* dungeonEncounter)
 {
     _classicEncounterStartTime = GameTime::GetGameTimeMS();
-    if (!dungeonEncounter)
+    // SMSG_ENCOUNTER_START is a Classic client message; the retail client gets upstream's SMSG_INSTANCE_ENCOUNTER_START only
+    if (!dungeonEncounter || !ClassicOpcodes::IsClassicClient())
         return;
 
     WorldPackets::Instance::EncounterStart encounterStart;
@@ -940,7 +942,7 @@ void InstanceScript::SendClassicEncounterStart(DungeonEncounterEntry const* dung
 
 void InstanceScript::SendClassicEncounterEnd(DungeonEncounterEntry const* dungeonEncounter, bool success)
 {
-    if (!dungeonEncounter)
+    if (!dungeonEncounter || !ClassicOpcodes::IsClassicClient())
         return;
 
     WorldPackets::Instance::EncounterEnd encounterEnd;

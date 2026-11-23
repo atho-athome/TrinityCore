@@ -20,6 +20,7 @@
 #include "AzeriteEmpoweredItem.h"
 #include "AzeriteItem.h"
 #include "Bag.h"
+#include "ClassicOpcodes.h"
 #include "ClientBuildInfo.h"
 #include "CollectionMgr.h"
 #include "Common.h"
@@ -630,7 +631,8 @@ void Item::UpdateDuration(Player* owner, uint32 diff)
 static uint32 GetSpellChargesSlotForEffect(BonusData const& bonusData, uint32 effectIndex)
 {
     static constexpr uint32 MaxSpellChargesSlot = UF::size<decltype(UF::ItemData::SpellCharges)>();
-    if (effectIndex >= MaxSpellChargesSlot)
+    // the retail client reads an effect's charges from its effect index (upstream)
+    if (effectIndex >= MaxSpellChargesSlot || !ClassicOpcodes::IsClassicClient())
         return effectIndex;
 
     uint32 const count = std::min<uint32>(uint32(bonusData.EffectCount), MaxSpellChargesSlot);

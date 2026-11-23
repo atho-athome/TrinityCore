@@ -3969,7 +3969,7 @@ void Spell::_cast(bool skipCheck)
 
     // the swing itself (AttackerStateUpdate casts the queued ability in place of the white hit); an on-next-swing spell cast any
     // other way, such as a melee override that sends its own attacker state, is no swing of its own
-    if (m_spellInfo->IsNextMeleeSwingSpell())
+    if (m_spellInfo->IsNextMeleeSwingSpell() && ClassicOpcodes::IsClassicClient())
         if (Unit const* unitCaster = m_caster->ToUnit(); unitCaster && unitCaster->GetCurrentSpell(CURRENT_MELEE_SPELL) == this)
             SendNextMeleeSwingAttackerState();
 
@@ -5025,7 +5025,7 @@ void Spell::SendSpellGo()
 
     // The missile is launched by this packet: without the ammo display the client draws it as a white box. Shots whose cast start is
     // never sent (Auto Shot's repeats, other triggered ranged spells) were left with display 0 (PC 20 Oct, squares on some of a hunter's moves).
-    if (castFlags & CAST_FLAG_PROJECTILE)
+    if ((castFlags & CAST_FLAG_PROJECTILE) && ClassicOpcodes::IsClassicClient())
     {
         castData.AmmoDisplayID = GetSpellCastDataAmmo();
         static std::mutex missileLogMutex;
@@ -5078,13 +5078,15 @@ void Spell::UpdateSpellCastDataTargets(WorldPackets::Spells::SpellCastData& data
     for (GOTargetInfo const& targetInfo : m_UniqueGOTargetInfo)
     {
         data.HitTargets.push_back(targetInfo.TargetGUID); // Always hits
-        data.HitStatus.emplace_back(SPELL_MISS_NONE);
+        if (ClassicOpcodes::IsClassicClient())
+            data.HitStatus.emplace_back(SPELL_MISS_NONE);
     }
 
     for (CorpseTargetInfo const& targetInfo : m_UniqueCorpseTargetInfo)
     {
         data.HitTargets.push_back(targetInfo.TargetGUID); // Always hits
-        data.HitStatus.emplace_back(SPELL_MISS_NONE);
+        if (ClassicOpcodes::IsClassicClient())
+            data.HitStatus.emplace_back(SPELL_MISS_NONE);
     }
 
     // Reset m_needAliveTargetMask for non channeled spell
@@ -5107,10 +5109,10 @@ int32 Spell::GetSpellCastDataAmmo()
             {
                 ammoDisplayID = pItem->GetDisplayId(playerCaster);
                 // A thrown weapon with the generic 1.60 display, or none, is drawn by the client as a white square (UBRS and Red Cloud Mesa, 20 Oct).
-                if (!ammoDisplayID || ammoDisplayID >= 500000)
+                if (ClassicOpcodes::IsClassicClient() && (!ammoDisplayID || ammoDisplayID >= 500000))
                     ammoDisplayID = 5996;      // plain arrow (23211 was the fire arrow of item 19082)
             }
-            else if (ItemTemplate const* ammo = sObjectMgr->GetItemTemplate(playerCaster->GetAmmoId()))   // Classic 1.60 ammo slot
+            else if (ItemTemplate const* ammo = ClassicOpcodes::IsClassicClient() ? sObjectMgr->GetItemTemplate(playerCaster->GetAmmoId()) : nullptr)   // Classic 1.60 ammo slot
             {
                 // The ammo's own display, as a real player's cast sends it. The generic 1.60 ammo display (737992 / 737993) has no material and
                 // the client draws a white box for it (PC log 20 Oct); bots take ammo that has its own display (Player::AutoSelectAmmo), so
