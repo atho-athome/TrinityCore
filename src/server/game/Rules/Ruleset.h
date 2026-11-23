@@ -36,6 +36,7 @@
 namespace Trinity::Rules
 {
     class CombatRules;
+    class CreatureRules;
     class ResistRules;
     class SpellDataRules;
     class SpellRules;
@@ -45,7 +46,7 @@ namespace Trinity::Rules
     {
     public:
         Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
-            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData);
+            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures);
         ~Ruleset();
 
         Ruleset(Ruleset const&) = delete;
@@ -63,6 +64,8 @@ namespace Trinity::Rules
         ResistRules const& Resists() const { return *_resists; }
         /// spell data fixups and data-driven spell behaviour: classic spell/aura fixups, diminishing returns, flat base points, talents
         SpellDataRules const& SpellData() const { return *_spellData; }
+        /// creatures and pets: respawn times, creature damage, pet stats and attack speed, hunter pet happiness and loyalty
+        CreatureRules const& Creatures() const { return *_creatures; }
 
     private:
         std::string _name;
@@ -71,6 +74,7 @@ namespace Trinity::Rules
         std::unique_ptr<SpellRules> _spells;
         std::unique_ptr<ResistRules> _resists;
         std::unique_ptr<SpellDataRules> _spellData;
+        std::unique_ptr<CreatureRules> _creatures;
     };
 
     using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;

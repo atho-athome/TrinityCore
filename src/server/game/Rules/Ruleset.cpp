@@ -17,6 +17,8 @@
 
 #include "Ruleset.h"
 #include "CombatRules.h"
+#include "CreatureRules.h"
+#include "ForeverCreatureRules.h"
 #include "ForeverCombatRules.h"
 #include "ForeverResistRules.h"
 #include "ForeverSpellDataRules.h"
@@ -24,6 +26,7 @@
 #include "ForeverStatRules.h"
 #include "ResistRules.h"
 #include "RetailCombatRules.h"
+#include "RetailCreatureRules.h"
 #include "RetailResistRules.h"
 #include "RetailSpellDataRules.h"
 #include "RetailSpellRules.h"
@@ -38,9 +41,9 @@
 namespace Trinity::Rules
 {
     Ruleset::Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
-        std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData)
+        std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures)
         : _name(std::move(name)), _combat(std::move(combat)), _stats(std::move(stats)), _spells(std::move(spells)), _resists(std::move(resists)),
-        _spellData(std::move(spellData))
+        _spellData(std::move(spellData)), _creatures(std::move(creatures))
     {
     }
 
@@ -51,13 +54,13 @@ namespace Trinity::Rules
         std::unique_ptr<Ruleset> MakeForever()
         {
             return std::make_unique<Ruleset>(std::string(ForeverRulesetName), std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<ForeverSpellRules>(),
-                std::make_unique<ForeverResistRules>(), std::make_unique<ForeverSpellDataRules>());
+                std::make_unique<ForeverResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<ForeverCreatureRules>());
         }
 
         std::unique_ptr<Ruleset> MakeRetail()
         {
             return std::make_unique<Ruleset>(std::string(RetailRulesetName), std::make_unique<RetailCombatRules>(), std::make_unique<RetailStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>(), std::make_unique<RetailSpellDataRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<RetailSpellDataRules>(), std::make_unique<RetailCreatureRules>());
         }
 
         std::map<std::string, RulesetFactory, std::less<>>& Factories()

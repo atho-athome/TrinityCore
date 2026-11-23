@@ -99,7 +99,7 @@ class TC_GAME_API Pet final : public Guardian
         static constexpr int32 HAPPINESS_TAMED = 166500;         // a freshly tamed beast is unhappy until fed
         static constexpr int32 HAPPINESS_LOSS = 670;             // every 7.5 s, twice that in combat
         static constexpr uint32 HAPPINESS_LOSS_INTERVAL = 7500;
-        bool HasHappiness() const { return getPetType() == HUNTER_PET; }
+        bool HasHappiness() const;                              // hunter pets, when the ruleset has happiness (CreatureRules)
         static uint32 GetHunterPetNextLevelExperience(uint8 level);
         HappinessState GetHappinessState() const;
         float GetHappinessDamageMod() const;                    // unhappy 75%, content 100%, happy 125%
@@ -110,7 +110,7 @@ class TC_GAME_API Pet final : public Guardian
         enum PetLoyaltyLevel : uint8 { REBELLIOUS = 1, UNRULY = 2, SUBMISSIVE = 3, DEPENDABLE = 4, FAITHFUL = 5, BEST_FRIEND = 6 };
         static constexpr int32 LOYALTY_TAMED = 1000;             // loyalty points of a freshly tamed beast (Rebellious)
         static constexpr uint32 LOYALTY_TICK_INTERVAL = 12000;
-        bool HasLoyalty() const { return getPetType() == HUNTER_PET; }
+        bool HasLoyalty() const;                                // hunter pets, when the ruleset has loyalty (CreatureRules)
         uint8 GetLoyaltyLevel() const { return m_loyaltyLevel; }
         int32 GetLoyaltyPoints() const { return m_loyaltyPoints; }
         void InitLoyalty(uint8 loyaltyLevel, int32 loyaltyPoints);
