@@ -18,6 +18,7 @@
 #include "tc_catch2.h"
 
 #include "AccountRegistration.h"
+#include "ClientBuildInfo.h"
 #include "CryptoHash.h"
 #include "Util.h"
 
@@ -106,4 +107,13 @@ TEST_CASE("Sign-up: the stored SRP data accept the password the player chose", "
     Trinity::Crypto::SRP::GruntSRP6 game("7#1", salt, verifier);
     CHECK(game.CheckCredentials("7#1", "SECRET-PASSW0RD-"));
     CHECK_FALSE(game.CheckCredentials("7#1", "SECRET-PASSW0RD"));
+}
+
+// build numbers overlap between Classic 1.60 and retail 12.x, so bnetserver tells them apart by the build_info major version
+TEST_CASE("Client variant by major version", "[ClientBuild]")
+{
+    STATIC_REQUIRE(ClientBuild::IsClassicVersion(1));
+    STATIC_REQUIRE(!ClientBuild::IsClassicVersion(11));
+    STATIC_REQUIRE(!ClientBuild::IsClassicVersion(12));
+    REQUIRE(!ClientBuild::IsClassicBuild(0));   // no build_info row: retail (upstream) behaviour
 }

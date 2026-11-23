@@ -117,6 +117,14 @@ struct Info
 TC_SHARED_API void LoadBuildInfo();
 TC_SHARED_API Info const* GetBuildInfo(uint32 build);
 TC_SHARED_API uint32 GetMinorMajorBugfixVersionForBuild(uint32 build);
+
+/// Classic client builds (the WoW Classic 1.60.x client) next to retail ones: retail versions start at 10 (11.x, 12.x).
+/// Build numbers overlap (retail 12.1.5 and Classic 1.60.1 are both 70xxx), so only build_info's version tells them apart.
+constexpr bool IsClassicVersion(uint32 majorVersion) { return majorVersion < 10; }
+
+/// true when build_info has the build as a Classic version; false for a retail build and for a build without a build_info row.
+/// bnetserver and the shared realm list pick the client's protocol variant with it (they have no ruleset).
+TC_SHARED_API bool IsClassicBuild(uint32 build);
 }
 
 #endif // TRINITYCORE_CLIENT_BUILD_INFO_H

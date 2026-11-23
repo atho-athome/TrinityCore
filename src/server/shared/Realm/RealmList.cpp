@@ -112,6 +112,7 @@ void RealmList::UpdateRealms()
         existingRealms[p.first] = p.second->Name;
 
     std::unordered_set<std::string> newSubRegions;
+    std::unordered_set<std::string> newRetailSubRegions;
     RealmMap newRealms;
 
     // Circle through results and add them to the realm map
@@ -165,7 +166,8 @@ void RealmList::UpdateRealms()
                 flag, timezone, (allowedSecurityLevel <= SEC_ADMINISTRATOR ? AccountTypes(allowedSecurityLevel) : SEC_ADMINISTRATOR), pop);
             newRealms[id]->ContentSetId = fields[15].GetUInt32();
 
-            newSubRegions.insert(id.GetSubRegionAddress());
+            newSubRegions.insert(id.GetSubRegionAddress(true));
+            newRetailSubRegions.insert(Battlenet::RealmHandle{ region, battlegroup, 0 }.GetAddressString());
 
             auto buildAddressesLogText = [&]
             {
@@ -193,6 +195,7 @@ void RealmList::UpdateRealms()
         std::scoped_lock lock(_realmsMutex);
 
         _subRegions.swap(newSubRegions);
+        _retailSubRegions.swap(newRetailSubRegions);
         _realms.swap(newRealms);
         _removedRealms.swap(existingRealms);
 
@@ -243,6 +246,15 @@ std::vector<std::string> RealmList::GetSubRegions() const
     return { _subRegions.begin(), _subRegions.end() };
 }
 
+std::vector<std::string> RealmList::GetSubRegions(uint32 clientBuild) const
+{
+    if (ClientBuild::IsClassicBuild(clientBuild))
+        return GetSubRegions();
+
+    std::shared_lock lock(_realmsMutex);
+    return { _retailSubRegions.begin(), _retailSubRegions.end() };
+}
+
 Optional<Battlenet::RealmHandle> RealmList::GetFirstRealmId() const
 {
     std::shared_lock lock(_realmsMutex);
@@ -279,6 +291,13 @@ static bool RealmAcceptsBuild(Realm const& realm, uint32 clientBuild)
 {
     if (realm.Build == clientBuild)
         return true;
+
+    // the list is shared by every realm: an also-accepted build never opens a realm of the other client variant (Classic vs retail)
+    ClientBuild::Info const* realmBuildInfo = ClientBuild::GetBuildInfo(realm.Build);
+    ClientBuild::Info const* clientBuildInfo = ClientBuild::GetBuildInfo(clientBuild);
+    if (realmBuildInfo && clientBuildInfo
+        && ClientBuild::IsClassicVersion(realmBuildInfo->MajorVersion) != ClientBuild::IsClassicVersion(clientBuildInfo->MajorVersion))
+        return false;
 
     return std::ranges::find(AlsoAcceptedBuilds(), clientBuild) != AlsoAcceptedBuilds().end();
 }
@@ -322,7 +341,10 @@ void RealmList::FillRealmEntry(Realm const& realm, uint32 clientBuild, AccountTy
     realmEntry->set_cfgconfigsid(realm.GetConfigId());
     realmEntry->set_cfglanguagesid(1);
     // Classic (1.60+) clients only list realms whose content set matches the selected super district (Cfg_SuperDistrict.ContentSetID)
-    realmEntry->set_cfgcontentsetid(realm.ContentSetId ? realm.ContentSetId : sConfigMgr->GetIntDefault("Realm.CfgContentSetID", 0));
+    if (ClientBuild::IsClassicBuild(clientBuild))
+        realmEntry->set_cfgcontentsetid(realm.ContentSetId ? realm.ContentSetId : sConfigMgr->GetIntDefault("Realm.CfgContentSetID", 0));
+    else
+        realmEntry->set_cfgcontentsetid(0);
     realmEntry->set_usebleepchance(0.0f);
 }
 
@@ -408,6 +430,9 @@ std::string RealmList::GetRealmEntryJSON(Battlenet::RealmHandle const& id, uint3
         {
             JSON::RealmList::RealmEntry realmEntry;
             FillRealmEntry(*realm, build, accountSecurityLevel, &realmEntry);
+            if (!ClientBuild::IsClassicBuild(build))
+                return JSON::Serialize(realmEntry);
+
             return AddClassicRealmEntryFields(JSON::Serialize(realmEntry));
         }
     }
@@ -417,12 +442,13 @@ std::string RealmList::GetRealmEntryJSON(Battlenet::RealmHandle const& id, uint3
 
 std::vector<uint8> RealmList::GetRealmList(uint32 build, AccountTypes accountSecurityLevel, std::string const& subRegion) const
 {
+    bool const classicClient = ClientBuild::IsClassicBuild(build);
     JSON::RealmList::RealmListUpdates realmList;
     {
         std::shared_lock lock(_realmsMutex);
         for (auto const& [_, realm] : _realms)
         {
-            if (realm->Id.GetSubRegionAddress() != subRegion)
+            if (realm->Id.GetSubRegionAddress(classicClient) != subRegion)
                 continue;
 
             JSON::RealmList::RealmListUpdatePart* state = realmList.add_updates();
@@ -432,7 +458,7 @@ std::vector<uint8> RealmList::GetRealmList(uint32 build, AccountTypes accountSec
 
         for (auto const& [id, _] : _removedRealms)
         {
-            if (id.GetSubRegionAddress() != subRegion)
+            if (id.GetSubRegionAddress(classicClient) != subRegion)
                 continue;
 
             JSON::RealmList::RealmListUpdatePart* state = realmList.add_updates();
@@ -441,7 +467,7 @@ std::vector<uint8> RealmList::GetRealmList(uint32 build, AccountTypes accountSec
         }
     }
 
-    std::string json = "JSONRealmListUpdates:" + AddClassicRealmEntryFields(JSON::Serialize(realmList));
+    std::string json = "JSONRealmListUpdates:" + (classicClient ? AddClassicRealmEntryFields(JSON::Serialize(realmList)) : JSON::Serialize(realmList));
     TC_LOG_DEBUG("session.rpc", "RealmList::GetRealmList build {} subRegion '{}': {}", build, subRegion, json);
     std::vector<uint8> compressed;
     CompressJson(json, &compressed);
@@ -454,6 +480,10 @@ RealmJoinResult RealmList::JoinRealm(uint32 realmAddress, uint32 build, ClientBu
 {
     if (std::shared_ptr<Realm const> realm = GetRealm(realmAddress))
     {
+        // retail clients: upstream answers a wrong build like a closed realm
+        if (!ClientBuild::IsClassicBuild(build) && !RealmAcceptsBuild(*realm, build))
+            return { .Result = ERROR_USER_SERVER_NOT_PERMITTED_ON_REALM };
+
         if (realm->PopulationLevel == RealmPopulationState::Offline || accountSecurityLevel < realm->AllowedSecurityLevel)
             return { .Result = ERROR_USER_SERVER_NOT_PERMITTED_ON_REALM };
 
