@@ -156,6 +156,13 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: AreaTable has no ContentTuningID, the area level is ExplorationLevel; an area without a level gives 0 experience
+    // (sniffs of the official beta: level 6 area 55 XP, level 0 area 0)
+    bool ForeverProgressionRules::ExplorationLevelWithoutContentTuning() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla): class base health per level (retail: 0, all health from stamina)
     uint32 ForeverProgressionRules::LevelBaseHealth(PlayerLevelInfo const& info) const
     {
@@ -276,10 +283,11 @@ namespace Trinity::Rules
         return dummyId == 20707 || (dummyId >= 20762 && dummyId <= 20765);
     }
 
-    // Classic: walking indoors dismounts
-    bool ForeverProgressionRules::IndoorsDismounts() const
+    // Classic 1.60 (vanilla, Classic Era): 1 minute of breath; 3 minutes came with patch 3.0.2. The Forever client's Undead
+    // Underwater Breathing 5227 is still "300% longer than normal", the vanilla 4 minutes.
+    int32 ForeverProgressionRules::BreathTimerMs() const
     {
-        return true;
+        return MINUTE * IN_MILLISECONDS;
     }
 
     // Classic 1.60: honor is the Honor currency (1792). The PvP quartermasters (Lady Palanseer 12792, Brave Stonehide
@@ -399,6 +407,13 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: a text whose conditions are met wins over an unconditioned one (vanilla content marks the special case with
+    // conditions and leaves the default text without)
+    bool ForeverProgressionRules::ConditionedGossipTextWins() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla, VMaNGOS): mail carrying items or money arrives after the delivery delay (one hour) whoever it is sent
     // to, also between your own characters and guild members; text-only mail arrives instantly
     bool ForeverProgressionRules::MailAttachmentsAlwaysDelayed() const
@@ -445,5 +460,19 @@ namespace Trinity::Rules
     bool ForeverProgressionRules::MountIndoorsRules() const
     {
         return sWorld->getBoolConfig(CONFIG_CLASSIC_MOUNT_INDOORS_RULES);
+    }
+
+    // Vanilla object data (VMaNGOS) reads the field as a radius: the Rookery Egg (175124) hatches a whelp at 3 yards, not 1.5. Owned
+    // (player-summoned) traps keep the halving, their templates come from the client data.
+    bool ForeverProgressionRules::UnownedTrapUsesFullRadius() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: mining veins can be looted several times (copper veins 2-4) before they despawn: vanilla chest data 4/5 are
+    // minSuccessOpens and maxSuccessOpens, where retail has restock counts that are not used for chests
+    bool ForeverProgressionRules::ChestsOpenSeveralTimes() const
+    {
+        return true;
     }
 }

@@ -709,9 +709,7 @@ int32 Player::GetMirrorTimerMaxValue(MirrorTimerType type) const
         case MIRROR_TIMER_FATIGUE:
             return MINUTE * IN_MILLISECONDS;
         case MIRROR_TIMER_BREATH:
-            // Classic 1.60 (vanilla, Classic Era): 1 minute of breath; 3 minutes came with patch 3.0.2. The Forever client's Undead
-            // Underwater Breathing 5227 is still "300% longer than normal", the vanilla 4 minutes.
-            return std::max(int32(MINUTE * IN_MILLISECONDS * GetTotalAuraMultiplier(SPELL_AURA_MOD_WATER_BREATHING)), 1);
+            return std::max(int32(sRuleset.Progression().BreathTimerMs() * GetTotalAuraMultiplier(SPELL_AURA_MOD_WATER_BREATHING)), 1);
         case MIRROR_TIMER_FEIGN_DEATH:
         {
             AuraEffectList const& feignDeathAuras = GetAuraEffectsByType(SPELL_AURA_FEIGN_DEATH);
@@ -2362,25 +2360,6 @@ void Player::GiveLevel(uint8 level)
     sScriptMgr->OnPlayerLevelChanged(this, oldLevel);
 
     BattlenetPresence::OnCharacterChanged(this);
-}
-
-// Classic 1.60 (WoW Forever): the first character bank tab is free (BankTab.db2: BankType 0, OrderIndex 0, Cost 0) and every character
-// has it without buying it (official beta sniff 70170: items stored in bank bag 63 slot 0 with no tab purchase). Without a tab the
-// bank has no slots ("bank is full").
-void Player::GrantClassicFreeBankTab()
-{
-    if (GetCharacterBankTabCount() > 0)
-        return;
-
-    uint16 pos = 0;
-    if (CanEquipNewItem(BANK_SLOT_BAG_START, pos, ITEM_CHARACTER_BANK_TAB_BAG, false) != EQUIP_ERR_OK)
-        return;
-
-    if (!EquipNewItem(pos, ITEM_CHARACTER_BANK_TAB_BAG, ItemContext::NONE, true))
-        return;
-
-    SetCharacterBankTabCount(1);
-    SetCharacterBankTabSettings(0, ChatHandler(GetSession()).PGetParseString(LANG_BANK_TAB_NAME, 1), "", "", BagSlotFlags::None);
 }
 
 void Player::UpdateClassicPvPRank()
@@ -6908,9 +6887,11 @@ void Player::CheckAreaExplore()
         // Classic 1.60: AreaTable has no ContentTuningID, the area level is ExplorationLevel; every new area is announced ("Discovered",
         // sound), with 0 experience at max level or in areas without a level (sniffs of the official beta: level 6 area 55 XP, level 0 area 0)
         Optional<ContentTuningLevels> areaLevels = sDB2Manager.GetContentTuningData(areaEntry->ContentTuningID, m_playerData->CtrOptions->ConditionalFlags);
-        int16 explorationLevel = areaLevels ? std::min(std::max(int16(GetLevel()), areaLevels->MinLevel), areaLevels->MaxLevel) : int16(areaEntry->ExplorationLevel);
+        bool const explorationLevelFallback = sRuleset.Progression().ExplorationLevelWithoutContentTuning();
+        if (areaLevels || explorationLevelFallback)
         {
-            if (IsMaxLevel() || explorationLevel <= 0)
+            int16 explorationLevel = areaLevels ? std::min(std::max(int16(GetLevel()), areaLevels->MinLevel), areaLevels->MaxLevel) : int16(areaEntry->ExplorationLevel);
+            if (IsMaxLevel() || (explorationLevelFallback && explorationLevel <= 0))
             {
                 SendExplorationExperience(areaId, 0);
             }
@@ -7009,7 +6990,7 @@ void Player::UpdateIndoorsOutdoorsAuras()
         RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
 
     // Classic: walking indoors dismounts
-    if (sRuleset.Progression().IndoorsDismounts() && HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
+    if (HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
         RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
 
@@ -15529,6 +15510,7 @@ uint32 Player::GetGossipTextId(uint32 menuId, WorldObject* source)
 
     // Classic 1.60: a text whose conditions are met wins over an unconditioned one (vanilla content marks the
     // special case with conditions and leaves the default text without)
+    bool const conditionedTextWins = sRuleset.Progression().ConditionedGossipTextWins();
     bool conditionalText = false;
     for (GossipMenusContainer::const_iterator itr = menuBounds.first; itr != menuBounds.second; ++itr)
     {
@@ -15537,7 +15519,7 @@ uint32 Player::GetGossipTextId(uint32 menuId, WorldObject* source)
             continue;
 
         bool hasConditions = !itr->second.Conditions.IsEmpty();
-        if (conditionalText && !hasConditions)
+        if (conditionedTextWins && conditionalText && !hasConditions)
             continue;
 
         if (itr->second.Conditions.Meets(this, source))

@@ -1696,7 +1696,6 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
 
     // Classic 1.60: characters start without bank tabs, the first one (BankTab.db2 character tab 0) is bought for 0 at the banker like
     // on the official beta (sniff 70170: "Tab 1" created by the purchase). Granting it at login is not needed.
-    // pCurrChar->GrantClassicFreeBankTab();
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_ONLINE);
     stmt->setUInt64(0, pCurrChar->GetGUID().GetCounter());

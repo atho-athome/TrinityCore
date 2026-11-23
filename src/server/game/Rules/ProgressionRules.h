@@ -56,6 +56,9 @@ namespace Trinity::Rules
         virtual uint32 QuestXp(Player const& player, uint32 questLevel, uint32 xp, float xpMultiplier, int32 expansion) const = 0;
         /// true if a quest's reputation rewards skip the factions of the other side (hidden and at war by default)
         virtual bool QuestReputationSkipsOtherSide() const = 0;
+        /// true if an area without ContentTuning takes its exploration experience level from AreaTable ExplorationLevel (an area of
+        /// level 0 or less gives none); false: such areas give no exploration experience
+        virtual bool ExplorationLevelWithoutContentTuning() const = 0;
 
         // Levels and talents
 
@@ -93,8 +96,8 @@ namespace Trinity::Rules
         virtual double DurabilityLossPct(double percent, float auraMultiplier) const = 0;
         /// true if this dummy aura is a Soulstone that lets its owner resurrect himself (spell 3026)
         virtual bool IsSoulstoneAura(uint32 spellId) const = 0;
-        /// true if moving indoors dismounts a player
-        virtual bool IndoorsDismounts() const = 0;
+        /// breath timer under water in milliseconds, before SPELL_AURA_MOD_WATER_BREATHING
+        virtual int32 BreathTimerMs() const = 0;
 
         // PvP
 
@@ -142,6 +145,8 @@ namespace Trinity::Rules
         virtual bool FailedFishingCastLosesFish() const = 0;
         /// true if a bobber that times out ends the fishing channel
         virtual bool FishEscapeEndsFishing() const = 0;
+        /// true if a gossip text whose conditions are met wins over an unconditioned one of the same menu; false: the last matching text wins
+        virtual bool ConditionedGossipTextWins() const = 0;
 
         // World: mail, bank, groups and instances
 
@@ -158,8 +163,13 @@ namespace Trinity::Rules
         virtual bool RecentInstanceIgnoresResetSchedule() const = 0;
         /// true if an encounter in progress blocks entering a 5 player dungeon (raids are always blocked)
         virtual bool EncounterBlocksDungeonEntry() const = 0;
-        /// true if mounts are refused and dismounted indoors and in closed battleground start areas
+        /// true if mounts are refused indoors and in closed battleground start areas, and moving there dismounts
         virtual bool MountIndoorsRules() const = 0;
+        /// true if a trap without an owner triggers at its full template radius; false: at half of it (owned traps always use half)
+        virtual bool UnownedTrapUsesFullRadius() const = 0;
+        /// true if a chest (mining vein) can be looted minRestock..maxRestock times (template fields 4/5, Rate.Mining.Amount) before
+        /// it despawns
+        virtual bool ChestsOpenSeveralTimes() const = 0;
     };
 }
 

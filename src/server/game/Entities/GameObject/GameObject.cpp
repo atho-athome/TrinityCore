@@ -1538,10 +1538,9 @@ void GameObject::Update(uint32 diff)
 
                     // Type 0 despawns after being triggered, type 1 does not.
                     /// @todo This is activation radius. Casting radius must be selected from spell data.
-                    // Vanilla object data (VMaNGOS) reads the field as a radius: the Rookery Egg (175124) hatches a whelp
-                    // at 3 yards, not 1.5. Keep the halving for owned (player-summoned) traps, whose templates come from
-                    // the client data.
-                    float radius = GetOwner() ? goInfo->trap.radius / 2.f : goInfo->trap.radius;
+                    // this division seems to date back to when the field was called diameter, don't think it is still relevant.
+                    // Classic 1.60 keeps it only for owned (player-summoned) traps (see ProgressionRules::UnownedTrapUsesFullRadius).
+                    float radius = (GetOwner() || !sRuleset.Progression().UnownedTrapUsesFullRadius()) ? goInfo->trap.radius / 2.f : goInfo->trap.radius;
                     if (!radius)
                         break;
 
@@ -4057,6 +4056,9 @@ bool GameObject::IsMiningVein() const
 
 void GameObject::RollChestOpens()
 {
+    if (!sRuleset.Progression().ChestsOpenSeveralTimes())
+        return;
+
     GameObjectTemplate const* goInfo = GetGOInfo();
     m_goValue.Chest.MaxOpens = urand(goInfo->chest.minRestock, std::max(goInfo->chest.minRestock, goInfo->chest.maxRestock));
 
@@ -4070,7 +4072,7 @@ void GameObject::RollChestOpens()
 
 bool GameObject::TryReopenChest()
 {
-    if (GetGoType() != GAMEOBJECT_TYPE_CHEST || m_goValue.Chest.MaxOpens <= 1)
+    if (!sRuleset.Progression().ChestsOpenSeveralTimes() || GetGoType() != GAMEOBJECT_TYPE_CHEST || m_goValue.Chest.MaxOpens <= 1)
         return false;
 
     if (++m_goValue.Chest.Opens >= m_goValue.Chest.MaxOpens)

@@ -34,6 +34,7 @@ namespace Trinity::Rules
 
         uint32 QuestXp(Player const& player, uint32 questLevel, uint32 xp, float xpMultiplier, int32 expansion) const override;
         bool QuestReputationSkipsOtherSide() const override;
+        bool ExplorationLevelWithoutContentTuning() const override;
 
         uint32 LevelBaseHealth(PlayerLevelInfo const& info) const override;
         int32 FirstTalentLevel() const override;
@@ -51,7 +52,7 @@ namespace Trinity::Rules
 
         double DurabilityLossPct(double percent, float auraMultiplier) const override;
         bool IsSoulstoneAura(uint32 spellId) const override;
-        bool IndoorsDismounts() const override;
+        int32 BreathTimerMs() const override;
 
         bool HonorIsCurrency() const override;
         bool HasRenownPvPRank() const override;
@@ -72,6 +73,7 @@ namespace Trinity::Rules
         bool FishingPoolAlwaysCatches() const override;
         bool FailedFishingCastLosesFish() const override;
         bool FishEscapeEndsFishing() const override;
+        bool ConditionedGossipTextWins() const override;
 
         bool MailAttachmentsAlwaysDelayed() const override;
         bool BankTabsAfterFirstUnlockBagSlots() const override;
@@ -80,6 +82,8 @@ namespace Trinity::Rules
         bool RecentInstanceIgnoresResetSchedule() const override;
         bool EncounterBlocksDungeonEntry() const override;
         bool MountIndoorsRules() const override;
+        bool UnownedTrapUsesFullRadius() const override;
+        bool ChestsOpenSeveralTimes() const override;
     };
 }
 
