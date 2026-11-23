@@ -74,6 +74,7 @@ RealmID = 1
 #        Description: Comma-separated client builds that every realm also lists for and lets in, besides its own
 #                     realmlist.gamebuild. The in-game realm list and realm switch read it here, the login in
 #                     bnetserver.conf: keep the two lists the same. Each build also needs a row in auth.build_info.
+#                     A build of the other client variant (Classic or retail, by auth.build_info) is never let in.
 #        Example:     "70862,70888" (a realm on 70707 that 70862 and 70888 clients may also join)
 #        Default:     "" - (only the realm's own build)
 
@@ -3498,7 +3499,8 @@ Network.SkipBuildAuthKeyCheck = 0
 #        Description: Milliseconds to wait before SMSG_ENTER_ENCRYPTED_MODE on a new realm connection. The Forever launcher
 #                     patches the server key into the client's key store, which the client builds while logging in; the wait
 #                     lets the launcher finish first (otherwise the first realm entry can fail with reason 24, and the
-#                     launcher's auto-login always would). 0 sends it at once.
+#                     launcher's auto-login always would). 0 sends it at once. Classic client only (forever ruleset);
+#                     a retail client always gets it at once.
 #        Default:     1500
 
 Network.EnterEncryptedModeDelay = 1500
