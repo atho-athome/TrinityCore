@@ -831,10 +831,8 @@ class TC_GAME_API World
             std::variant<int32, float, bool> Value;
         };
 
-        std::vector<GameRule> const& GetGameRules() const
-        {
-            return _gameRules;
-        }
+        // the Classic client's rules (_gameRules) or upstream's retail rules, by the active client protocol
+        std::vector<GameRule> const& GetGameRules() const;
 
     protected:
         void _UpdateGameTime();
@@ -949,6 +947,7 @@ class TC_GAME_API World
         time_t _warnShutdownTime;
 
         std::vector<GameRule> _gameRules;
+        std::vector<GameRule> _retailGameRules;
 
         // War mode balancing
         void UpdateWarModeRewardValues();

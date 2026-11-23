@@ -3513,7 +3513,8 @@ void InstanceMap::UpdateInstanceLock(UpdateBossStateSaveDataEvent const& updateS
             }
 
             // the Classic raid info panel only refreshes from SMSG_INSTANCE_INFO
-            player->SendRaidInfo();
+            if (ClassicOpcodes::IsClassicClient())
+                player->SendRaidInfo();
         }
 
         CharacterDatabase.CommitTransaction(trans);

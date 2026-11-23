@@ -16,6 +16,7 @@
  */
 
 #include "CharmInfo.h"
+#include "ClassicOpcodes.h"
 #include "Creature.h"
 #include "CreatureRules.h"
 #include "Map.h"
@@ -253,6 +254,9 @@ void CharmInfo::SetPetNumber(uint32 petnumber, bool statwindow)
         _unit->SetPetNumberForClient(_petnumber);
     else
         _unit->SetPetNumberForClient(0);
+
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
 
     // Classic 1.60: official sends UnitData CreatureFamily on every pet that has a PetNumber (hunter pets, 18 of 18 in the
     // 11-18 sniff) and 0 on wild creatures. The client reads it to find the pet's family skill line, where the Beast Training
