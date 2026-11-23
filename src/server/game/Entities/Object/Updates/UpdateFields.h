@@ -469,6 +469,10 @@ struct UnitData : public IsUpdateFieldStructureTag, public HasChangesMask<233>
     void WriteCreate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Unit const* owner) const;
     void WriteUpdate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Unit const* owner) const;
     void WriteUpdate(Mask const& changesMask, ByteBuffer& data, Player const* receiver, Unit const* owner, bool ignoreNestedChangesMask) const;
+    // Retail (upstream e1503b056c layout, 230 bits): Classic-only bits 230..232 are never written
+    void WriteCreateRetail(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Unit const* owner) const;
+    void WriteUpdateRetail(Mask const& changesMask, ByteBuffer& data, Player const* receiver, Unit const* owner, bool ignoreNestedChangesMask) const;
+    static Mask GetRetailMask(Mask const& changesMask);
     static void AppendAllowedFieldsMaskForFlag(Mask& allowedMaskForTarget, EnumFlag<UpdateFieldFlag> fieldVisibilityFlags);
     static void FilterDisallowedFieldsMaskForFlag(Mask& changesMask, EnumFlag<UpdateFieldFlag> fieldVisibilityFlags);
     void ClearChangesMask();
@@ -674,6 +678,9 @@ struct PlayerData : public IsUpdateFieldStructureTag, public HasChangesMask<326>
     void WriteCreate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Player const* owner) const;
     void WriteUpdate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Player const* owner) const;
     void WriteUpdate(Mask const& changesMask, ByteBuffer& data, Player const* receiver, Player const* owner, bool ignoreNestedChangesMask) const;
+    // Retail (upstream e1503b056c layout)
+    void WriteCreateRetail(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Player const* owner) const;
+    void WriteUpdateRetail(Mask const& changesMask, ByteBuffer& data, Player const* receiver, Player const* owner, bool ignoreNestedChangesMask) const;
     static void AppendAllowedFieldsMaskForFlag(Mask& allowedMaskForTarget, EnumFlag<UpdateFieldFlag> fieldVisibilityFlags);
     static void FilterDisallowedFieldsMaskForFlag(Mask& changesMask, EnumFlag<UpdateFieldFlag> fieldVisibilityFlags);
     void ClearChangesMask();
@@ -1143,7 +1150,8 @@ struct WeeklySpellUse : public IsUpdateFieldStructureTag
 };
 
 // Classic 1.60 layout (official sniff 70291): no Specialization, the vanilla pet values instead (stable UI loyalty, happiness, experience)
-struct StablePetInfo : public IsUpdateFieldStructureTag, public HasChangesMask<13>
+// Retail writes upstream's 9-bit layout (Specialization at bit 8) from bits 0..7 and 13.
+struct StablePetInfo : public IsUpdateFieldStructureTag, public HasChangesMask<14>
 {
     UpdateField<uint32, 0, 1> PetSlot;                  // 0 = current pet, 1.. = stable slots
     UpdateField<uint32, 0, 2> PetNumber;
@@ -1157,10 +1165,15 @@ struct StablePetInfo : public IsUpdateFieldStructureTag, public HasChangesMask<1
     UpdateField<uint32, 0, 10> Happiness;
     UpdateField<uint32, 0, 11> Experience;
     UpdateField<uint32, 0, 12> NextLevelExperience;
+    UpdateField<uint32, 0, 13> Specialization;          // retail only (upstream bit 8)
 
     using OwnerObject = Player;
+    using RetailMask = UpdateMask<9>;
     void WriteCreate(ByteBuffer& data, Player const* receiver, Player const* owner) const;
     void WriteUpdate(bool ignoreChangesMask, ByteBuffer& data, Player const* receiver, Player const* owner) const;
+    void WriteCreateRetail(ByteBuffer& data, Player const* receiver, Player const* owner) const;
+    void WriteUpdateRetail(bool ignoreChangesMask, ByteBuffer& data, Player const* receiver, Player const* owner) const;
+    static RetailMask GetRetailMask(Mask const& changesMask);
     void ClearChangesMask();
 };
 
@@ -1500,9 +1513,16 @@ struct ActivePlayerData : public IsUpdateFieldStructureTag, public HasChangesMas
     UpdateField<uint8, 134, 401> NumStableSlots;            // Classic 1.60 only (client bit 159): stable slots bought at a stable master
 
     using OwnerObject = Player;
+    // Retail (upstream e1503b056c layout): 398 bits, 105 InvSlots (no bank bag slots 69..71, later slots -3), no NumStableSlots
+    using RetailMask = UpdateMask<398>;
+    static constexpr uint32 RetailInvSlotCount = 105;
+    static constexpr uint32 RetailInvSlotIndex(uint32 retailSlot) { return retailSlot < 69 ? retailSlot : retailSlot + 3; }
     void WriteCreate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Player const* owner) const;
     void WriteUpdate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Player const* owner) const;
     void WriteUpdate(Mask const& changesMask, ByteBuffer& data, Player const* receiver, Player const* owner, bool ignoreNestedChangesMask) const;
+    void WriteCreateRetail(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, Player const* owner) const;
+    void WriteUpdateRetail(RetailMask const& changesMask, ByteBuffer& data, Player const* receiver, Player const* owner, bool ignoreNestedChangesMask) const;
+    static RetailMask GetRetailMask(Mask const& changesMask);
     void ClearChangesMask();
 };
 
@@ -1562,6 +1582,7 @@ struct GameObjectData : public IsUpdateFieldStructureTag, public HasChangesMask<
     void WriteCreate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, GameObject const* owner) const;
     void WriteUpdate(EnumFlag<UpdateFieldFlag> fieldVisibilityFlags, ByteBuffer& data, Player const* receiver, GameObject const* owner) const;
     void WriteUpdate(Mask const& changesMask, ByteBuffer& data, Player const* receiver, GameObject const* owner, bool ignoreNestedChangesMask) const;
+    void WriteUpdateRetail(Mask const& changesMask, ByteBuffer& data, Player const* receiver, GameObject const* owner, bool ignoreNestedChangesMask) const;     // upstream e1503b056c layout
     void ClearChangesMask();
 };
 
