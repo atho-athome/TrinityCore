@@ -16,7 +16,6 @@
  */
 
 #include "SpellAuraEffects.h"
-#include "ClassicRounding.h"
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
 #include "Battleground.h"
@@ -39,10 +38,12 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellHistory.h"
 #include "SpellMgr.h"
+#include "SpellRules.h"
 #include "SpellScript.h"
 #include "ThreatManager.h"
 #include "Unit.h"
@@ -896,7 +897,10 @@ Optional<SpellEffectValue> AuraEffect::CalculateEstimatedAmount(Unit const* cast
     switch (spellEffectInfo.ApplyAuraName)
     {
         case SPELL_AURA_PERIODIC_DAMAGE:
-            // with its fraction: the client shows a 5.97 tick as 6, and the ticks deal that on average (_periodicDamageRemainder)
+            // SpellRules::KeepsFractions: with its fraction: the client shows a 5.97 tick as 6, and the ticks deal that on average
+            // (_periodicDamageRemainder)
+            if (!sRuleset.Spells().KeepsFractions())
+                return caster->SpellDamageBonusDone(target, spellInfo, amount, DOT, spellEffectInfo, stackAmountForBonuses, nullptr, aurEff);
             return caster->SpellDamageBonusDoneExact(target, spellInfo, float(amount), DOT, spellEffectInfo, stackAmountForBonuses, nullptr, aurEff);
         case SPELL_AURA_PERIODIC_LEECH:
             return caster->SpellDamageBonusDone(target, spellInfo, amount, DOT, spellEffectInfo, stackAmountForBonuses, nullptr, aurEff);
@@ -5907,16 +5911,28 @@ void AuraEffect::HandlePeriodicDamageAurasTick(Unit* target, Unit* caster) const
     {
         case SPELL_AURA_PERIODIC_DAMAGE:
         {
-            // The amount keeps its fraction (unless a script set a value) and so does the caster's bonus; the whole points are dealt
-            // now and the rest is carried to the next tick.
-            float exact = damage == damageBeforeHook ? float(std::max(GetAmount(), SpellEffectValue(0))) : float(damage);
-            if (caster)
-                exact = caster->SpellDamageBonusDoneExact(target, GetSpellInfo(), exact, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
-            // Classic 1.60: "Deals $s2 times as much damage to Aquatic enemies" (Rot; spell_versus_bonus, ClassicVersusBonus.h)
-            exact *= sSpellMgr->GetClassicVersusFactor(GetId(), ClassicVersusBonus::Kind::Damage, target);
-            exact += _periodicDamageRemainder;
-            damage = uint32(std::max(exact, 0.0f));
-            _periodicDamageRemainder = std::max(exact, 0.0f) - float(damage);
+            if (sRuleset.Spells().KeepsFractions())
+            {
+                // The amount keeps its fraction (unless a script set a value) and so does the caster's bonus; the whole points are dealt
+                // now and the rest is carried to the next tick.
+                float exact = damage == damageBeforeHook ? float(std::max(GetAmount(), SpellEffectValue(0))) : float(damage);
+                if (caster)
+                    exact = caster->SpellDamageBonusDoneExact(target, GetSpellInfo(), exact, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
+                // Classic 1.60: "Deals $s2 times as much damage to Aquatic enemies" (Rot; spell_versus_bonus, ClassicVersusBonus.h)
+                exact *= sSpellMgr->GetClassicVersusFactor(GetId(), ClassicVersusBonus::Kind::Damage, target);
+                exact += _periodicDamageRemainder;
+                damage = uint32(std::max(exact, 0.0f));
+                _periodicDamageRemainder = std::max(exact, 0.0f) - float(damage);
+            }
+            else
+            {
+                if (caster)
+                    damage = caster->SpellDamageBonusDone(target, GetSpellInfo(), damage, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
+                // spell_versus_bonus data (1 without a row)
+                float const versus = sSpellMgr->GetClassicVersusFactor(GetId(), ClassicVersusBonus::Kind::Damage, target);
+                if (versus != 1.0f)
+                    damage = uint32(damage * versus);
+            }
             damage = target->SpellDamageBonusTaken(caster, GetSpellInfo(), damage, DOT);
 
             if (GetSpellInfo()->SpellFamilyName == SPELLFAMILY_GENERIC)
@@ -6035,7 +6051,7 @@ void AuraEffect::HandlePeriodicHealthLeechAuraTick(Unit* target, Unit* caster) c
     uint32 stackAmountForBonuses = !GetSpellEffectInfo().EffectAttributes.HasFlag(SpellEffectAttributes::SuppressPointsStacking) ? GetBase()->GetStackAmount() : 1;
 
     // ignore negative values (can be result apply spellmods to aura damage
-    uint32 damage = ClassicRounding::RoundByFraction(GetAmount(), rand_norm());   // Classic 1.60: each tick rounds by its fraction (EV-0095)
+    uint32 damage = sRuleset.Spells().RoundAmount(GetAmount());   // SpellRules: by its fraction (forever) or truncated (retail)
 
     if (caster)
         damage = caster->SpellDamageBonusDone(target, GetSpellInfo(), damage, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
@@ -6163,7 +6179,7 @@ void AuraEffect::HandlePeriodicHealAurasTick(Unit* target, Unit* caster) const
     uint32 stackAmountForBonuses = !GetSpellEffectInfo().EffectAttributes.HasFlag(SpellEffectAttributes::SuppressPointsStacking) ? GetBase()->GetStackAmount() : 1;
 
     // ignore negative values (can be result apply spellmods to aura damage
-    uint32 damage = ClassicRounding::RoundByFraction(GetAmount(), rand_norm());   // Classic 1.60: each tick rounds by its fraction (EV-0095)
+    uint32 damage = sRuleset.Spells().RoundAmount(GetAmount());   // SpellRules: by its fraction (forever) or truncated (retail)
 
     if (GetAuraType() == SPELL_AURA_OBS_MOD_HEALTH)
         damage = uint32(target->CountPctFromMaxHealth(damage));

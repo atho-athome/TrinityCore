@@ -67,17 +67,18 @@
 #include "QuestMgr.h"
 #include "ReputationMgr.h"
 #include "RestMgr.h"
+#include "Ruleset.h"
 #include "SceneObject.h"
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
 #include "SkillExtraItems.h"
 #include "SocialMgr.h"
-#include "ClassicRounding.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
+#include "SpellRules.h"
 #include "TalentPackets.h"
 #include "TemporarySummon.h"
 #include "Totem.h"
@@ -575,7 +576,7 @@ void Spell::EffectSchoolDMG()
             int32 bonus = unitCaster->SpellDamageBonusDone(unitTarget, m_spellInfo, damage, SPELL_DIRECT_DAMAGE, *effectInfo, 1, this);
             // Classic 1.60: "Deals $s2 times as much damage to Plants" (spell_versus_bonus, ClassicVersusBonus.h)
             float const versus = sSpellMgr->GetClassicVersusFactor(m_spellInfo->Id, ClassicVersusBonus::Kind::Damage, unitTarget);
-            damage = ClassicRounding::RoundByFraction(bonus * (1.0 + variance) * versus, rand_norm());
+            damage = sRuleset.Spells().VariedAmount(bonus, variance, versus);
             damage = unitTarget->SpellDamageBonusTaken(unitCaster, m_spellInfo, damage, SPELL_DIRECT_DAMAGE);
         }
 
@@ -1181,7 +1182,7 @@ void Spell::EffectPowerDrain()
     if (unitCaster)
     {
         int32 bonus = unitCaster->SpellDamageBonusDone(unitTarget, m_spellInfo, drainAmount, SPELL_DIRECT_DAMAGE, *effectInfo, 1, this);
-        drainAmount = ClassicRounding::RoundByFraction(bonus * (1.0 + variance), rand_norm());
+        drainAmount = sRuleset.Spells().VariedAmount(bonus, variance);
         drainAmount = unitTarget->SpellDamageBonusTaken(unitCaster, m_spellInfo, drainAmount, SPELL_DIRECT_DAMAGE);
     }
 
@@ -1299,7 +1300,7 @@ void Spell::EffectHeal()
     else
     {
         int32 bonus = unitCaster->SpellHealingBonusDone(unitTarget, m_spellInfo, addhealth, HEAL, *effectInfo, 1, this);
-        addhealth = ClassicRounding::RoundByFraction(bonus * (1.0 + variance), rand_norm());
+        addhealth = sRuleset.Spells().VariedAmount(bonus, variance);
     }
 
     addhealth = unitTarget->SpellHealingBonusTaken(unitCaster, m_spellInfo, addhealth, HEAL);
@@ -1342,7 +1343,7 @@ void Spell::EffectHealMechanical()
     if (unitCaster)
         heal = unitCaster->SpellHealingBonusDone(unitTarget, m_spellInfo, heal, HEAL, *effectInfo, 1, this);
 
-    heal = ClassicRounding::RoundByFraction(heal * (1.0 + variance), rand_norm());
+    heal = sRuleset.Spells().VariedAmount(heal, variance);
     if (unitCaster)
         heal = unitTarget->SpellHealingBonusTaken(unitCaster, m_spellInfo, heal, HEAL);
 
@@ -1363,7 +1364,7 @@ void Spell::EffectHealthLeech()
     if (unitCaster)
         bonus = unitCaster->SpellDamageBonusDone(unitTarget, m_spellInfo, damage, SPELL_DIRECT_DAMAGE, *effectInfo, 1, this);
 
-    damage = ClassicRounding::RoundByFraction(bonus * (1.0 + variance), rand_norm());
+    damage = sRuleset.Spells().VariedAmount(bonus, variance);
 
     if (unitCaster)
         damage = unitTarget->SpellDamageBonusTaken(unitCaster, m_spellInfo, damage, SPELL_DIRECT_DAMAGE);

@@ -33,10 +33,11 @@
 #include "Pet.h"
 #include "Player.h"
 #include "Random.h"
-#include "ClassicRounding.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellMgr.h"
+#include "SpellRules.h"
 #include "TraitMgr.h"
 #include "Vehicle.h"
 #include "World.h"
@@ -688,13 +689,16 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
 
     switch (Effect)
     {
-        // Classic 1.60 (WoW Forever): a hit's or heal's amount rounds up with a chance equal to its fraction (ClassicRounding.h, EV-0095)
+        // SpellRules::KeepsFractions: a hit's or heal's amount rounds by its fraction (RoundAmount)
         case SPELL_EFFECT_SCHOOL_DAMAGE:
         case SPELL_EFFECT_HEALTH_LEECH:
         case SPELL_EFFECT_HEAL:
         case SPELL_EFFECT_HEAL_MECHANICAL:
-            // a negative amount (a script's or row's deliberate one) keeps its sign: RoundByFraction answers 0 for anything below 1
-            value = value < 0.0 ? std::round(value) : ClassicRounding::RoundByFraction(value, rand_norm());
+            // a negative amount (a script's or row's deliberate one) keeps its sign: RoundAmount answers 0 for anything not above 0
+            if (sRuleset.Spells().KeepsFractions() && !(value < 0.0))
+                value = sRuleset.Spells().RoundAmount(value);
+            else
+                value = std::round(value);
             break;
         case SPELL_EFFECT_ENVIRONMENTAL_DAMAGE:
         case SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL:
@@ -719,11 +723,12 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
         case SPELL_EFFECT_APPLY_AREA_AURA_SUMMONS:
             switch (ApplyAuraName)
             {
-                // Classic 1.60 (WoW Forever): a tick's amount keeps its fraction; each tick rounds it by the fraction
-                // (AuraEffect::HandlePeriodic*Tick, ClassicRounding.h, EV-0095)
+                // SpellRules::KeepsFractions: a tick's amount keeps its fraction; each tick rounds it (AuraEffect::HandlePeriodic*Tick)
                 case SPELL_AURA_PERIODIC_DAMAGE:
                 case SPELL_AURA_PERIODIC_HEAL:
                 case SPELL_AURA_PERIODIC_LEECH:
+                    if (!sRuleset.Spells().KeepsFractions())
+                        value = std::round(value);
                     break;
                 case SPELL_AURA_PERIODIC_HEALTH_FUNNEL:
                 case SPELL_AURA_PERIODIC_WEAPON_PERCENT_DAMAGE:

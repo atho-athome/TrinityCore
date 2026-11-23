@@ -18,9 +18,12 @@
 #include "Ruleset.h"
 #include "CombatRules.h"
 #include "ForeverCombatRules.h"
+#include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
 #include "RetailCombatRules.h"
+#include "RetailSpellRules.h"
 #include "RetailStatRules.h"
+#include "SpellRules.h"
 #include "StatRules.h"
 #include <algorithm>
 #include <cctype>
@@ -28,8 +31,8 @@
 
 namespace Trinity::Rules
 {
-    Ruleset::Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats)
-        : _name(std::move(name)), _combat(std::move(combat)), _stats(std::move(stats))
+    Ruleset::Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells)
+        : _name(std::move(name)), _combat(std::move(combat)), _stats(std::move(stats)), _spells(std::move(spells))
     {
     }
 
@@ -39,12 +42,12 @@ namespace Trinity::Rules
     {
         std::unique_ptr<Ruleset> MakeForever()
         {
-            return std::make_unique<Ruleset>(std::string(ForeverRulesetName), std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>());
+            return std::make_unique<Ruleset>(std::string(ForeverRulesetName), std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<ForeverSpellRules>());
         }
 
         std::unique_ptr<Ruleset> MakeRetail()
         {
-            return std::make_unique<Ruleset>(std::string(RetailRulesetName), std::make_unique<RetailCombatRules>(), std::make_unique<RetailStatRules>());
+            return std::make_unique<Ruleset>(std::string(RetailRulesetName), std::make_unique<RetailCombatRules>(), std::make_unique<RetailStatRules>(), std::make_unique<RetailSpellRules>());
         }
 
         std::map<std::string, RulesetFactory, std::less<>>& Factories()

@@ -79,9 +79,9 @@
 #include "QuestDef.h"
 #include "RecentAllies.h"
 #include "Ruleset.h"
+#include "SpellRules.h"
 #include "Spell.h"
 #include "ScheduledChangeAI.h"
-#include "ClassicRounding.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
@@ -7105,28 +7105,10 @@ void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damag
     SendEnergizeSpellLog(victim, spellInfo->Id, gain, overEnergize, powerType);
 }
 
-// Classic 1.60: the VMaNGOS spell power / healing power factor of a legacy spell effect, when the vanilla table has one (classic_spell_value.bonus_coeff)
-static ClassicSpellValue::Value const* ClassicCoefficientRow(SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo)
-{
-    uint32 const valueSpellId = sSpellMgr->GetClassicValueSpellId(spellInfo->Id);   // a Forever copy takes the legacy spell's row
-    if (!ClassicSpellValue::AppliesToSpell(valueSpellId))
-        return nullptr;
-    return sSpellMgr->GetClassicSpellValue(valueSpellId, uint32(effectInfo.EffectIndex));
-}
-
-// Classic 1.60: the spell power / healing power factor of an effect with the vanilla level penalty in. A vanilla table row is
-// already penalised and is taken as it is; the client's coefficient is the unpenalized one and gets 1 - (20 - spell level) * 3.75%
-// below level 20 (Fireball rank 1: 0.429 x 0.2875 = 0.123). See ClassicSpellValue::BonusCoefficientWithLevelPenalty.
-static float ClassicBonusCoefficient(SpellInfo const* spellProto, SpellEffectInfo const& spellEffectInfo)
-{
-    return ClassicSpellValue::BonusCoefficientWithLevelPenalty(ClassicCoefficientRow(spellProto, spellEffectInfo), spellEffectInfo.BonusCoefficient, int32(spellProto->SpellLevel));
-}
-
 int32 Unit::SpellDamageBonusDone(Unit* victim, SpellInfo const* spellProto, int32 pdamage, DamageEffectType damagetype, SpellEffectInfo const& spellEffectInfo, uint32 stack /*= 1*/, Spell* spell /*= nullptr*/, AuraEffect const* aurEff /*= nullptr*/) const
 {
-    // Classic 1.60: a hit's amount rounds up with a chance equal to its fraction (ClassicRounding.h, EV-0095); a periodic damage tick
-    // calls the exact form and carries its fraction instead (AuraEffect::HandlePeriodicDamageAurasTick), which averages the same.
-    return ClassicRounding::RoundByFraction(SpellDamageBonusDoneExact(victim, spellProto, float(pdamage), damagetype, spellEffectInfo, stack, spell, aurEff), rand_norm());
+    // a periodic damage tick calls the exact form and carries its fraction instead (AuraEffect::HandlePeriodicDamageAurasTick)
+    return sRuleset.Spells().RoundAmount(SpellDamageBonusDoneExact(victim, spellProto, float(pdamage), damagetype, spellEffectInfo, stack, spell, aurEff));
 }
 
 float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto, float pdamage, DamageEffectType damagetype, SpellEffectInfo const& spellEffectInfo, uint32 stack /*= 1*/, Spell* spell /*= nullptr*/, AuraEffect const* aurEff /*= nullptr*/) const
@@ -7134,8 +7116,13 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
     if (!spellProto || !victim)
         return pdamage;
 
-    // The fractions are kept to the end: a periodic tick carries what it could not deal to its next tick (AuraEffect), so a
-    // 5.33 bleed with +12% from a talent deals 18 over three ticks instead of 15 (Rend, Improved Rend, arrathem 2026-11-15).
+    Trinity::Rules::SpellRules const& spellRules = sRuleset.Spells();
+
+    // With KeepsFractions the fractions are kept to the end: a periodic tick carries what it could not deal to its next tick (AuraEffect),
+    // so a 5.33 bleed with +12% from a talent deals 18 over three ticks instead of 15 (Rend, Improved Rend, arrathem 2026-11-15).
+    // Otherwise each bonus is truncated as it is added, as upstream's int32 arithmetic did.
+    bool const keepsFractions = spellRules.KeepsFractions();
+    auto whole = [keepsFractions](float value) { return keepsFractions ? value : float(int32(value)); };
     float DoneTotal = 0.0f;
     float DoneTotalMod = 1.0f;
 
@@ -7174,10 +7161,13 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
 
     // Done fixed damage bonus auras
     int32 DoneAdvertisedBenefit  = SpellBaseDamageBonusDone(spellProto->GetSchoolMask());
-    // Classic 1.60 (WoW Forever): the victim's SPELL_AURA_MOD_DAMAGE_TAKEN (Judgement of the Crusader, Amplify / Dampen Magic) adds at the
-    // spell's coefficient after the done multipliers, which do not scale it (Seal of Fury, Judgement of Fury and Consecration's marked tick;
-    // wowsims/forever, MIT, docs/evidence EV-0143). Retail folded it into the spell power before them.
-    int32 const takenBenefit = victim->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_DAMAGE_TAKEN, spellProto->GetSchoolMask());
+    // the victim's SPELL_AURA_MOD_DAMAGE_TAKEN (Amplify / Dampen Magic, Judgement of the Crusader): after the done multipliers, or in the spell power
+    int32 takenBenefit = victim->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_DAMAGE_TAKEN, spellProto->GetSchoolMask());
+    if (!spellRules.DamageTakenBonusAfterDoneMods())
+    {
+        DoneAdvertisedBenefit += takenBenefit;
+        takenBenefit = 0;
+    }
     // Classic 1.60 item stats: spell damage versus a creature type. WoW Forever: Seal of Fury's hit and Judgement of Fury take none of it
     // (Courier's Clasp +10 against Humanoids: Seal of Fury fit +10 on 0 of 437 hits, Consecration's marked tick on 266 of 266; EV-0143)
     if (Player const* thisPlayer = ToPlayer())
@@ -7221,14 +7211,14 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
         }();
         float attackPowerBonus = float(victim->GetTotalAuraModifier(attType != RANGED_ATTACK ? SPELL_AURA_MELEE_ATTACK_POWER_ATTACKER_BONUS : SPELL_AURA_RANGED_ATTACK_POWER_ATTACKER_BONUS));
         attackPowerBonus += GetTotalAttackPowerValue(attType);
-        DoneTotal += float(stack) * attackPowerCoeff * attackPowerBonus;
+        DoneTotal += whole(float(stack) * attackPowerCoeff * attackPowerBonus);
     }
 
     // Default calculation
     float takenTotal = 0.0f;
     if (DoneAdvertisedBenefit || takenBenefit)
     {
-        float coeff = ClassicBonusCoefficient(spellProto, spellEffectInfo);
+        float coeff = spellRules.BonusCoefficient(spellProto, spellEffectInfo);
         if (Player* modOwner = GetSpellModOwner())
         {
             coeff *= 100.0f;
@@ -7236,7 +7226,7 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
             coeff /= 100.0f;
         }
 
-        DoneTotal += float(DoneAdvertisedBenefit) * coeff * float(stack);
+        DoneTotal += whole(float(DoneAdvertisedBenefit) * coeff * float(stack));
         takenTotal = float(takenBenefit) * coeff * float(stack);
     }
 
@@ -7437,7 +7427,7 @@ int32 Unit::SpellDamageBonusTaken(Unit* caster, SpellInfo const* spellProto, int
     }
 
     float tmpDamage = pdamage * TakenTotalMod;
-    return ClassicRounding::RoundByFraction(tmpDamage, rand_norm());   // Classic 1.60: EV-0095
+    return sRuleset.Spells().RoundAmount(tmpDamage);
 }
 
 int32 Unit::SpellBaseDamageBonusDone(SpellSchoolMask schoolMask) const
@@ -7457,14 +7447,14 @@ int32 Unit::SpellBaseDamageBonusDone(SpellSchoolMask schoolMask) const
         // Base value
         DoneAdvertisedBenefit += thisPlayer->GetBaseSpellPowerBonus();
 
+        DoneAdvertisedBenefit += sRuleset.Spells().SpellPowerFromIntellect(*thisPlayer);
+
         // Classic 1.60 item stats: damage done of one school
         DoneAdvertisedBenefit += thisPlayer->GetClassicSpellDamageDone(schoolMask);
 
         // Classic 1.60 item stats: damage done by all magical spells (ITEM_MOD_SPELL_DAMAGE_DONE), not by physical ones
         if (schoolMask & SPELL_SCHOOL_MASK_MAGIC)
             DoneAdvertisedBenefit += thisPlayer->GetClassicSpellDamageDoneBonus();
-
-        // Classic 1.60: intellect gives mana (StatRules::ManaFromIntellect), no spell power (retail: 1 per point)
 
         // Damage bonus from stats
         AuraEffectList const& mDamageDoneOfStatPercent = GetAuraEffectsByType(SPELL_AURA_MOD_SPELL_DAMAGE_OF_STAT_PERCENT);
@@ -7589,8 +7579,8 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
                         break;
                 }
 
-                // Classic 1.60: no spell crit suppression by target level (vanilla GetSpellCritChance has none); level only
-                // matters through the spell hit table
+                // Spell crit suppression
+                crit_chance -= sRuleset.Spells().SpellCritSuppression(*this, *caster);
             }
             break;
         }
@@ -7641,8 +7631,7 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
 /*static*/ uint32 Unit::SpellCriticalDamageBonus(Unit const* caster, SpellInfo const* spellProto, uint32 damage, Unit* victim)
 {
     // Calculate critical bonus
-    // Classic 1.60 (vanilla): spell crits do 150% damage (retail 200%); talents such as Ice Shards or Ruin add to the 50% bonus below
-    int32 crit_bonus = damage + damage / 2;
+    int32 crit_bonus = sRuleset.Spells().SpellCritDamage(damage);
     float crit_mod = 0.0f;
 
     if (caster)
@@ -7672,8 +7661,7 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
 /*static*/ uint32 Unit::SpellCriticalHealingBonus(Unit const* caster, SpellInfo const* spellProto, uint32 damage, Unit* /*victim*/)
 {
     // Calculate critical bonus
-    // Classic 1.60 (vanilla): heal crits heal for 150% (retail 200%); talents add to the 50% bonus
-    int32 crit_bonus = damage / 2;
+    int32 crit_bonus = sRuleset.Spells().SpellCritHealingBonus(damage);
 
     // adds additional damage to critBonus (from talents)
     if (caster)
@@ -7700,7 +7688,8 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
         return healamount;
 
     int32 DoneTotal = 0;
-    float DoneFraction = 0.0f;  // Classic 1.60: the fractions of the power bonuses, kept to the end (ClassicRounding.h, EV-0095)
+    float DoneFraction = 0.0f;  // SpellRules::KeepsFractions: the fractions of the power bonuses, kept to the end
+    bool const keepsFractions = sRuleset.Spells().KeepsFractions();
     float DoneTotalMod = SpellHealingPctDone(victim, spellProto);
 
     // done scripted mod (take it from owner)
@@ -7756,13 +7745,14 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
         attackPowerBonus += GetTotalAttackPowerValue(attType);
         float const attackPowerDone = stack * attackPowerCoeff * attackPowerBonus;
         DoneTotal += int32(attackPowerDone);
-        DoneFraction += attackPowerDone - float(int32(attackPowerDone));
+        if (keepsFractions)
+            DoneFraction += attackPowerDone - float(int32(attackPowerDone));
     }
 
     // Default calculation
     if (DoneAdvertisedBenefit)
     {
-        float coeff = ClassicBonusCoefficient(spellProto, spellEffectInfo);
+        float coeff = sRuleset.Spells().BonusCoefficient(spellProto, spellEffectInfo);
         if (Player* modOwner = GetSpellModOwner())
         {
             coeff *= 100.0f;
@@ -7772,7 +7762,8 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
 
         float const spellPowerDone = DoneAdvertisedBenefit * coeff * stack;
         DoneTotal += int32(spellPowerDone);
-        DoneFraction += spellPowerDone - float(int32(spellPowerDone));
+        if (keepsFractions)
+            DoneFraction += spellPowerDone - float(int32(spellPowerDone));
     }
 
     for (SpellEffectInfo const& otherSpellEffect : spellProto->GetEffects())
@@ -7802,7 +7793,7 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
     if (Player* modOwner = GetSpellModOwner())
         modOwner->ApplySpellMod(spellProto, damagetype == DOT ? SpellModOp::PeriodicHealingAndDamage : SpellModOp::HealingAndDamage, heal);
 
-    return ClassicRounding::RoundByFraction(heal, rand_norm());   // Classic 1.60: EV-0095
+    return sRuleset.Spells().RoundAmount(heal);
 }
 
 float Unit::SpellHealingPctDone(Unit* victim, SpellInfo const* spellProto) const
@@ -7949,7 +7940,7 @@ int32 Unit::SpellHealingBonusTaken(Unit* caster, SpellInfo const* spellProto, in
     }
 
     float heal = healamount * TakenTotalMod;
-    return ClassicRounding::RoundByFraction(heal, rand_norm());   // Classic 1.60: EV-0095
+    return sRuleset.Spells().RoundAmount(heal);
 }
 
 int32 Unit::SpellBaseHealingBonusDone(SpellSchoolMask schoolMask) const
@@ -7974,10 +7965,10 @@ int32 Unit::SpellBaseHealingBonusDone(SpellSchoolMask schoolMask) const
         // Base value
         advertisedBenefit += ToPlayer()->GetBaseSpellPowerBonus();
 
+        advertisedBenefit += sRuleset.Spells().HealingPowerFromIntellect(*ToPlayer());
+
         // Classic 1.60 item stats: healing done (ITEM_MOD_SPELL_HEALING_DONE)
         advertisedBenefit += ToPlayer()->GetClassicSpellHealingDoneBonus();
-
-        // Classic 1.60: intellect gives mana (StatRules::ManaFromIntellect), no healing power (retail: 1 per point)
 
         // Healing bonus from stats
         AuraEffectList const& mHealingDoneOfStatPercent = GetAuraEffectsByType(SPELL_AURA_MOD_SPELL_HEALING_OF_STAT_PERCENT);
@@ -7993,9 +7984,8 @@ int32 Unit::SpellBaseHealingBonusDone(SpellSchoolMask schoolMask) const
 
 int32 Unit::SpellBaseAbsorbBonusDone(SpellSchoolMask schoolMask) const
 {
-    // Classic 1.60 (vanilla, VMaNGOS Aura::HandleSchoolAbsorb): a holy shield (Power Word: Shield) grows with healing power, the mage and
-    // warlock wards (Fire Ward, Frost Ward, Shadow Ward) with spell damage of their school.
-    if (schoolMask & SPELL_SCHOOL_MASK_HOLY)
+    // forever: only a holy shield grows with healing power, the mage and warlock wards with spell damage (ForeverSpellRules)
+    if (sRuleset.Spells().AbsorbScalesWithHealing(schoolMask))
         return SpellBaseHealingBonusDone(schoolMask);
     return SpellBaseDamageBonusDone(schoolMask);
 }
@@ -8046,7 +8036,7 @@ int32 Unit::SpellAbsorbBonusDone(Unit* victim, SpellInfo const* spellProto, int3
 
     if (doneAdvertisedBenefit)
     {
-        float coeff = ClassicBonusCoefficient(spellProto, spellEffectInfo);
+        float coeff = sRuleset.Spells().BonusCoefficient(spellProto, spellEffectInfo);
 
         if (Player* modOwner = GetSpellModOwner())
         {
