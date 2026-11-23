@@ -47,6 +47,7 @@
 #include "SpellMgr.h"
 #include "SpellRules.h"
 #include "SpellScript.h"
+#include "StatRules.h"
 #include "ThreatManager.h"
 #include "Unit.h"
 #include "Util.h"
@@ -1322,7 +1323,7 @@ void AuraEffect::Update(uint32 diff, Unit* caster)
 float AuraEffect::GetCritChanceFor(Unit const* caster, Unit const* target) const
 {
     // a tick that cannot crit must not gain a chance from the target's side either (SpellCritChanceTaken adds those)
-    if (!GetBase()->CanPeriodicTickCrit())
+    if (sRuleset.SpellMechanics().UncrittableTicksIgnoreCritTaken() && !GetBase()->CanPeriodicTickCrit())
         return 0.0f;
 
     return target->SpellCritChanceTaken(caster, nullptr, this, GetSpellInfo()->GetSchoolMask(), CalcPeriodicCritChance(caster), GetSpellInfo()->GetAttackType());
@@ -4926,6 +4927,10 @@ void AuraEffect::HandleAuraModAttackPowerPercent(AuraApplication const* aurApp, 
 void AuraEffect::HandleModAttackPowerOfStatPercent(AuraApplication const* aurApp, uint8 mode, bool /*apply*/) const
 {
     if (!(mode & (AURA_EFFECT_HANDLE_CHANGE_AMOUNT_MASK | AURA_EFFECT_HANDLE_STAT)))
+        return;
+
+    // upstream: HandleNULL
+    if (!sRuleset.Stats().AttackPowerFromStatAuras())
         return;
 
     Unit* target = aurApp->GetTarget();

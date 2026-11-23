@@ -17,7 +17,9 @@
 
 #include "CharmInfo.h"
 #include "Creature.h"
+#include "CreatureRules.h"
 #include "Map.h"
+#include "Ruleset.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "StringConvert.h"
@@ -44,6 +46,15 @@ void CharmInfo::RestoreState()
 {
     if (Creature* creature = _unit->ToCreature())
         creature->SetReactState(_oldReactState);
+}
+
+bool CharmInfo::HasStayCommand() const
+{
+    // forever: Move To holds the pet at its new spot like Stay; upstream: only Stay
+    if (!sRuleset.Creatures().PetMoveToActsAsStay())
+        return _CommandState == COMMAND_STAY;
+
+    return IsPetStayCommand(_CommandState);
 }
 
 void CharmInfo::InitPetActionBar()

@@ -20,6 +20,7 @@
 #include "ChatTextBuilder.h"
 #include "Containers.h"
 #include "Creature.h"
+#include "CreatureRules.h"
 #include "CreatureTextMgr.h"
 #include "CreatureTextMgrImpl.h"
 #include "DB2Stores.h"
@@ -41,6 +42,7 @@
 #include "PathGenerator.h"
 #include "PhasingHandler.h"
 #include "Random.h"
+#include "Ruleset.h"
 #include "ScriptActions.h"
 #include "SmartAI.h"
 #include "SpellMgr.h"
@@ -2604,7 +2606,7 @@ void SmartScript::ProcessAction(SmartScriptHolder& e, Unit* unit, uint32 var0, u
                         // Threat? 984, The Fargodeep Mine 62) must also fill the quest's catch-all area trigger objective
                         // (ObjectID -1), the same way WorldSession::HandleAreaTriggerOpcode does for a client trigger;
                         // otherwise the quest is explored but its objective stays open and it can never be turned in.
-                        if (quest->HasFlag(QUEST_FLAGS_COMPLETION_AREA_TRIGGER))
+                        if (quest->HasFlag(QUEST_FLAGS_COMPLETION_AREA_TRIGGER) && sRuleset.Creatures().AIScriptFixes())
                         {
                             uint16 slot = player->FindQuestSlot(questId);
                             if (slot < MAX_QUEST_LOG_SIZE)
@@ -2903,7 +2905,7 @@ void SmartScript::GetTargets(ObjectVector& targets, SmartScriptHolder const& e, 
             if (me)
             {
                 if (Unit* u = me->AI()->SelectTarget(SelectTargetMethod::MaxDistance, 0, FarthestTargetSelector(me, float(e.target.farthest.maxDist), e.target.farthest.playerOnly != 0, e.target.farthest.isInLos != 0)))
-                    if (!e.target.farthest.minDist || me->GetDistance(u) >= float(e.target.farthest.minDist))
+                    if (!e.target.farthest.minDist || !sRuleset.Creatures().AIScriptFixes() || me->GetDistance(u) >= float(e.target.farthest.minDist))
                         targets.push_back(u);
             }
             break;
@@ -3057,7 +3059,7 @@ void SmartScript::GetTargets(ObjectVector& targets, SmartScriptHolder const& e, 
             // standing within about 3 yards, such as the player who walked an escort to its end right next to it.
             std::ranges::copy_if(players, std::back_inserter(targets), [&](Player const* target)
             {
-                return !e.target.playerRange.minDist || !baseObject->IsWithinDist(target, static_cast<float>(e.target.playerRange.minDist));
+                return (!e.target.playerRange.minDist && sRuleset.Creatures().AIScriptFixes()) || !baseObject->IsWithinDist(target, static_cast<float>(e.target.playerRange.minDist));
             });
             break;
         }
@@ -3692,7 +3694,7 @@ void SmartScript::ProcessEvent(SmartScriptHolder& e, Unit* unit, uint32 var0, ui
         case SMART_EVENT_FRIENDLY_HEALTH_PCT:
         {
             // Forever: classic healers only heal allies while engaged themselves (reverts upstream 1248bdffcb for this event)
-            if (!me || !me->IsEngaged())
+            if (!me || (sRuleset.Creatures().AIScriptFixes() ? !me->IsEngaged() : me->IsInEvadeMode()))
                 return;
 
             Unit* unitTarget = nullptr;
@@ -4379,8 +4381,12 @@ void SmartScript::SetTimedActionList(SmartScriptHolder& e, uint32 entry, Unit* i
     {
         // A list started from inside a list (VMaNGOS scripts call other scripts): when the called list is instant, run its
         // actions here and now, as the original ran the called script beside the caller. A delayed list cannot be run here.
-        SmartAIEventList called = sSmartScriptMgr->GetScript(entry, SMART_SCRIPT_TYPE_TIMED_ACTIONLIST);
-        Trinity::Containers::EraseIf(called, [startFromEventId](SmartScriptHolder const& script) { return script.event_id < startFromEventId; });
+        SmartAIEventList called;
+        if (sRuleset.Creatures().AIScriptFixes())
+        {
+            called = sSmartScriptMgr->GetScript(entry, SMART_SCRIPT_TYPE_TIMED_ACTIONLIST);
+            Trinity::Containers::EraseIf(called, [startFromEventId](SmartScriptHolder const& script) { return script.event_id < startFromEventId; });
+        }
         bool instant = !called.empty();
         for (SmartScriptHolder const& holder : called)
         {

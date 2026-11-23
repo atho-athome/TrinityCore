@@ -66,6 +66,31 @@ namespace Trinity::Rules
         return true;
     }
 
+    bool ForeverSpellMechanicsRules::EncounterResetEndsEncounter() const
+    {
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::CasterStatesCheckedIndependently() const
+    {
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::TrapSpellsSkipRangeCheck() const
+    {
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::ChargePathLimitedByRealLength() const
+    {
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::OnHoldCooldownAlwaysReplaced() const
+    {
+        return true;
+    }
+
     bool ForeverSpellMechanicsRules::BlockedHitPaysFullPowerCost() const
     {
         // Classic 1.60: a blocked hit landed (partly blocked damage), it is no miss
@@ -164,6 +189,16 @@ namespace Trinity::Rules
         return true;
     }
 
+    bool ForeverSpellMechanicsRules::EmptyPickPocketSendsLootError() const
+    {
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::ProfessionsWorkWithoutClientSkillData() const
+    {
+        return true;
+    }
+
     uint32 ForeverSpellMechanicsRules::MoonkinFormPassiveSpell() const
     {
         return 24905; // Moonkin Form (Passive): armor from items, as the form tooltip says
@@ -200,6 +235,16 @@ namespace Trinity::Rules
     }
 
     bool ForeverSpellMechanicsRules::PPMOnNonDamageSpells() const
+    {
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::DispelImmunityMatchesDispelMask() const
+    {
+        return true;
+    }
+
+    bool ForeverSpellMechanicsRules::UncrittableTicksIgnoreCritTaken() const
     {
         return true;
     }

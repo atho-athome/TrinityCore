@@ -2527,8 +2527,9 @@ void Player::InitTalentForLevel()
     // Only when the character is not on its class's default specialization already: the reset takes the specialization spells
     // away and teaches them again, and doing that on every level gain from 2 to 9 dismissed a warlock's or hunter's pet each time
     // (Discord 2026-11-09, with the Legacy perk Talented, whose points come at 5 to 9).
+    bool const onlyWhenNeeded = sRuleset.Progression().LowLevelTalentResetOnlyWhenNeeded();
     if (level < MIN_SPECIALIZATION_LEVEL)
-        if (ChrSpecializationEntry const* defaultSpec = sDB2Manager.GetDefaultChrSpecializationForClass(GetClass());
+        if (ChrSpecializationEntry const* defaultSpec = onlyWhenNeeded ? sDB2Manager.GetDefaultChrSpecializationForClass(GetClass()) : nullptr;
             !defaultSpec || uint32(GetPrimarySpecialization()) != defaultSpec->ID)
             ResetTalentSpecialization();
 
@@ -2545,7 +2546,7 @@ void Player::InitTalentForLevel()
         // Remove all talent points, when any are spent. ResetTalents also dismisses the pet and tells the client its talents were
         // reset, and without this check that ran on every level gain below the first talent level: a warlock's Imp vanished at
         // each of levels 2-9 (Azeldof, 2026-11-02).
-        bool anySpent = false;
+        bool anySpent = !onlyWhenNeeded;
         for (uint8 spec = 0; spec < MAX_SPECIALIZATIONS && !anySpent; ++spec)
             for (auto const& [talentId, state] : *GetTalentMap(spec))
                 if (state != PLAYERSPELL_REMOVED)

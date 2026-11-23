@@ -181,6 +181,11 @@ namespace Trinity::Rules
         return true;
     }
 
+    bool ForeverProgressionRules::LowLevelTalentResetOnlyWhenNeeded() const
+    {
+        return true;
+    }
+
     // Classic 1.60: profession child lines (e.g. First Aid 129 -> 2942) copy the profession, skill-ups go to the profession itself
     bool ForeverProgressionRules::ProfessionChildLinesMirrorParent() const
     {

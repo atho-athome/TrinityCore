@@ -33,6 +33,11 @@ namespace Trinity::Rules
         bool CorruptedMindFizzlesHeals() const override;
         bool EnforcesCombatResurrectionLimit() const override;
         bool AllowsReleaseDuringEncounter() const override;
+        bool EncounterResetEndsEncounter() const override;
+        bool CasterStatesCheckedIndependently() const override;
+        bool TrapSpellsSkipRangeCheck() const override;
+        bool ChargePathLimitedByRealLength() const override;
+        bool OnHoldCooldownAlwaysReplaced() const override;
 
         bool BlockedHitPaysFullPowerCost() const override;
         bool PaysPowerCostOnMiss(SpellPowerCost& cost) const override;
@@ -49,6 +54,8 @@ namespace Trinity::Rules
         int32 FishingBiteEndSeconds(int32 channelDurationMs) const override;
         bool RangedShotsUseAmmo() const override;
         bool HunterPetsTeachWildSpells() const override;
+        bool EmptyPickPocketSendsLootError() const override;
+        bool ProfessionsWorkWithoutClientSkillData() const override;
 
         uint32 MoonkinFormPassiveSpell() const override;
         bool UnchainedRanksDoNotStack() const override;
@@ -57,6 +64,8 @@ namespace Trinity::Rules
         bool PPMOnSpellsUsesCastTime() const override;
         bool PPMOnHitTakenUsesAttackerSpeed() const override;
         bool PPMOnNonDamageSpells() const override;
+        bool DispelImmunityMatchesDispelMask() const override;
+        bool UncrittableTicksIgnoreCritTaken() const override;
     };
 }
 

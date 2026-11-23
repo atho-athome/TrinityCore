@@ -39,6 +39,7 @@ namespace Trinity::Rules
         uint32 LevelBaseHealth(PlayerLevelInfo const& info) const override;
         int32 FirstTalentLevel() const override;
         bool TalentResetClearsTraitConfig() const override;
+        bool LowLevelTalentResetOnlyWhenNeeded() const override;
 
         bool ProfessionChildLinesMirrorParent() const override;
         void GatherSkillRanks(uint32 redLevel, GameObjectTemplate const* goInfo, uint32& yellowLevel, uint32& greenLevel, uint32& grayLevel) const override;

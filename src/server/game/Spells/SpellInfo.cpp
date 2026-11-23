@@ -1001,13 +1001,21 @@ uint32 SpellEffectInfo::GetMissingTargetMask(bool srcSet /*= false*/, bool dstSe
     return effImplicitTargetMask;
 }
 
+static bool UsesUpstreamEmptyTargetData(SpellEffects effect);
+
 SpellEffectImplicitTargetTypes SpellEffectInfo::GetImplicitTargetType() const
 {
+    if (UsesUpstreamEmptyTargetData(Effect))
+        return EFFECT_IMPLICIT_TARGET_NONE;
+
     return _data[Effect].ImplicitTargetType;
 }
 
 SpellTargetObjectTypes SpellEffectInfo::GetUsedTargetObjectType() const
 {
+    if (UsesUpstreamEmptyTargetData(Effect))
+        return TARGET_OBJECT_TYPE_NONE;
+
     return _data[Effect].UsedTargetObjectType;
 }
 
@@ -1492,6 +1500,28 @@ uint32 GetClassicSealJudgement(uint32 sealSpellId)
 {
     auto itr = ClassicSealJudgements.find(sealSpellId);
     return itr != ClassicSealJudgements.end() ? itr->second : 0;
+}
+
+bool IsClassicSpellEffectDisabled(uint32 effect)
+{
+    switch (effect)
+    {
+        case SPELL_EFFECT_JUMP_DEST_3:
+        case SPELL_EFFECT_LOOT:
+        case SPELL_EFFECT_SALVAGE_ITEM:
+        case SPELL_EFFECT_RESURRECT_NEW:
+        case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2:
+            return !sRuleset.SpellData().ClassicSpellData();
+        default:
+            return false;
+    }
+}
+
+// upstream has no target data for 175, 329 and 360 (189 and 295 keep theirs)
+static bool UsesUpstreamEmptyTargetData(SpellEffects effect)
+{
+    return (effect == SPELL_EFFECT_JUMP_DEST_3 || effect == SPELL_EFFECT_RESURRECT_NEW || effect == SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2)
+        && IsClassicSpellEffectDisabled(effect);
 }
 
 SpellInfo::SpellInfo(SpellNameEntry const* spellName, ::Difficulty difficulty, SpellInfoLoadHelper const& data)
@@ -2701,7 +2731,8 @@ SpellCastResult SpellInfo::CheckTarget(WorldObject const* caster, WorldObject co
         return SPELL_FAILED_TARGET_AURASTATE;
 
     if (unitTarget->HasAuraType(SPELL_AURA_PREVENT_RESURRECTION) && !HasAttribute(SPELL_ATTR7_BYPASS_NO_RESURRECT_AURA))
-        if (HasEffect(SPELL_EFFECT_SELF_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT_NEW))
+        if (HasEffect(SPELL_EFFECT_SELF_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT)
+            || (HasEffect(SPELL_EFFECT_RESURRECT_NEW) && !IsClassicSpellEffectDisabled(SPELL_EFFECT_RESURRECT_NEW)))
             return SPELL_FAILED_TARGET_CANNOT_BE_RESURRECTED;
 
     if (HasAttribute(SPELL_ATTR8_ENFORCE_IN_COMBAT_RESSURECTION_LIMIT) && sRuleset.SpellMechanics().EnforcesCombatResurrectionLimit())
@@ -4165,6 +4196,15 @@ void SpellInfo::ApplyAllSpellImmunitiesTo(Unit* target, SpellEffectInfo const& s
         target->ApplySpellImmune(Id, IMMUNITY_OTHER, otherImmuneMask, apply);
 }
 
+// SpellMechanicsRules::DispelImmunityMatchesDispelMask (upstream: the aura's dispel type must equal the immunity value)
+static bool MatchesDispelImmunity(SpellInfo const* auraSpellInfo, uint32 dispelImmunity)
+{
+    if (sRuleset.SpellMechanics().DispelImmunityMatchesDispelMask())
+        return (auraSpellInfo->GetDispelMask() & dispelImmunity) != 0;
+
+    return auraSpellInfo->Dispel == dispelImmunity;
+}
+
 bool SpellInfo::CanSpellProvideImmunityAgainstAura(SpellInfo const* auraSpellInfo) const
 {
     if (!auraSpellInfo)
@@ -4189,7 +4229,7 @@ bool SpellInfo::CanSpellProvideImmunityAgainstAura(SpellInfo const* auraSpellInf
                 return true;
 
         if (uint32 dispelImmunity = immuneInfo->DispelImmuneMask)
-            if ((auraSpellInfo->GetDispelMask() & dispelImmunity) != 0)
+            if (MatchesDispelImmunity(auraSpellInfo, dispelImmunity))
                 return true;
 
         bool immuneToAllEffects = true;
@@ -4249,7 +4289,7 @@ bool SpellInfo::CanSpellEffectProvideImmunityAgainstAuraEffect(SpellEffectInfo c
     }
 
     if (uint32 dispelImmunity = immuneInfo->DispelImmuneMask)
-        if ((auraSpellInfo->GetDispelMask() & dispelImmunity) != 0)
+        if (MatchesDispelImmunity(auraSpellInfo, dispelImmunity))
             return true;
 
     if (immuneInfo->AuraTypeImmune.find(auraEffectInfo.ApplyAuraName) != immuneInfo->AuraTypeImmune.end())

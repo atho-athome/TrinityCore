@@ -68,6 +68,9 @@ namespace Trinity::Rules
         virtual int32 FirstTalentLevel() const = 0;
         /// true if a talent reset also clears the purchased ranks of the active combat trait config
         virtual bool TalentResetClearsTraitConfig() const = 0;
+        /// true if a level gain below the first talent level resets the specialization only when it is not the class default and the
+        /// talents only when some are spent (both dismiss the pet)
+        virtual bool LowLevelTalentResetOnlyWhenNeeded() const = 0;
 
         // Skills and professions
 

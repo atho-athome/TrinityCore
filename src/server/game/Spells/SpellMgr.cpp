@@ -3222,20 +3222,26 @@ void SpellMgr::LoadSpellInfoCustomAttributes()
                 case SPELL_EFFECT_HEAL_MECHANICAL:
                     spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_NO_INITIAL_THREAT;
                     break;
+                case SPELL_EFFECT_JUMP_DEST_3:
+                    if (IsClassicSpellEffectDisabled(SPELL_EFFECT_JUMP_DEST_3))
+                        break;
+                    [[fallthrough]];
                 case SPELL_EFFECT_CHARGE:
                 case SPELL_EFFECT_CHARGE_DEST:
                 case SPELL_EFFECT_JUMP:
                 case SPELL_EFFECT_JUMP_DEST:
-                case SPELL_EFFECT_JUMP_DEST_3:
                 case SPELL_EFFECT_LEAP_BACK:
                     spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_CHARGE;
                     break;
                 case SPELL_EFFECT_PICKPOCKET:
                     spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_PICKPOCKET;
                     break;
+                case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2:
+                    if (IsClassicSpellEffectDisabled(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
+                        break;
+                    [[fallthrough]];
                 case SPELL_EFFECT_ENCHANT_ITEM:
                 case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY:
-                case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2:
                 case SPELL_EFFECT_ENCHANT_ITEM_PRISMATIC:
                 case SPELL_EFFECT_ENCHANT_HELD_ITEM:
                 {
@@ -3598,6 +3604,12 @@ void SpellMgr::LoadClassicSpellInfo()
     mClassicDurations.clear();
     mClassicRanges.clear();
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic spell infos, the ruleset uses no Classic spell data");
+        return;
+    }
+
     //                                               0         1        2            3                      4            5
     QueryResult result = WorldDatabase.Query("SELECT spell_id, cast_ms, recovery_ms, category_recovery_ms, duration_ms, range_max FROM classic_spell_info");
     if (!result)
@@ -3667,6 +3679,12 @@ void SpellMgr::LoadClassicTwinChannels()
 {
     uint32 oldMSTime = getMSTime();
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic twin channels, the ruleset uses no Classic spell data");
+        return;
+    }
+
     QueryResult result = WorldDatabase.Query("SELECT spell_id, vanilla_spell_id FROM classic_spell_twin");
     if (!result)
     {
@@ -3708,6 +3726,12 @@ void SpellMgr::LoadClassicTwinChannels()
 void SpellMgr::LoadClassicSpellEffects()
 {
     uint32 oldMSTime = getMSTime();
+
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic spell effects, the ruleset uses no Classic spell data");
+        return;
+    }
 
     //                                               0         1             2           3           4           5           6           7
     QueryResult result = WorldDatabase.Query("SELECT spell_id, effect_index, apply_aura, misc_value, class_mask0, class_mask1, class_mask2, class_mask3 FROM classic_spell_effect");
@@ -3754,6 +3778,12 @@ void SpellMgr::LoadClassicSpellValues()
     uint32 oldMSTime = getMSTime();
 
     mClassicSpellValues.clear();
+
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic spell values, the ruleset uses no Classic spell data");
+        return;
+    }
 
     //                                               0         1             2       3           4            5          6                  7           8                9
     QueryResult result = WorldDatabase.Query("SELECT spell_id, effect_index, effect, apply_aura, base_points, die_sides, points_per_level, misc_value, points_per_combo, bonus_coeff "
@@ -3901,6 +3931,12 @@ void SpellMgr::LoadClassicSpellCosts()
 
     mClassicSpellCosts.clear();
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic spell costs, the ruleset uses no Classic spell data");
+        return;
+    }
+
     QueryResult result = WorldDatabase.Query("SELECT spell_id, mana_cost, mana_cost_pct FROM classic_spell_cost");
     if (!result)
     {
@@ -3992,6 +4028,12 @@ void SpellMgr::LoadClassicCrateBundles()
 
     mClassicCrateBundles.clear();
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic crate bundles, the ruleset uses no Classic spell data");
+        return;
+    }
+
     QueryResult result = WorldDatabase.Query("SELECT spell_id, item_id, count FROM classic_crate_bundle");
     if (!result)
     {
@@ -4051,6 +4093,12 @@ void SpellMgr::LoadClassicVersusBonus()
 
     mClassicVersusBonus.clear();
     mClassicVersusCreatureGroups.clear();
+
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic versus bonuses, the ruleset uses no Classic spell data");
+        return;
+    }
 
     //                                                   0         1     2             3              4       5              6
     if (QueryResult result = WorldDatabase.Query("SELECT spell_id, kind, source_spell, source_effect, factor, versus_groups, versus_types FROM spell_versus_bonus"))
@@ -6219,11 +6267,14 @@ void SpellMgr::LoadSpellInfoCorrections()
 
             switch (spellEffectInfo.Effect)
             {
+                case SPELL_EFFECT_JUMP_DEST_3:
+                    if (IsClassicSpellEffectDisabled(SPELL_EFFECT_JUMP_DEST_3))
+                        break;
+                    [[fallthrough]];
                 case SPELL_EFFECT_CHARGE:
                 case SPELL_EFFECT_CHARGE_DEST:
                 case SPELL_EFFECT_JUMP:
                 case SPELL_EFFECT_JUMP_DEST:
-                case SPELL_EFFECT_JUMP_DEST_3:
                 case SPELL_EFFECT_LEAP_BACK:
                     if (!spellInfo->Speed && !spellInfo->SpellFamilyName && !spellInfo->HasAttribute(SPELL_ATTR9_MISSILE_SPEED_IS_DELAY_IN_SEC))
                         spellInfo->Speed = SPEED_CHARGE;

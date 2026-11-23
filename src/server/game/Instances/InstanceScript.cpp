@@ -432,7 +432,8 @@ bool InstanceScript::SetBossState(uint32 id, EncounterState state)
                     // The classic boss scripts leave a fight by Reset() -> NOT_STARTED, never FAIL: without this the client was sent
                     // the encounter start and never the end, stayed "in an encounter" and greyed out Release Spirit
                     // ("A member of your group is in combat" after a wipe).
-                    if (bossInfo->state != IN_PROGRESS)
+                    // SpellMechanicsRules::EncounterResetEndsEncounter (upstream: NOT_STARTED ends nothing)
+                    if (!sRuleset.SpellMechanics().EncounterResetEndsEncounter() || bossInfo->state != IN_PROGRESS)
                         break;
                     [[fallthrough]];
                 case FAIL:

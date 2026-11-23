@@ -244,6 +244,22 @@ TEST_CASE("Creature rules: creature damage and pets", "[Ruleset]")
         CHECK(forever.HunterPetHappinessAndLoyalty());
         CHECK_FALSE(retail.HunterPetHappinessAndLoyalty());
     }
+
+    SECTION("fork pet and AI script behaviour is forever only")
+    {
+        CHECK(forever.AIScriptFixes());
+        CHECK_FALSE(retail.AIScriptFixes());
+        CHECK(forever.PetsCatchUpWithOwner());
+        CHECK_FALSE(retail.PetsCatchUpWithOwner());
+        CHECK(forever.PetMoveToActsAsStay());
+        CHECK_FALSE(retail.PetMoveToActsAsStay());
+        CHECK(forever.HunterPetFollowPosition());
+        CHECK_FALSE(retail.HunterPetFollowPosition());
+        CHECK(forever.HunterPetScaleOverWholeLevelRange());
+        CHECK_FALSE(retail.HunterPetScaleOverWholeLevelRange());
+        CHECK(forever.LoadsNewestUnslottedPet());
+        CHECK_FALSE(retail.LoadsNewestUnslottedPet());
+    }
 }
 
 TEST_CASE("Item rules: random stats, auctions, procs", "[Ruleset]")
@@ -359,6 +375,28 @@ TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[
         CHECK(forever.HunterPetsTeachWildSpells());
         CHECK_FALSE(retail.HunterPetsTeachWildSpells());
     }
+
+    SECTION("fork casting, cooldown, profession and aura fixes are forever only")
+    {
+        CHECK(forever.EncounterResetEndsEncounter());
+        CHECK_FALSE(retail.EncounterResetEndsEncounter());
+        CHECK(forever.CasterStatesCheckedIndependently());
+        CHECK_FALSE(retail.CasterStatesCheckedIndependently());
+        CHECK(forever.TrapSpellsSkipRangeCheck());
+        CHECK_FALSE(retail.TrapSpellsSkipRangeCheck());
+        CHECK(forever.ChargePathLimitedByRealLength());
+        CHECK_FALSE(retail.ChargePathLimitedByRealLength());
+        CHECK(forever.OnHoldCooldownAlwaysReplaced());
+        CHECK_FALSE(retail.OnHoldCooldownAlwaysReplaced());
+        CHECK(forever.EmptyPickPocketSendsLootError());
+        CHECK_FALSE(retail.EmptyPickPocketSendsLootError());
+        CHECK(forever.ProfessionsWorkWithoutClientSkillData());
+        CHECK_FALSE(retail.ProfessionsWorkWithoutClientSkillData());
+        CHECK(forever.DispelImmunityMatchesDispelMask());
+        CHECK_FALSE(retail.DispelImmunityMatchesDispelMask());
+        CHECK(forever.UncrittableTicksIgnoreCritTaken());
+        CHECK_FALSE(retail.UncrittableTicksIgnoreCritTaken());
+    }
 }
 
 TEST_CASE("Melee rules: damage rounding, attack power, speed bonuses", "[Ruleset]")
@@ -466,6 +504,8 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
     {
         CHECK(forever.FirstTalentLevel() == 10);
         CHECK(retail.FirstTalentLevel() == 15);
+        CHECK(forever.LowLevelTalentResetOnlyWhenNeeded());
+        CHECK_FALSE(retail.LowLevelTalentResetOnlyWhenNeeded());
         CHECK_FALSE(forever.CanLearnSpell(403196));
         CHECK(retail.CanLearnSpell(403196));
         CHECK(retail.GetBattlegroundMarks(489) == nullptr);

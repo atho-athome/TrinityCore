@@ -57,6 +57,31 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailSpellMechanicsRules::EncounterResetEndsEncounter() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::CasterStatesCheckedIndependently() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::TrapSpellsSkipRangeCheck() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::ChargePathLimitedByRealLength() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::OnHoldCooldownAlwaysReplaced() const
+    {
+        return false;
+    }
+
     bool RetailSpellMechanicsRules::BlockedHitPaysFullPowerCost() const
     {
         return false;
@@ -134,6 +159,16 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailSpellMechanicsRules::EmptyPickPocketSendsLootError() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::ProfessionsWorkWithoutClientSkillData() const
+    {
+        return false;
+    }
+
     uint32 RetailSpellMechanicsRules::MoonkinFormPassiveSpell() const
     {
         return 0;
@@ -165,6 +200,16 @@ namespace Trinity::Rules
     }
 
     bool RetailSpellMechanicsRules::PPMOnNonDamageSpells() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::DispelImmunityMatchesDispelMask() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::UncrittableTicksIgnoreCritTaken() const
     {
         return false;
     }

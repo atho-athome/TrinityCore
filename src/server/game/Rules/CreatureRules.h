@@ -48,6 +48,10 @@ namespace Trinity::Rules
         virtual float AttackPowerDamage(float attackPower, float baseAttackPower) const = 0;
         /// true if a player's totem always has its player's level, whatever level range its creature has
         virtual bool PlayerTotemsTakePlayerLevel() const = 0;
+        /// true if the AI scripts take the fork's fixes: an escort's last node is found by node id, SmartAI StopFollow gives its credit,
+        /// a SmartScript area trigger quest fills its ObjectID -1 objective, PlayerRange minDist 0 means no minimum, FARTHEST honours
+        /// minDist, FRIENDLY_HEALTH_PCT needs the creature engaged and an instant timed action list called from a list runs inline
+        virtual bool AIScriptFixes() const = 0;
 
         // Pets
 
@@ -61,6 +65,17 @@ namespace Trinity::Rules
         virtual bool PetsKeepCreatureAttackSpeed() const = 0;
         /// true if hunter pets have happiness (fed with Feed Pet), loyalty levels and training points
         virtual bool HunterPetHappinessAndLoyalty() const = 0;
+        /// true if a pet out of its owner's sight is set down next to the owner, or put away while the owner travels, instead of dismissed
+        virtual bool PetsCatchUpWithOwner() const = 0;
+        /// true if the Move To command holds a pet at its spot like Stay (CharmInfo::HasStayCommand)
+        virtual bool PetMoveToActsAsStay() const = 0;
+        /// true if a hunter pet follows at half the pet follow angle and Call Pet places it at its follow position
+        virtual bool HunterPetFollowPosition() const = 0;
+        /// true if a hunter pet's family scale grows over MinScaleLevel..MaxScaleLevel; false: the level past MinScaleLevel is divided
+        /// by MaxScaleLevel
+        virtual bool HunterPetScaleOverWholeLevelRange() const = 0;
+        /// true if loading an unslotted pet by entry takes the one saved last; false: the first one found
+        virtual bool LoadsNewestUnslottedPet() const = 0;
     };
 }
 

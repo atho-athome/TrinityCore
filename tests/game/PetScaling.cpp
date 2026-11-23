@@ -63,3 +63,12 @@ TEST_CASE("Pet family scale preserves endpoint behavior for absent level interva
     CHECK(PetScaling::FamilyScale(family, 19) == 0.5f);
     CHECK(PetScaling::FamilyScale(family, 20) == 1.5f);
 }
+
+TEST_CASE("Pet family scale keeps upstream's formula when not interpolating over the level interval", "[PetScaling]")
+{
+    // upstream: (level - MinScaleLevel) / MaxScaleLevel
+    auto family = Family(0.5f, 10, 1.5f, 50);
+    CHECK(PetScaling::FamilyScale(family, 30, false) == Catch::Approx(0.5f + 20.0f / 50.0f));
+    CHECK(PetScaling::FamilyScale(family, 10, false) == 0.5f);
+    CHECK(PetScaling::FamilyScale(family, 50, false) == 1.5f);
+}

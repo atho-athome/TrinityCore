@@ -6010,7 +6010,12 @@ void Spell::HandleEffects(Unit* pUnitTarget, Item* pItemTarget, GameObject* pGoT
     bool preventDefault = CallScriptEffectHandlers(spellEffectInfo.EffectIndex, mode);
 
     if (!preventDefault)
-        (this->*SpellEffectHandlers[spellEffectInfo.Effect].Value)();
+    {
+        if (IsClassicSpellEffectDisabled(spellEffectInfo.Effect))
+            EffectNULL();
+        else
+            (this->*SpellEffectHandlers[spellEffectInfo.Effect].Value)();
+    }
 }
 
 /*static*/ Spell const* Spell::ExtractSpellFromEvent(BasicEvent* event)
@@ -6655,6 +6660,10 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                     float range = m_spellInfo->GetMaxRange(true, unitCaster, this) * 1.5f + objSize; // can't be overly strict
 
                     m_preGeneratedPath = std::make_unique<PathGenerator>(unitCaster);
+                    // SpellMechanicsRules::ChargePathLimitedByRealLength (upstream: the point budget below)
+                    bool const realLengthLimit = sRuleset.SpellMechanics().ChargePathLimitedByRealLength();
+                    if (!realLengthLimit)
+                        m_preGeneratedPath->SetPathLengthLimit(range);
                     // The path's length is held to the range below, by its real length. A point budget of range / 4 (SetPathLengthLimit)
                     // stood for it before, but the smoothed path steps less than 4 yd where the navmesh breaks into small polygons, as it
                     // does along every shore: a charge of 18-23 yd that walks in 1x the straight distance ran out of points there and was
@@ -6677,7 +6686,7 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                         return SPELL_FAILED_NOPATH;
                     else if (m_preGeneratedPath->IsInvalidDestinationZ(target)) // Check position z, if not in a straight line
                         return SPELL_FAILED_NOPATH;
-                    else if (m_preGeneratedPath->GetPathLength() > range) // a detour longer than the charge reaches
+                    else if (realLengthLimit && m_preGeneratedPath->GetPathLength() > range) // a detour longer than the charge reaches
                         return SPELL_FAILED_NOPATH;
 
                     m_preGeneratedPath->ShortenPathUntilDist(PositionToVector3(target->GetPosition()), objSize); // move back
@@ -6973,9 +6982,12 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                 }
                 break;
             }
+            case SPELL_EFFECT_JUMP_DEST_3:
+                if (IsClassicSpellEffectDisabled(SPELL_EFFECT_JUMP_DEST_3))
+                    break;
+                [[fallthrough]];
             case SPELL_EFFECT_JUMP:
             case SPELL_EFFECT_JUMP_DEST:
-            case SPELL_EFFECT_JUMP_DEST_3:
             {
                 Unit* unitCaster = m_caster->ToUnit();
                 if (!unitCaster)
@@ -7414,8 +7426,15 @@ SpellCastResult Spell::CheckCasterAuras(Unit* unitCaster, SpellInfo const* spell
         return SPELL_CAST_OK;
     };
 
-    if (result == SPELL_CAST_OK && (unitflag & UNIT_FLAG_STUNNED))
+    // SpellMechanicsRules::CasterStatesCheckedIndependently: each state is checked while no earlier one failed the cast, and a fear or
+    // confuse counts by its unit state too; false (upstream): an else-if chain, the first state present decides
+    bool const independentStates = sRuleset.SpellMechanics().CasterStatesCheckedIndependently();
+    bool stateFound = false;
+    auto checkNextState = [&]() { return independentStates ? result == SPELL_CAST_OK : !stateFound; };
+
+    if (checkNextState() && (unitflag & UNIT_FLAG_STUNNED))
     {
+        stateFound = true;
         if (usableWhileStunned)
         {
             SpellCastResult mechanicResult = mechanicCheck(SPELL_AURA_MOD_STUN);
@@ -7431,13 +7450,20 @@ SpellCastResult Spell::CheckCasterAuras(Unit* unitCaster, SpellInfo const* spell
         else if (!cancelsAuras({ SPELL_AURA_MOD_STUN, SPELL_AURA_MOD_STUN_DISABLE_GRAVITY }))
             result = SPELL_FAILED_STUNNED;
     }
-    if (result == SPELL_CAST_OK && unitCaster->IsSilenced(schoolMask) && spellInfo->PreventionType & SPELL_PREVENTION_TYPE_SILENCE && !cancelsAuras({ SPELL_AURA_MOD_SILENCE, SPELL_AURA_MOD_PACIFY_SILENCE }))
-        result = SPELL_FAILED_SILENCED;
-    if (result == SPELL_CAST_OK && (unitflag & UNIT_FLAG_PACIFIED) && spellInfo->PreventionType & SPELL_PREVENTION_TYPE_PACIFY && !cancelsAuras({ SPELL_AURA_MOD_PACIFY, SPELL_AURA_MOD_PACIFY_SILENCE }))
-        result = SPELL_FAILED_PACIFIED;
-    // A stun can suppress the movement flag without removing the other control aura.
-    if (result == SPELL_CAST_OK && ((unitflag & UNIT_FLAG_FLEEING) || unitCaster->HasUnitState(UNIT_STATE_FLEEING)))
+    if (checkNextState() && unitCaster->IsSilenced(schoolMask) && spellInfo->PreventionType & SPELL_PREVENTION_TYPE_SILENCE && !cancelsAuras({ SPELL_AURA_MOD_SILENCE, SPELL_AURA_MOD_PACIFY_SILENCE }))
     {
+        stateFound = true;
+        result = SPELL_FAILED_SILENCED;
+    }
+    if (checkNextState() && (unitflag & UNIT_FLAG_PACIFIED) && spellInfo->PreventionType & SPELL_PREVENTION_TYPE_PACIFY && !cancelsAuras({ SPELL_AURA_MOD_PACIFY, SPELL_AURA_MOD_PACIFY_SILENCE }))
+    {
+        stateFound = true;
+        result = SPELL_FAILED_PACIFIED;
+    }
+    // A stun can suppress the movement flag without removing the other control aura.
+    if (checkNextState() && ((unitflag & UNIT_FLAG_FLEEING) || (independentStates && unitCaster->HasUnitState(UNIT_STATE_FLEEING))))
+    {
+        stateFound = true;
         if (usableWhileFeared)
         {
             SpellCastResult mechanicResult = mechanicCheck(SPELL_AURA_MOD_FEAR);
@@ -7447,8 +7473,9 @@ SpellCastResult Spell::CheckCasterAuras(Unit* unitCaster, SpellInfo const* spell
         else if (!cancelsAuras({ SPELL_AURA_MOD_FEAR }))
             result = SPELL_FAILED_FLEEING;
     }
-    if (result == SPELL_CAST_OK && ((unitflag & UNIT_FLAG_CONFUSED) || unitCaster->HasUnitState(UNIT_STATE_CONFUSED)))
+    if (checkNextState() && ((unitflag & UNIT_FLAG_CONFUSED) || (independentStates && unitCaster->HasUnitState(UNIT_STATE_CONFUSED))))
     {
+        stateFound = true;
         if (usableWhileConfused)
         {
             SpellCastResult mechanicResult = mechanicCheck(SPELL_AURA_MOD_CONFUSE);
@@ -7458,7 +7485,7 @@ SpellCastResult Spell::CheckCasterAuras(Unit* unitCaster, SpellInfo const* spell
         else if (!cancelsAuras({ SPELL_AURA_MOD_CONFUSE }))
             result = SPELL_FAILED_CONFUSED;
     }
-    if (result == SPELL_CAST_OK && unitCaster->HasUnitFlag2(UNIT_FLAG2_NO_ACTIONS) && spellInfo->PreventionType & SPELL_PREVENTION_TYPE_NO_ACTIONS && !cancelsAuras({ SPELL_AURA_MOD_NO_ACTIONS }))
+    if (checkNextState() && unitCaster->HasUnitFlag2(UNIT_FLAG2_NO_ACTIONS) && spellInfo->PreventionType & SPELL_PREVENTION_TYPE_NO_ACTIONS && !cancelsAuras({ SPELL_AURA_MOD_NO_ACTIONS }))
         result = SPELL_FAILED_NO_ACTIONS;
 
     // Attr must make flag drop spell totally immune from all effects
@@ -7678,7 +7705,8 @@ void Spell::CheckDst()
 SpellCastResult Spell::CheckRange(bool strict) const
 {
     // A trap picked its target by its own trigger radius; the effect spells of some traps have range 0
-    if (GameObject const* trap = m_caster->ToGameObject(); trap && trap->GetGoType() == GAMEOBJECT_TYPE_TRAP)
+    // (SpellMechanicsRules::TrapSpellsSkipRangeCheck)
+    if (GameObject const* trap = m_caster->ToGameObject(); trap && trap->GetGoType() == GAMEOBJECT_TYPE_TRAP && sRuleset.SpellMechanics().TrapSpellsSkipRangeCheck())
         return SPELL_CAST_OK;
 
     // Don't check for instant cast spells
@@ -8178,8 +8206,11 @@ SpellCastResult Spell::CheckItems(int32* param1 /*= nullptr*/, int32* param2 /*=
                 }
                 break;
             }
-            case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY:
             case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2:
+                if (IsClassicSpellEffectDisabled(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
+                    break;
+                [[fallthrough]];
+            case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY:
             {
                 Item* item = m_targets.GetItemTarget();
                 if (!item)

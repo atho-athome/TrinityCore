@@ -52,6 +52,18 @@ namespace Trinity::Rules
         virtual bool EnforcesCombatResurrectionLimit() const = 0;
         /// true: a dead player may release the spirit during a boss encounter (InstanceEncounterAllowReleaseInProgress at its start)
         virtual bool AllowsReleaseDuringEncounter() const = 0;
+        /// true if an encounter set back to NOT_STARTED while in progress also ends it (resurrections and releases work again)
+        virtual bool EncounterResetEndsEncounter() const = 0;
+        /// true if Spell::CheckCasterAuras checks stun, confuse, fear, silence and pacify each on its own, so an aura the spell may
+        /// be cast under does not hide another state that forbids it; false: the first state found decides
+        virtual bool CasterStatesCheckedIndependently() const = 0;
+        /// true if a spell cast by a trap skips the range check
+        virtual bool TrapSpellsSkipRangeCheck() const = 0;
+        /// true if a charge's path is checked by its real length against the spell's range
+        virtual bool ChargePathLimitedByRealLength() const = 0;
+        /// true if a cooldown on hold (cooldown on event, e.g. Stealth) is always replaced by the real cooldown when the event comes,
+        /// and ends when spell mods take the cooldown to zero
+        virtual bool OnHoldCooldownAlwaysReplaced() const = 0;
 
         // Power costs and combo points
 
@@ -89,6 +101,11 @@ namespace Trinity::Rules
         /// true: a tamed beast keeps the abilities it had in the wild (Pet::LearnTameSpells), and a hunter pet using one of them may teach
         /// its hunter the Beast Training rank (Pet::CheckLearning)
         virtual bool HunterPetsTeachWildSpells() const = 0;
+        /// true if Pick Pocket on pockets that rolled no item and no money sends the no loot error
+        virtual bool EmptyPickPocketSendsLootError() const = 0;
+        /// true if a primary profession with no SkillRaceClassInfo is still learned (classic tier caps 75 to 450) and a creature without
+        /// content tuning can still be skinned (expansion 0)
+        virtual bool ProfessionsWorkWithoutClientSkillData() const = 0;
 
         // Auras and procs
 
@@ -106,6 +123,11 @@ namespace Trinity::Rules
         virtual bool PPMOnHitTakenUsesAttackerSpeed() const = 0;
         /// true: a procs-per-minute row that hears damage-free spells rolls on them (melee ability: main hand speed, spell: cast time)
         virtual bool PPMOnNonDamageSpells() const = 0;
+        /// true if a dispel immunity (SPELL_AURA_DISPEL_IMMUNITY, MECHANIC_IMMUNE_MASK effects) matches a spell by its dispel mask;
+        /// false: only a spell of the same dispel type
+        virtual bool DispelImmunityMatchesDispelMask() const = 0;
+        /// true if a periodic tick that cannot crit gets no crit chance from the target's side either (SpellCritChanceTaken)
+        virtual bool UncrittableTicksIgnoreCritTaken() const = 0;
     };
 }
 

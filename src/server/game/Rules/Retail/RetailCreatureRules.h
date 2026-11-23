@@ -32,11 +32,17 @@ namespace Trinity::Rules
         void BaseWeaponDamage(float baseDamage, float& minDamage, float& maxDamage) const override;
         float AttackPowerDamage(float attackPower, float baseAttackPower) const override;
         bool PlayerTotemsTakePlayerLevel() const override;
+        bool AIScriptFixes() const override;
 
         bool PetsScaleWithOwner() const override;
         float PetAttackPowerPerDps() const override;
         bool PetsKeepCreatureAttackSpeed() const override;
         bool HunterPetHappinessAndLoyalty() const override;
+        bool PetsCatchUpWithOwner() const override;
+        bool PetMoveToActsAsStay() const override;
+        bool HunterPetFollowPosition() const override;
+        bool HunterPetScaleOverWholeLevelRange() const override;
+        bool LoadsNewestUnslottedPet() const override;
     };
 }
 

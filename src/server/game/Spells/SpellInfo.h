@@ -330,6 +330,10 @@ struct SpellPowerCost
 // Classic 1.60: paladin seals (vanilla family flags differ from retail) and the judgement each one unleashes (seal effect 2 points)
 TC_GAME_API bool IsClassicPaladinSeal(uint32 spellId);
 TC_GAME_API uint32 GetClassicSealJudgement(uint32 sealSpellId);
+// The spell effects the fork handles for the Classic 1.60 client data (175 JUMP_DEST_3, 189 LOOT, 295 SALVAGE_ITEM, 329 RESURRECT_NEW,
+// 360 ENCHANT_ITEM_TEMPORARY_2; upstream: EffectNULL, no target data, no checks): true if this is one of them and the ruleset has no
+// Classic spell data (SpellDataRules::ClassicSpellData), so the effect must behave as upstream's unhandled one
+TC_GAME_API bool IsClassicSpellEffectDisabled(uint32 effect);
 
 class TC_GAME_API SpellInfo
 {

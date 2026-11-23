@@ -51,6 +51,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailCreatureRules::AIScriptFixes() const
+    {
+        return false;
+    }
+
     // hunter and warlock pets get a share of their owner's stamina, intellect, resistances, armor and attack or spell power
     bool RetailCreatureRules::PetsScaleWithOwner() const
     {
@@ -69,6 +74,31 @@ namespace Trinity::Rules
     }
 
     bool RetailCreatureRules::HunterPetHappinessAndLoyalty() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::PetsCatchUpWithOwner() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::PetMoveToActsAsStay() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::HunterPetFollowPosition() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::HunterPetScaleOverWholeLevelRange() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::LoadsNewestUnslottedPet() const
     {
         return false;
     }

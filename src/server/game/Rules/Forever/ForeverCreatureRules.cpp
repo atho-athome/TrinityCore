@@ -97,6 +97,11 @@ namespace Trinity::Rules
         return true;
     }
 
+    bool ForeverCreatureRules::AIScriptFixes() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla): pets get no share of their owner's stamina, intellect, resistances or armor (that came with The Burning
     // Crusade), hunter pets nothing from their owner's attack power, demons nothing from their warlock's fire or shadow damage
     bool ForeverCreatureRules::PetsScaleWithOwner() const
@@ -119,6 +124,31 @@ namespace Trinity::Rules
 
     // Classic 1.60: vanilla hunter pet happiness, loyalty and training points (VMaNGOS Pet)
     bool ForeverCreatureRules::HunterPetHappinessAndLoyalty() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::PetsCatchUpWithOwner() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::PetMoveToActsAsStay() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::HunterPetFollowPosition() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::HunterPetScaleOverWholeLevelRange() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::LoadsNewestUnslottedPet() const
     {
         return true;
     }

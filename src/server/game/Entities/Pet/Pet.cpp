@@ -150,11 +150,17 @@ std::pair<PetStable::PetInfo const*, PetSaveMode> Pet::GetLoadPetInfo(PetStable 
         // failed once). Take the one saved last, so the demon that learned its grimoire spells comes back after a restart
         // instead of the older copy the database happens to return first.
         PetStable::PetInfo const* newest = nullptr;
+        bool const takeNewest = sRuleset.Creatures().LoadsNewestUnslottedPet();
         for (PetStable::PetInfo const& pet : stable.UnslottedPets)
             if (pet.CreatureId == petEntry)
+            {
+                if (!takeNewest)
+                    return { &pet, PET_SAVE_NOT_IN_SLOT };
+
                 if (!newest || pet.LastSaveTime > newest->LastSaveTime
                     || (pet.LastSaveTime == newest->LastSaveTime && pet.PetNumber > newest->PetNumber))
                     newest = &pet;
+            }
 
         if (newest)
             return { newest, PET_SAVE_NOT_IN_SLOT };
@@ -808,6 +814,9 @@ void Pet::Update(uint32 diff)
 
 bool Pet::CatchUpWithOwner()
 {
+    if (!sRuleset.Creatures().PetsCatchUpWithOwner())
+        return false;
+
     Player* owner = GetOwner();
     if (!owner || !owner->IsInWorld() || !owner->IsAlive() || !IsInWorld() || !IsAlive() || m_removed || isPossessed())
         return false;
@@ -831,6 +840,9 @@ bool Pet::CatchUpWithOwner()
 
 bool Pet::ParkForOwnerTravel()
 {
+    if (!sRuleset.Creatures().PetsCatchUpWithOwner())
+        return false;
+
     Player* owner = GetOwner();
     if (!owner || !owner->IsInWorld() || !owner->IsAlive() || !IsInWorld() || !IsAlive() || m_removed || isPossessed() || isTemporarySummoned())
         return false;
@@ -2387,6 +2399,9 @@ Player* Pet::GetOwner() const
 
 float Pet::GetFollowAngle() const
 {
+    if (!sRuleset.Creatures().HunterPetFollowPosition())
+        return Guardian::GetFollowAngle();
+
     return PetFollowPosition::FollowAngle(getPetType(), Guardian::GetFollowAngle());
 }
 
@@ -2395,7 +2410,7 @@ float Pet::GetNativeObjectScale() const
     CreatureFamilyEntry const* creatureFamily = sCreatureFamilyStore.LookupEntry(GetCreatureTemplate()->family);
     // both ends must be set: a family with MinScale but MaxScale 0 would give its pets ObjectScale 0 (invisible, client asserts)
     if (creatureFamily && creatureFamily->MinScale > 0.0f && creatureFamily->MaxScale > 0.0f && getPetType() == HUNTER_PET)
-        return PetScaling::FamilyScale(*creatureFamily, GetLevel());
+        return PetScaling::FamilyScale(*creatureFamily, GetLevel(), sRuleset.Creatures().HunterPetScaleOverWholeLevelRange());
 
     // a template without a scale would give the pet ObjectScale 0, which the client asserts on ("scale > FLT_EPSILON") when it draws the pet
     float const scale = Guardian::GetNativeObjectScale();

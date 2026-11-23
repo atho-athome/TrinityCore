@@ -177,6 +177,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailProgressionRules::LowLevelTalentResetOnlyWhenNeeded() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::ProfessionChildLinesMirrorParent() const
     {
         return false;

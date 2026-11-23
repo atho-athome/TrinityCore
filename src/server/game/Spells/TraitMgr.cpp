@@ -104,6 +104,10 @@ static void ApplyClassicTalentRate()
 {
     static constexpr uint32 ClassicTalentCurrencyID = 3820;
 
+    // SpellDataRules::ClassicSpellData (upstream has no Rate.Talent)
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;
+
     float const rate = sConfigMgr->GetFloatDefault("Rate.Talent", 1.0f);
     if (rate <= 0.0f || std::fabs(rate - 1.0f) < 0.001f)
         return;
@@ -350,30 +354,34 @@ void Load()
         }
     };
     std::vector<std::pair<Node*, Node const*>> backEdges; // child, parent whose edge into child is dropped
-    for (auto& [nodeId, node] : _traitNodes)
+    // SpellDataRules::ClassicSpellData (upstream keeps both edges)
+    if (sRuleset.SpellData().ClassicSpellData())
     {
-        for (auto const& [parent, type] : node.ParentNodes)
+        for (auto& [nodeId, node] : _traitNodes)
         {
-            if (parent->Data->ID >= node.Data->ID)
-                continue; // each pair once
+            for (auto const& [parent, type] : node.ParentNodes)
+            {
+                if (parent->Data->ID >= node.Data->ID)
+                    continue; // each pair once
 
-            auto reverse = std::ranges::find(parent->ParentNodes, &node, &std::pair<Node const*, TraitEdgeType>::first);
-            if (reverse == parent->ParentNodes.end())
-                continue;
+                auto reverse = std::ranges::find(parent->ParentNodes, &node, &std::pair<Node const*, TraitEdgeType>::first);
+                if (reverse == parent->ParentNodes.end())
+                    continue;
 
-            // `type` is parent -> node, reverse->second is node -> parent
-            bool keepParentToNode;
-            if (edgeStrength(type) != edgeStrength(reverse->second))
-                keepParentToNode = edgeStrength(type) > edgeStrength(reverse->second);
-            else if (parent->Data->PosY != node.Data->PosY)
-                keepParentToNode = parent->Data->PosY < node.Data->PosY;
-            else
-                keepParentToNode = true;
+                // `type` is parent -> node, reverse->second is node -> parent
+                bool keepParentToNode;
+                if (edgeStrength(type) != edgeStrength(reverse->second))
+                    keepParentToNode = edgeStrength(type) > edgeStrength(reverse->second);
+                else if (parent->Data->PosY != node.Data->PosY)
+                    keepParentToNode = parent->Data->PosY < node.Data->PosY;
+                else
+                    keepParentToNode = true;
 
-            if (keepParentToNode)
-                backEdges.emplace_back(&_traitNodes[parent->Data->ID], &node);
-            else
-                backEdges.emplace_back(&node, parent);
+                if (keepParentToNode)
+                    backEdges.emplace_back(&_traitNodes[parent->Data->ID], &node);
+                else
+                    backEdges.emplace_back(&node, parent);
+            }
         }
     }
 

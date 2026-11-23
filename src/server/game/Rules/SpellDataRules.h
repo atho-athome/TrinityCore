@@ -45,7 +45,9 @@ namespace Trinity::Rules
         /// damage split), the Legacy perks keyed by spell id (Player::GetClassicLegacyPerkAmount, Personal Banking, Reagent Economy, Second
         /// Chance, Talented) or by their aura types (386 / 656 rested experience, 388 taxi flight speed, 620 gold prices), the Forever
         /// loot spell refused without loot, dual spec 63644 / 63645, the campfire rest 1289723 and the sit emote sitting the player down,
-        /// the one soul shard rule, the SPELL_ATTR15_UNK13 charge rule and channel triggered spells aimed at the channel target
+        /// the one soul shard rule, the SPELL_ATTR15_UNK13 charge rule and channel triggered spells aimed at the channel target, the
+        /// classic_* table loaders, and the spell effects 175, 189, 295, 329 and 360 the fork handles (IsClassicSpellEffectDisabled;
+        /// upstream: EffectNULL)
         virtual bool ClassicSpellData() const = 0;
         /// true: diminishing returns groups and duration limits are vanilla's (VMaNGOS): a few explicit spells, everything else by mechanic,
         /// no PvP duration cap
@@ -55,7 +57,8 @@ namespace Trinity::Rules
 
         /// true: the effect's base points are a flat value; false: a percentage of its expected stat (ExpectedStatType)
         virtual bool UsesFlatBasePoints(SpellInfo const& spellInfo, SpellEffectInfo const& effectInfo, WorldObject const* caster) const = 0;
-        /// true: points per level of a spell cast by a game object (a hunter trap) scale with the level of the object's owner
+        /// true: points per level of a spell cast by a game object (a hunter trap) scale with the level of the object's owner, and a
+        /// game object summoned by SPELL_EFFECT_TRANS_DOOR takes its owner's level
         virtual bool GameObjectSpellsUseOwnerLevel() const = 0;
         /// true: a ranged slot spell with a cast time (not an auto repeat one) casts half a second longer
         virtual bool AddsRangedSlotCastTime() const = 0;

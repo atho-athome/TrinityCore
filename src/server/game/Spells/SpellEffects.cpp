@@ -31,6 +31,7 @@
 #include "Conversation.h"
 #include "Creature.h"
 #include "CreatureAI.h"
+#include "CreatureRules.h"
 #include "CreatureTextMgr.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
@@ -2420,7 +2421,7 @@ void Spell::EffectPickPocket()
         // Empty pockets (no item rolled and no money: often at low level, where both money rolls can be 0 and the Tirisfal Scarlets'
         // item chances add up to about 28%): an empty loot opens no window on the client, so the rogue saw nothing happen and the next
         // try said "already pickpocketed" (Discord 11-16). Say there is no loot instead; the pockets stay picked until the refill.
-        if (creature->m_loot->isLooted())
+        if (sRuleset.SpellMechanics().EmptyPickPocketSendsLootError() && creature->m_loot->isLooted())
         {
             player->SendLootError(creature->m_loot->GetGUID(), creature->GetGUID(), LOOT_ERROR_NO_LOOT);
             return;
@@ -2529,7 +2530,7 @@ void Spell::EffectLearnSkill()
         // the skill is never granted). Mirror the Player::AddSpell fallback:
         // for a primary profession with no rcInfo, derive the max from the
         // classic apprentice→grand-master tier table and grant the skill.
-        if (IsPrimaryProfessionSkill(skillid))
+        if (sRuleset.SpellMechanics().ProfessionsWorkWithoutClientSkillData() && IsPrimaryProfessionSkill(skillid))
         {
             static constexpr uint16 kPrimaryProfessionTierMax[] = { 75, 150, 225, 300, 375, 450 };
             uint16 tierIdx = skillTier >= 1 ? uint16(skillTier - 1) : uint16(0);
@@ -2865,7 +2866,9 @@ void Spell::EffectSummonPet()
             //OldSummon->GetMap()->Remove(OldSummon->ToCreature(), false);
 
             float px, py, pz;
-            auto offset = PetFollowPosition::RecallOffset(OldSummon->getPetType(), OldSummon->GetFollowAngle());
+            auto offset = sRuleset.Creatures().HunterPetFollowPosition()
+                ? PetFollowPosition::RecallOffset(OldSummon->getPetType(), OldSummon->GetFollowAngle())
+                : PetFollowPosition::Offset{ 0.0f, 0.0f };
             owner->GetClosePoint(px, py, pz, OldSummon->GetCombatReach(), offset.Distance, offset.Angle);
 
             OldSummon->NearTeleportTo(px, py, pz, OldSummon->GetOrientation());
@@ -4117,6 +4120,9 @@ void Spell::EffectSkinning()
 
         // Classic 1.60: many creatures (the Zephras Isle beasts from the sniffs) have no content tuning; they are Classic content
         ContentTuningEntry const* contentTuning = sContentTuningStore.LookupEntry(creature->GetContentTuning());
+        if (!contentTuning && !sRuleset.SpellMechanics().ProfessionsWorkWithoutClientSkillData())
+            return;
+
         uint32 skinningSkill = player->GetProfessionSkillForExp(skill, contentTuning ? contentTuning->ExpansionID : 0);
         if (!skinningSkill)
             return;
@@ -4749,7 +4755,8 @@ void Spell::EffectTransmitted()
 
     go->SetOwnerGUID(unitCaster->GetGUID());
 
-    go->SetLevel(unitCaster->GetLevel());           // Classic 1.60: objects placed by players carry the owner's level (official sniff)
+    if (sRuleset.SpellData().GameObjectSpellsUseOwnerLevel())
+        go->SetLevel(unitCaster->GetLevel());       // Classic 1.60: objects placed by players carry the owner's level (official sniff)
     go->SetSpellId(m_spellInfo->Id);
 
     ExecuteLogEffectSummonObject(effectInfo->Effect, go);
