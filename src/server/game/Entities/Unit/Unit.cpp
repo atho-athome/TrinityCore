@@ -87,6 +87,7 @@
 #include "SpellAuras.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "StringConvert.h"
@@ -2215,8 +2216,12 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
 }
 
 // Classic 1.60: the only spell being cast is one thrown from an explosive item (trade goods, explosives: dynamite, bombs, grenades)
+// (SpellMechanicsRules::MeleeSwingsDuringExplosiveCasts)
 bool Unit::IsClassicExplosiveCast() const
 {
+    if (!sRuleset.SpellMechanics().MeleeSwingsDuringExplosiveCasts())
+        return false;
+
     Spell const* generic = GetCurrentSpell(CURRENT_GENERIC_SPELL);
     if (!generic || GetCurrentSpell(CURRENT_CHANNELED_SPELL) || !generic->m_castItemEntry)
         return false;
@@ -3039,7 +3044,7 @@ void Unit::_UpdateSpells(uint32 time)
 void Unit::_UpdateAutoRepeatSpell()
 {
     SpellInfo const* autoRepeatSpellInfo = m_currentSpells[CURRENT_AUTOREPEAT_SPELL]->m_spellInfo;
-    bool const classicAutoShot = autoRepeatSpellInfo->Id == ClassicAutoShot::SpellId && GetTypeId() == TYPEID_PLAYER;
+    bool const classicAutoShot = sRuleset.SpellMechanics().AutoShotHasWindup() && autoRepeatSpellInfo->Id == ClassicAutoShot::SpellId && GetTypeId() == TYPEID_PLAYER;
 
     if (HasAuraType(SPELL_AURA_DISABLE_AUTOATTACK))
         return;
@@ -3201,7 +3206,8 @@ void Unit::SetCurrentCastSpell(Spell* pSpell)
         case CURRENT_AUTOREPEAT_SPELL:
         {
             // Classic 1.60: Auto Shot turned on (not the next shot of a running one) starts its half-second wind-up
-            if (pSpell->GetSpellInfo()->Id == ClassicAutoShot::SpellId
+            // (SpellMechanicsRules::AutoShotHasWindup)
+            if (sRuleset.SpellMechanics().AutoShotHasWindup() && pSpell->GetSpellInfo()->Id == ClassicAutoShot::SpellId
                 && (!m_currentSpells[CSpellType] || m_currentSpells[CSpellType]->GetSpellInfo()->Id != ClassicAutoShot::SpellId))
             {
                 m_classicAutoShotStillSince = GameTime::GetGameTimeMS();
@@ -3268,7 +3274,8 @@ void Unit::InterruptSpell(CurrentSpellTypes spellType, bool withDelayed, bool wi
 
         // Classic 1.60: a shot already in flight (Auto Shot, Shoot) lands; stopping the repeat stops the next shot, not this one.
         // Cancelling it here threw the arrow's damage away when the target was cleared or Auto Shot was stopped mid-flight.
-        if (spellType == CURRENT_AUTOREPEAT_SPELL && spell->getState() == SPELL_STATE_LAUNCHED)
+        // (SpellMechanicsRules::InFlightAutoRepeatShotLands)
+        if (spellType == CURRENT_AUTOREPEAT_SPELL && spell->getState() == SPELL_STATE_LAUNCHED && sRuleset.SpellMechanics().InFlightAutoRepeatShotLands())
         {
             m_currentSpells[spellType] = nullptr;
             spell->SetReferencedFromCurrent(false);
@@ -3302,7 +3309,7 @@ void Unit::FinishSpell(CurrentSpellTypes spellType, SpellCastResult result /*= S
 
 bool Unit::IsClassicAutoShotWindupDone() const
 {
-    if (GetTypeId() != TYPEID_PLAYER)
+    if (GetTypeId() != TYPEID_PLAYER || !sRuleset.SpellMechanics().AutoShotHasWindup())
         return true;
 
     // Auto Shot not on yet: this is the shot that turns it on, the wind-up starts with it
@@ -7019,7 +7026,8 @@ void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damag
 {
     // Classic 1.60 (vanilla): only paying mana starts the five second rule (Spell::TakePower); receiving it does not (Judgement of
     // Wisdom, Spiritual Attunement, Life Tap...), or a gain every few seconds would keep the window open. Other powers keep the retail rule.
-    if (powerType != POWER_MANA)
+    // (SpellMechanicsRules::OnlySpentManaStartsFiveSecondRule)
+    if (powerType != POWER_MANA || !sRuleset.SpellMechanics().OnlySpentManaStartsFiveSecondRule())
         if (Player* player = victim->ToPlayer())
             if (PowerTypeEntry const* powerTypeEntry = sDB2Manager.GetPowerTypeEntry(powerType))
                 if (powerTypeEntry->GetFlags().HasFlag(PowerTypeFlags::UseRegenInterrupt))
@@ -7028,8 +7036,8 @@ void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damag
     int32 gain = victim->ModifyPower(powerType, damage, false);
     int32 overEnergize = damage - gain;
     // Classic 1.60 (WoW Forever): Enrage's rage threatens with the bear form's threat multiplier; other rage gains (Blood Frenzy, Shifting
-    // Power) stay unscaled (wowsims/forever, MIT, docs/evidence EV-0035, EV-0037)
-    victim->GetThreatManager().ForwardThreatForAssistingMe(this, float(damage) / 2, spellInfo, !ClassicRageThreatTakesModifiers(spellInfo));
+    // Power) stay unscaled (wowsims/forever, MIT, docs/evidence EV-0035, EV-0037) (SpellMechanicsRules::PowerGainThreatTakesModifiers)
+    victim->GetThreatManager().ForwardThreatForAssistingMe(this, float(damage) / 2, spellInfo, !sRuleset.SpellMechanics().PowerGainThreatTakesModifiers(spellInfo));
     SendEnergizeSpellLog(victim, spellInfo->Id, gain, overEnergize, powerType);
 }
 
@@ -8588,8 +8596,8 @@ float Unit::GetPPMProcChance(uint32 WeaponSpeed, float PPM, SpellInfo const* spe
         if (Player* modOwner = GetSpellModOwner())
             modOwner->ApplySpellMod(spellProto, SpellModOp::ProcFrequency, PPM);
 
-    // Classic 1.60 (vanilla): not rounded down (Crusader on a 1.5 s weapon is 2.5%, not 2%; low rates no longer become 0)
-    return (WeaponSpeed * PPM) / 600.0f;               // result is chance in percents (probability = Speed_in_sec * (PPM / 60))
+    // SpellMechanicsRules::PPMChance (Classic 1.60: not rounded down)
+    return sRuleset.SpellMechanics().PPMChance(WeaponSpeed, PPM); // result is chance in percents (probability = Speed_in_sec * (PPM / 60))
 }
 
 void Unit::Mount(uint32 mount, uint32 VehicleId, uint32 creatureEntry)

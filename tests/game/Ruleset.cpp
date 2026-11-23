@@ -19,12 +19,16 @@
 #include "CombatRules.h"
 #include "ForeverCombatRules.h"
 #include "ForeverResistRules.h"
+#include "ForeverSpellMechanicsRules.h"
 #include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
 #include "RetailResistRules.h"
+#include "RetailSpellMechanicsRules.h"
 #include "RetailSpellRules.h"
 #include "ResistRules.h"
 #include "Ruleset.h"
+#include "SpellInfo.h"
+#include "SpellMechanicsRules.h"
 #include "SpellRules.h"
 #include "StatRules.h"
 #include "Unit.h"
@@ -56,7 +60,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         bool const added = RegisterRuleset("test-mixed", []
         {
             return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellMechanicsRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -66,6 +70,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(dynamic_cast<ForeverCombatRules const*>(&sRuleset.Combat()) != nullptr);
             CHECK(dynamic_cast<RetailSpellRules const*>(&sRuleset.Spells()) != nullptr);
             CHECK(dynamic_cast<RetailResistRules const*>(&sRuleset.Resists()) != nullptr);
+            CHECK(dynamic_cast<ForeverSpellMechanicsRules const*>(&sRuleset.SpellMechanics()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -155,5 +160,47 @@ TEST_CASE("Resist rules: spell hit table and partial resists", "[Ruleset]")
         CHECK(forever.ResistShare(nullptr, true, ClassicResistRoll::Spell) == 1.0f);
         CHECK(retail.TakesPartialResist(nullptr, ClassicResistRoll::Binary));
         CHECK(retail.ResistShare(nullptr, true, ClassicResistRoll::TenthShare) == 1.0f);
+    }
+}
+
+TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[Ruleset]")
+{
+    ForeverSpellMechanicsRules const forever;
+    RetailSpellMechanicsRules const retail;
+
+    SECTION("procs per minute: forever keeps the fraction, retail rounds down")
+    {
+        CHECK(forever.PPMChance(1500, 1.0f) == Catch::Approx(2.5f));
+        CHECK(retail.PPMChance(1500, 1.0f) == 2.0f);
+        CHECK(forever.PPMChance(3000, 1.0f) == Catch::Approx(5.0f));
+        CHECK(retail.PPMChance(3000, 1.0f) == 5.0f);
+    }
+
+    SECTION("a missed ability pays a fifth of its rage, energy or focus and no combo points (forever) or its full cost (retail)")
+    {
+        SpellPowerCost energy{ POWER_ENERGY, 35 };
+        CHECK(forever.PaysPowerCostOnMiss(energy));
+        CHECK(energy.Amount == 7);
+
+        SpellPowerCost mana{ POWER_MANA, 100 };
+        CHECK(forever.PaysPowerCostOnMiss(mana));
+        CHECK(mana.Amount == 100);
+
+        SpellPowerCost comboPoints{ POWER_COMBO_POINTS, 5 };
+        CHECK_FALSE(forever.PaysPowerCostOnMiss(comboPoints));
+
+        SpellPowerCost retailEnergy{ POWER_ENERGY, 35 };
+        CHECK(retail.PaysPowerCostOnMiss(retailEnergy));
+        CHECK(retailEnergy.Amount == 35);
+        SpellPowerCost retailComboPoints{ POWER_COMBO_POINTS, 5 };
+        CHECK(retail.PaysPowerCostOnMiss(retailComboPoints));
+    }
+
+    SECTION("pushback and global cooldown")
+    {
+        CHECK_FALSE(forever.PushbackHasHitLimit());
+        CHECK(retail.PushbackHasHitLimit());
+        CHECK_FALSE(forever.GlobalCooldownScalesWithHaste());
+        CHECK(retail.GlobalCooldownScalesWithHaste());
     }
 }

@@ -76,6 +76,7 @@
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "SpellRules.h"
@@ -1688,8 +1689,8 @@ void Spell::EffectEnergize()
 
     // Classic 1.60 (game rule 112): combo points belong to one target. The client shows them and allows finishers only while
     // UnitData ClassicComboTarget is the current target (official sniff: set when Sinister Strike awards the first point), and
-    // building points on another target starts over from zero
-    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->IsPlayer())
+    // building points on another target starts over from zero (SpellMechanicsRules::ComboPointsBelongToOneTarget)
+    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->IsPlayer() && sRuleset.SpellMechanics().ComboPointsBelongToOneTarget())
     {
         if (Unit* comboTarget = m_targets.GetUnitTarget(); comboTarget && comboTarget != unitCaster)
         {
@@ -2735,14 +2736,16 @@ void Spell::EffectEnchantItemTmp()
     }
 
     // select enchantment duration (Classic 1.60 poisons and imbues: from the spell, e.g. 1800 s, the enchant has none)
+    // (SpellMechanicsRules::TemporaryEnchantDurationAndChargesFromSpell)
+    bool const fromSpell = sRuleset.SpellMechanics().TemporaryEnchantDurationAndChargesFromSpell();
     uint32 duration = pEnchant->Duration;
-    if (!duration && effectValue > 0)
+    if (fromSpell && !duration && effectValue > 0)
         duration = uint32(effectValue);
 
     // Classic 1.60 rogue poisons: "$m2 charges" (or $m3) is the last dummy effect after this one whose value is not the duration; a charge
     // is used by each application (Player::CastItemCombatSpell). vMaNGOS keeps the same charges in spell_enchant_charges.
     uint32 charges = 0;
-    if (m_spellInfo->SpellFamilyName == SPELLFAMILY_ROGUE)
+    if (fromSpell && m_spellInfo->SpellFamilyName == SPELLFAMILY_ROGUE)
         for (SpellEffectInfo const& spellEffectInfo : m_spellInfo->GetEffects())
             if (spellEffectInfo.EffectIndex > effectInfo->EffectIndex && spellEffectInfo.IsEffect(SPELL_EFFECT_DUMMY))
                 if (int32 const value = int32(spellEffectInfo.CalcValue(m_caster)); value > 0 && uint32(value) != duration)
@@ -3734,8 +3737,9 @@ void Spell::EffectFeedPet()
 
     ExecuteLogEffectDestroyItem(effectInfo->Effect, foodItem->GetEntry());
 
-    // Classic 1.60: food gives hunter pets happiness, the trigger (Feed Pet Effect 1539) adds it every 2 s; vanilla benefit by level
-    if (pet->HasHappiness())
+    // SpellMechanicsRules::HunterPetFoodGivesHappiness: food gives hunter pets happiness, the trigger (Feed Pet Effect 1539) adds it
+    // every 2 s; vanilla benefit by level
+    if (sRuleset.SpellMechanics().HunterPetFoodGivesHappiness() && pet->HasHappiness())
     {
         int32 benefit = Pet::GetFoodBenefit(pet->GetLevel(), foodItem->GetTemplate()->GetBaseItemLevel());
         if (!benefit)
@@ -4713,9 +4717,8 @@ void Spell::EffectTransmitted()
 
             // end time of range when possible catch fish (FISHING_BOBBER_READY_TIME..GetDuration(m_spellInfo))
             // start time == fish-FISHING_BOBBER_READY_TIME (0..GetDuration(m_spellInfo)-FISHING_BOBBER_READY_TIME)
-            // Classic 1.60 (official beta sniff): the fish bites anywhere from a few seconds after the cast to near the end of
-            // the 30 s channel (8-25 s seen), not only at TC's three fixed times (17/23/25 s)
-            int32 lastSec = irand(3, std::max(3, duration / IN_MILLISECONDS - 5));
+            // SpellMechanicsRules::FishingBiteEndSeconds
+            int32 lastSec = sRuleset.SpellMechanics().FishingBiteEndSeconds(duration);
 
             // Duration of the fishing bobber can't be higher than the Fishing channeling duration
             duration = std::min(duration, duration - lastSec*IN_MILLISECONDS + FISHING_BOBBER_READY_TIME*IN_MILLISECONDS);

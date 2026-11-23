@@ -1,0 +1,156 @@
+/*
+ * This file is part of the TrinityCore Project. See AUTHORS file for Copyright information
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along
+ * with this program. If not, see <http://www.gnu.org/licenses/>.
+ */
+
+#include "RetailSpellMechanicsRules.h"
+#include "Random.h"
+#include "SpellInfo.h"
+#include <cmath>
+
+namespace Trinity::Rules
+{
+    bool RetailSpellMechanicsRules::AutoShotHasWindup() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::InFlightAutoRepeatShotLands() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::PushbackHasHitLimit() const
+    {
+        return true;                                        // Spells may only be delayed twice
+    }
+
+    bool RetailSpellMechanicsRules::GlobalCooldownScalesWithHaste() const
+    {
+        return true;
+    }
+
+    bool RetailSpellMechanicsRules::CorruptedMindFizzlesHeals() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::MeleeSwingsDuringExplosiveCasts() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::BlockedHitPaysFullPowerCost() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::PaysPowerCostOnMiss(SpellPowerCost& /*cost*/) const
+    {
+        return true;
+    }
+
+    bool RetailSpellMechanicsRules::SpendsComboPointsAfterEffects() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::OnlySpentManaStartsFiveSecondRule() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::ComboPointsBelongToOneTarget() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::PowerGainThreatTakesModifiers(SpellInfo const* /*spellInfo*/) const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::ShieldAbilitiesSkipWeaponProcs() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::TemporaryEnchantsIgnoreItemLevel() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::TemporaryEnchantDurationAndChargesFromSpell() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::PetSpellLearningChecksRankAndFamily() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::HunterPetFoodGivesHappiness() const
+    {
+        return false;
+    }
+
+    int32 RetailSpellMechanicsRules::FishingBiteEndSeconds(int32 /*channelDurationMs*/) const
+    {
+        int32 lastSec = 0;
+        switch (urand(0, 2))
+        {
+            case 0: lastSec =  3; break;
+            case 1: lastSec =  7; break;
+            case 2: lastSec = 13; break;
+        }
+        return lastSec;
+    }
+
+    uint32 RetailSpellMechanicsRules::MoonkinFormPassiveSpell() const
+    {
+        return 0;
+    }
+
+    bool RetailSpellMechanicsRules::UnchainedRanksDoNotStack() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::ExtraAttackProcsBlockEachOther() const
+    {
+        return false;
+    }
+
+    float RetailSpellMechanicsRules::PPMChance(uint32 speedMs, float ppm) const
+    {
+        return std::floor((speedMs * ppm) / 600.0f);       // result is chance in percents (probability = Speed_in_sec * (PPM / 60))
+    }
+
+    bool RetailSpellMechanicsRules::PPMOnSpellsUsesCastTime() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::PPMOnHitTakenUsesAttackerSpeed() const
+    {
+        return false;
+    }
+
+    bool RetailSpellMechanicsRules::PPMOnNonDamageSpells() const
+    {
+        return false;
+    }
+}

@@ -59,6 +59,7 @@
 #include "SpellAuraEffects.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "SpellRules.h"
@@ -489,6 +490,7 @@ m_spellValue(new SpellValue(m_spellInfo, caster)), _spellEvent(nullptr)
     m_executedCurrently = false;
     m_delayStart = 0;
     m_delayMoment = 0;
+    m_delayAtDamageCount = 0;
 
     m_applyMultiplierMask = 0;
     memset(m_damageMultipliers, 0, sizeof(m_damageMultipliers));
@@ -3024,11 +3026,9 @@ void Spell::TargetInfo::DoDamageAndTriggers(Spell* spell)
             // item spells (spell hit of non-damage spell may also activate items, for example seal of corruption hidden hit)
             if (caster->GetTypeId() == TYPEID_PLAYER && (procSpellType & (PROC_SPELL_TYPE_DAMAGE | PROC_SPELL_TYPE_NO_DMG_HEAL)))
             {
-                // Classic 1.60 (WoW Forever): an ability that requires a shield (Shield Slam, Shield Bash) strikes with the shield, so a weapon's
-                // chance-on-hit spell and its combat enchant never hear it; equip auras still do. Fiery Blaze 0 of 617 Shield Slams and 0 of
-                // 78 Shield Bashes against 212 of 1,517 white hits; Rock on Stick 0 of 157 Shield Slams (wowsims/forever, MIT, docs/evidence
-                // EV-0021, docs/rulings R-0041).
-                bool const requiresShield = spell->m_spellInfo->EquippedItemClass == ITEM_CLASS_ARMOR
+                // SpellMechanicsRules::ShieldAbilitiesSkipWeaponProcs: an ability that requires a shield (Shield Slam, Shield Bash) strikes
+                // with the shield, so a weapon's chance-on-hit spell and its combat enchant never hear it; equip auras still do
+                bool const requiresShield = sRuleset.SpellMechanics().ShieldAbilitiesSkipWeaponProcs() && spell->m_spellInfo->EquippedItemClass == ITEM_CLASS_ARMOR
                     && (spell->m_spellInfo->EquippedItemSubClassMask & (1 << ITEM_SUBCLASS_ARMOR_SHIELD));
                 if (spell->m_spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MELEE || spell->m_spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED)
                     if (!spell->m_spellInfo->HasAttribute(SPELL_ATTR0_CANCELS_AUTO_ATTACK_COMBAT) && !spell->m_spellInfo->HasAttribute(SPELL_ATTR4_SUPPRESS_WEAPON_PROCS) && !requiresShield)
@@ -5679,8 +5679,9 @@ void Spell::TakePower()
             if (!targetGUID.IsEmpty())
                 hit = std::ranges::any_of(m_UniqueTargetInfo, [&](TargetInfo const& targetInfo)
                 {
-                    // Classic 1.60: a blocked hit landed (partly blocked damage), it is no miss
-                    return targetInfo.TargetGUID == targetGUID && (targetInfo.MissCondition == SPELL_MISS_NONE || targetInfo.MissCondition == SPELL_MISS_BLOCK);
+                    // SpellMechanicsRules::BlockedHitPaysFullPowerCost: a blocked hit landed (partly blocked damage), it is no miss
+                    return targetInfo.TargetGUID == targetGUID && (targetInfo.MissCondition == SPELL_MISS_NONE
+                        || (targetInfo.MissCondition == SPELL_MISS_BLOCK && sRuleset.SpellMechanics().BlockedHitPaysFullPowerCost()));
                 });
         }
     }
@@ -5698,15 +5699,9 @@ void Spell::TakePower()
             if (Player* modOwner = unitCaster->GetSpellModOwner())
                 modOwner->ApplySpellMod(m_spellInfo, SpellModOp::PowerCostOnMiss, cost.Amount);
 
-            // Classic 1.60 (WoW Forever): an ability flagged Discount Power On Miss whose target misses, dodges, parries or is immune
-            // pays a fifth of its rage, energy or focus (80% back) and keeps the combo points it would spend. A failed Ferocious Bite
-            // spent 6.1 to 6.7 of its 35 energy on 5 avoided bites and kept its combo points (wowsims/forever, MIT,
-            // sim/core/spelldata/attributes.go MissRefund, docs/evidence EV-0031). The flag is on nearly every warrior, rogue and feral
-            // ability.
-            if (cost.Power == POWER_COMBO_POINTS)
+            // SpellMechanicsRules::PaysPowerCostOnMiss (forever: a fifth of rage, energy or focus, no combo points)
+            if (!sRuleset.SpellMechanics().PaysPowerCostOnMiss(cost))
                 continue;
-            if (cost.Power == POWER_RAGE || cost.Power == POWER_ENERGY || cost.Power == POWER_FOCUS)
-                cost.Amount -= CalculatePct(cost.Amount, 80);
         }
 
         if (cost.Power == POWER_RUNES)
@@ -5727,7 +5722,7 @@ void Spell::TakePower()
 
         // a finisher's damage, durations and procs read the caster's combo points while its effects run (SpellEffectInfo::CalcValue),
         // so the points are spent after the effects (SpendPendingComboPoints), not here
-        if (cost.Power == POWER_COMBO_POINTS && cost.Amount > 0 && unitCaster->IsPlayer())
+        if (cost.Power == POWER_COMBO_POINTS && cost.Amount > 0 && unitCaster->IsPlayer() && sRuleset.SpellMechanics().SpendsComboPointsAfterEffects())
         {
             m_comboPointsPending += cost.Amount;
             continue;
@@ -5735,8 +5730,8 @@ void Spell::TakePower()
 
         unitCaster->ModifyPower(cost.Power, -cost.Amount);
 
-        // Classic 1.60 (vanilla): paying mana starts the five second rule (Player::GetPowerRegen, ClassicManaRegen.h)
-        if (cost.Power == POWER_MANA && cost.Amount > 0)
+        // SpellMechanicsRules::OnlySpentManaStartsFiveSecondRule: paying mana starts the five second rule (Player::GetPowerRegen, ClassicManaRegen.h)
+        if (cost.Power == POWER_MANA && cost.Amount > 0 && sRuleset.SpellMechanics().OnlySpentManaStartsFiveSecondRule())
             if (Player* manaPlayer = unitCaster->ToPlayer())
                 manaPlayer->InterruptPowerRegen(POWER_MANA);
     }
@@ -6086,8 +6081,9 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
             if ((IsAutoRepeat() || m_spellInfo->CategoryId == 76) && !m_caster->ToUnit()->isAttackReady(RANGED_ATTACK))
                 return SPELL_FAILED_DONT_REPORT;
 
-            // Classic 1.60: Auto Shot waits for its half-second wind-up like it waits for the swing timer (queued, shot on a later update)
-            if (m_spellInfo->Id == ClassicAutoShot::SpellId && !m_caster->ToUnit()->IsClassicAutoShotWindupDone())
+            // SpellMechanicsRules::AutoShotHasWindup: Auto Shot waits for its half-second wind-up like it waits for the swing timer (queued,
+            // shot on a later update)
+            if (m_spellInfo->Id == ClassicAutoShot::SpellId && sRuleset.SpellMechanics().AutoShotHasWindup() && !m_caster->ToUnit()->IsClassicAutoShotWindupDone())
                 return SPELL_FAILED_DONT_REPORT;
         }
     }
@@ -6406,7 +6402,8 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
     // triggers 29184 / 29195 / 29197 / 29199: SPELL_AURA_OVERRIDE_CLASS_SCRIPTS with misc value 4327, for 60 s. While that lasts the
     // caster's healing spells fizzle (VMaNGOS Spell::CheckCast, "Loatheb Corrupted Mind spell failed"). Nothing here read misc value
     // 4327, so every healer healed through the whole fight. Spells from items (potions, healthstones, bandages) still work.
-    if (!IsTriggered() && !m_CastItem)
+    // SpellMechanicsRules::CorruptedMindFizzlesHeals
+    if (sRuleset.SpellMechanics().CorruptedMindFizzlesHeals() && !IsTriggered() && !m_CastItem)
     {
         if (Unit const* unitCaster = m_caster->ToUnit())
         {
@@ -6485,8 +6482,11 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                 if (m_spellInfo->SpellLevel > pet->GetLevel())
                     return SPELL_FAILED_LOWLEVEL;
 
-                // Classic 1.60: the Grimoire spells (20270...) have no level of their own any more, so check the taught rank
-                // (vanilla spellLevel of the grimoire), and only teach a demon spells of its own family skill line
+                // SpellMechanicsRules::PetSpellLearningChecksRankAndFamily: the Grimoire spells (20270...) have no level of their own any
+                // more, so check the taught rank (vanilla spellLevel of the grimoire), and only teach a demon spells of its own family skill line
+                if (!sRuleset.SpellMechanics().PetSpellLearningChecksRankAndFamily())
+                    break;
+
                 if (learn_spellproto->SpellLevel > pet->GetLevel())
                     return SPELL_FAILED_LOWLEVEL;
 
@@ -6622,8 +6622,8 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                 if (foodItem->GetTemplate()->GetBaseItemLevel() + 30 <= pet->GetLevel())
                    return SPELL_FAILED_FOOD_LOWLEVEL;
 
-                // Classic 1.60: food more than 14 levels below the pet gives no happiness
-                if (pet->HasHappiness() && !Pet::GetFoodBenefit(pet->GetLevel(), foodItem->GetTemplate()->GetBaseItemLevel()))
+                // SpellMechanicsRules::HunterPetFoodGivesHappiness: food more than 14 levels below the pet gives no happiness
+                if (sRuleset.SpellMechanics().HunterPetFoodGivesHappiness() && pet->HasHappiness() && !Pet::GetFoodBenefit(pet->GetLevel(), foodItem->GetTemplate()->GetBaseItemLevel()))
                    return SPELL_FAILED_FOOD_LOWLEVEL;
 
                 if (m_caster->ToPlayer()->IsInCombat() || pet->IsInCombat())
@@ -8194,9 +8194,16 @@ SpellCastResult Spell::CheckItems(int32* param1 /*= nullptr*/, int32* param2 /*=
                         return SPELL_FAILED_NOT_TRADEABLE;
                 }
 
-                // Classic 1.60 (vanilla, VMaNGOS Spell::CheckItems): no item level restriction. Poisons, sharpening stones, weightstones,
-                // oils and shaman imbues go on any weapon; the retail check (required level of the weapon at least the spell level, e.g.
-                // 20 for Instant Poison and Crippling Poison) refused them on every weapon below level 20 with "Target is too low level".
+                // Apply item level restriction (SpellMechanicsRules::TemporaryEnchantsIgnoreItemLevel: none in Classic 1.60)
+                if (!m_spellInfo->HasAttribute(SPELL_ATTR2_ALLOW_LOW_LEVEL_BUFF) && !sRuleset.SpellMechanics().TemporaryEnchantsIgnoreItemLevel())
+                {
+                    uint32 requiredLevel = item->GetRequiredLevel();
+                    if (!requiredLevel)
+                        requiredLevel = item->GetItemLevel(item->GetOwner());
+
+                    if (requiredLevel < m_spellInfo->BaseLevel)
+                        return SPELL_FAILED_LOWLEVEL;
+                }
                 if (m_CastItem && m_spellInfo->MaxLevel > 0 && item->GetItemLevel(item->GetOwner()) > m_spellInfo->MaxLevel)
                     return SPELL_FAILED_HIGHLEVEL;
                 break;
@@ -8439,8 +8446,10 @@ void Spell::Delayed() // only called in DealDamage()
     if (!unitCaster)
         return;
 
-    // Classic 1.60 (vanilla, wowsims/forever): every damaging hit pushes the cast back 500 ms, with no cap on the number of hits (the
-    // two-hit cap is a Wrath rule); the cast never goes back past its full cast time (below)
+    // SpellMechanicsRules::PushbackHasHitLimit (Classic 1.60: no cap on the number of hits; the cast never goes back past its full cast time)
+    if (sRuleset.SpellMechanics().PushbackHasHitLimit() && IsDelayableNoMore()) // Spells may only be delayed twice
+        return;
+
     //check pushback reduce
     int32 delaytime = 500;                                  // spellcasting delay is normally 500ms
 
@@ -8477,7 +8486,10 @@ void Spell::DelayedChannel()
     if (m_spellState != SPELL_STATE_CHANNELING)
         return;
 
-    // Classic 1.60: no cap on the number of hits that shorten a channel (see Spell::Delayed)
+    // SpellMechanicsRules::PushbackHasHitLimit (Classic 1.60: no cap on the number of hits that shorten a channel)
+    if (sRuleset.SpellMechanics().PushbackHasHitLimit() && IsDelayableNoMore()) // Spells may only be delayed twice
+        return;
+
     //check pushback reduce
     // should be affected by modifiers, not take the dbc duration.
     int32 duration = ((m_channelDuration > 0) ? m_channelDuration : m_spellInfo->GetDuration());
@@ -9673,7 +9685,27 @@ void Spell::TriggerGlobalCooldown()
             gcd = Milliseconds(intGcd);
         }
 
-        // Classic 1.60 (vanilla): the global cooldown is not shortened by spell haste or haste regen (retail scaled it down to 0.75 s)
+        // SpellMechanicsRules::GlobalCooldownScalesWithHaste (Classic 1.60: the global cooldown is not shortened by spell haste or haste regen)
+        if (sRuleset.SpellMechanics().GlobalCooldownScalesWithHaste())
+        {
+            bool isMeleeOrRangedSpell = m_spellInfo->DmgClass == SPELL_DAMAGE_CLASS_MELEE ||
+                m_spellInfo->DmgClass == SPELL_DAMAGE_CLASS_RANGED ||
+                m_spellInfo->HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) ||
+                m_spellInfo->HasAttribute(SPELL_ATTR0_IS_ABILITY);
+
+            // Apply haste rating
+            if (gcd > MinGCD && ((m_spellInfo->StartRecoveryCategory == 133 && !isMeleeOrRangedSpell)))
+            {
+                gcd = Milliseconds(int64(gcd.count() * m_caster->ToUnit()->m_unitData->ModSpellHaste));
+                RoundToInterval(gcd, MinGCD, MaxGCD);
+            }
+
+            if (gcd > MinGCD && m_caster->ToUnit()->HasAuraTypeWithAffectMask(SPELL_AURA_MOD_GLOBAL_COOLDOWN_BY_HASTE_REGEN, m_spellInfo))
+            {
+                gcd = Milliseconds(int64(gcd.count() * m_caster->ToUnit()->m_unitData->ModHasteRegen));
+                RoundToInterval(gcd, MinGCD, MaxGCD);
+            }
+        }
 
         // PlayerbotV2 pacing multiplier (bots only): scales the GCD, floor 750 ms.
         if (m_caster->GetTypeId() == TYPEID_PLAYER)
