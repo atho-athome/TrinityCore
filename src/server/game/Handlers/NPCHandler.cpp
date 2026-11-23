@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "Battleground.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "Creature.h"
 #include "CreatureAI.h"
@@ -402,6 +403,18 @@ void WorldSession::HandleSetPetSlot(WorldPackets::NPC::SetPetSlot& setPetSlot)
     if (!CheckStableMaster(setPetSlot.StableMaster))
     {
         SendPetStableResult(StableResult::NotStableMaster);
+        return;
+    }
+
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        if (setPetSlot.DestSlot >= PET_SAVE_LAST_STABLE_SLOT)
+        {
+            SendPetStableResult(StableResult::InvalidSlot);
+            return;
+        }
+
+        _player->SetPetSlot(setPetSlot.PetNumber, PetSaveMode(setPetSlot.DestSlot));
         return;
     }
 

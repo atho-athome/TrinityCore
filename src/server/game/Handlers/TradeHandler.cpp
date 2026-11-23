@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "AccountMgr.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
 #include "Item.h"
@@ -611,9 +612,14 @@ void WorldSession::HandleCancelTradeOpcode(WorldPackets::Trade::CancelTrade& /*c
 
 void WorldSession::HandleInitiateTradeOpcode(WorldPackets::Trade::InitiateTrade& initiateTrade)
 {
-    // the client only asks for a trade when it has none open, a trade still held here is stale
+    // the client only asks for a trade when it has none open, a trade still held here is stale (retail: upstream ignores the request)
     if (GetPlayer()->m_trade)
+    {
+        if (!ClassicOpcodes::IsClassicClient())
+            return;
+
         GetPlayer()->TradeCancel(true);
+    }
 
     WorldPackets::Trade::TradeStatus info;
     if (!GetPlayer()->IsAlive())
@@ -727,6 +733,12 @@ void WorldSession::HandleInitiateTradeOpcode(WorldPackets::Trade::InitiateTrade&
 
     info.Status = TRADE_STATUS_PROPOSED;
     info.Partner = _player->GetGUID();
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        pOther->GetSession()->SendTradeStatus(info);
+        return;
+    }
+
     info.PartnerAccount = GetBattlenetAccountGUID();
     pOther->GetSession()->SendTradeStatus(info);
 
@@ -761,6 +773,8 @@ void WorldSession::HandleSetTradeItemOpcode(WorldPackets::Trade::SetTradeItem& s
         SendTradeStatus(info);
         return;
     }
+
+    WorldPackets::Item::InventoryPosFromClient(setTradeItem.PackSlot, setTradeItem.ItemSlotInPack);
 
     // check cheating, can't fail with correct client operations
     Item* item = _player->GetItemByPos(setTradeItem.PackSlot, setTradeItem.ItemSlotInPack);
