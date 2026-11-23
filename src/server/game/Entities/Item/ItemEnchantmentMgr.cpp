@@ -20,9 +20,11 @@
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "ItemBonusMgr.h"
+#include "ItemRules.h"
 #include "ItemTemplate.h"
 #include "Log.h"
 #include "ObjectMgr.h"
+#include "Ruleset.h"
 #include "Timer.h"
 #include <list>
 #include <vector>
@@ -104,7 +106,7 @@ ItemRandomBonusListId GenerateItemRandomBonusListId(uint32 item_id)
     return *Trinity::Containers::SelectRandomWeightedContainerElement(tab->second.BonusListIDs, std::span(tab->second.Chances));
 }
 
-float GetRandomPropertyPoints(uint32 itemLevel, uint32 quality, uint32 inventoryType, uint32 /*subClass*/)
+float GetRandomPropertyPoints(uint32 itemLevel, uint32 quality, uint32 inventoryType, uint32 subClass)
 {
     uint32 propIndex;
 
@@ -138,13 +140,12 @@ float GetRandomPropertyPoints(uint32 itemLevel, uint32 quality, uint32 inventory
         case INVTYPE_HOLDABLE:
             propIndex = 2;
             break;
-        // Classic 1.60: every ranged weapon (bow, gun, crossbow, thrown, wand) takes the fifth column, as the client's tooltip does;
-        // retail gives bows, guns and thrown the two-hand column and wands the one-hand one. With the client's RandPropPoints and
-        // ItemSparse: Ragefire Wand 7513 (item level 40, rare) +3 Intellect (one-hand column: +4), Mithril Blunderbuss 10508 (41,
-        // uncommon) +5 Agility (two-hand column: +17). Found by the Everlake core (GPL); our own code.
+        // ranged weapons: Classic 1.60 the fifth column, retail the two-hand one (wands the one-hand one)
         case INVTYPE_RANGED:
         case INVTYPE_THROWN:
         case INVTYPE_RANGEDRIGHT:
+            propIndex = sRuleset.Items().RangedRandomPropertyIndex(inventoryType, subClass);
+            break;
         case INVTYPE_RELIC:
             propIndex = 4;
             break;

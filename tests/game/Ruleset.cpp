@@ -20,11 +20,15 @@
 #include "CreatureRules.h"
 #include "ForeverCreatureRules.h"
 #include "ForeverCombatRules.h"
+#include "ForeverItemRules.h"
 #include "ForeverResistRules.h"
 #include "ForeverSpellDataRules.h"
 #include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
 #include "RetailCreatureRules.h"
+#include "ItemRules.h"
+#include "ItemTemplate.h"
+#include "RetailItemRules.h"
 #include "RetailResistRules.h"
 #include "RetailSpellDataRules.h"
 #include "RetailSpellRules.h"
@@ -62,7 +66,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         bool const added = RegisterRuleset("test-mixed", []
         {
             return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<RetailCreatureRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<ForeverItemRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -74,6 +78,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(dynamic_cast<RetailResistRules const*>(&sRuleset.Resists()) != nullptr);
             CHECK(dynamic_cast<ForeverSpellDataRules const*>(&sRuleset.SpellData()) != nullptr);
             CHECK(dynamic_cast<RetailCreatureRules const*>(&sRuleset.Creatures()) != nullptr);
+            CHECK(dynamic_cast<ForeverItemRules const*>(&sRuleset.Items()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -224,5 +229,45 @@ TEST_CASE("Creature rules: creature damage and pets", "[Ruleset]")
         CHECK_FALSE(retail.PetsKeepCreatureAttackSpeed());
         CHECK(forever.HunterPetHappinessAndLoyalty());
         CHECK_FALSE(retail.HunterPetHappinessAndLoyalty());
+}
+
+TEST_CASE("Item rules: durability, random stats, auction deposit", "[Ruleset]")
+{
+    ForeverItemRules const forever;
+    RetailItemRules const retail;
+
+    SECTION("durability loss auras: forever multiplies by the aura multiplier, retail divides")
+    {
+        CHECK(forever.DurabilityLoss(0.1f, 0.8f) == Catch::Approx(0.08f));
+        CHECK(retail.DurabilityLoss(0.1f, 0.5f) == Catch::Approx(0.2f));
+    }
+
+    SECTION("ranged weapons take the fifth RandPropPoints column in forever, the two-hand or wand column in retail")
+    {
+        CHECK(forever.RangedRandomPropertyIndex(INVTYPE_RANGED, ITEM_SUBCLASS_WEAPON_BOW) == 4);
+        CHECK(forever.RangedRandomPropertyIndex(INVTYPE_RANGEDRIGHT, ITEM_SUBCLASS_WEAPON_WAND) == 4);
+        CHECK(retail.RangedRandomPropertyIndex(INVTYPE_RANGED, ITEM_SUBCLASS_WEAPON_BOW) == 0);
+        CHECK(retail.RangedRandomPropertyIndex(INVTYPE_THROWN, ITEM_SUBCLASS_WEAPON_THROWN) == 0);
+        CHECK(retail.RangedRandomPropertyIndex(INVTYPE_RANGEDRIGHT, ITEM_SUBCLASS_WEAPON_WAND) == 3);
+        CHECK(retail.RangedRandomPropertyIndex(INVTYPE_RANGEDRIGHT, ITEM_SUBCLASS_WEAPON_GUN) == 0);
+    }
+
+    SECTION("auction deposit per period: forever DepositRate% of the sell price, retail 15% rounded up to silver, at least 1 silver")
+    {
+        CHECK(forever.ItemAuctionDeposit(1000, 5) == 50);
+        CHECK(forever.ItemAuctionDeposit(1, 5) == 1);
+        CHECK(forever.CommodityAuctionDeposit(1000, 20, 25) == 5000);
+        CHECK(retail.ItemAuctionDeposit(1000, 5) == 200);
+        CHECK(retail.ItemAuctionDeposit(1, 5) == 100);
+        CHECK(retail.CommodityAuctionDeposit(1000, 20, 25) == 3000);
+    }
+
+    SECTION("thrown weapon skill and the Shadow Oil proc cooldown are forever only")
+    {
+        CHECK(forever.ThrownWeaponSkill() == 176);
+        CHECK(retail.ThrownWeaponSkill() == 0);
+        CHECK(forever.CombatEnchantProcCooldown(25) == 10s);
+        CHECK(forever.CombatEnchantProcCooldown(26) == 0ms);
+        CHECK(retail.CombatEnchantProcCooldown(25) == 0ms);
     }
 }
