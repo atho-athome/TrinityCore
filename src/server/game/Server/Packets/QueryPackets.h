@@ -45,6 +45,7 @@ namespace WorldPackets
 
             void Read() override;
 
+            uint32 CreatureID = 0;              // retail: one entry per query (also the only element of CreatureIDs)
             std::vector<uint32> CreatureIDs;    // Classic 1.60 batches up to 63 entries in one query
         };
 

@@ -16,6 +16,7 @@
  */
 
 #include "WorldSession.h"
+#include "ClassicOpcodes.h"
 #include "GameTime.h"
 #include "HotfixPackets.h"
 #include "Log.h"
@@ -60,7 +61,7 @@ void WorldSession::HandleDBQueryBulk(WorldPackets::Hotfix::DBQueryBulk& dbQuery)
             // A TACT key we don't hold: answer "not public", as live does for every key Blizzard hasn't released. A client
             // with an empty hotfix cache asks for dozens of them while entering the world, and the 1.60.1.70938 client
             // crashes (null read) after a batch of Invalid answers for TactKey.
-            if (dbQuery.TableHash == TactKeyTableHash)
+            if (ClassicOpcodes::IsClassicClient() && dbQuery.TableHash == TactKeyTableHash)
                 dbReply.Status = DB2Manager::HotfixRecord::Status::NotPublic;
         }
 

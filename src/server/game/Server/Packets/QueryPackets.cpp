@@ -18,6 +18,7 @@
 #include "QueryPackets.h"
 #include "BattlenetAccountMgr.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "ClubUtils.h"
 #include "ObjectMgr.h"
 #include "PacketOperators.h"
@@ -63,6 +64,13 @@ namespace WorldPackets::Query
 {
 void QueryCreature::Read()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket >> CreatureID;
+        CreatureIDs.assign(1, CreatureID);
+        return;
+    }
+
     // Classic 1.60: 6-bit entry count (flushed), then the creature ids; the official client batches up to 11 per query
     // (sniffs of the official beta), reading only one left the others nameless ("Unknown")
     uint32 count = _worldPacket.ReadBits(6);
@@ -76,11 +84,21 @@ WorldPacket const* QueryCreatureResponse::Write()
 {
     // Classic 1.60.1.70009 batches creature queries: 6-bit entry count (flushed), then per entry the retail layout below
     // (client decoder rva 0xA0D800; CMSG_QUERY_CREATURE also starts with the count byte, 0x04 = 1 entry)
-    _worldPacket << Bits<6>(1);
-    _worldPacket.FlushBits();
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket << Bits<6>(1);
+        _worldPacket.FlushBits();
 
-    _worldPacket << uint32(CreatureID);
-    _worldPacket << uint8(Allow ? 0 : 1);       // Classic: result byte, stats follow only when it is 0 (retail: Allow bit)
+        _worldPacket << uint32(CreatureID);
+        _worldPacket << uint8(Allow ? 0 : 1);       // Classic: result byte, stats follow only when it is 0 (retail: Allow bit)
+    }
+    else
+    {
+        _worldPacket << uint32(CreatureID);
+        _worldPacket << Bits<1>(Allow);
+
+        _worldPacket.FlushBits();
+    }
 
     if (Allow)
     {
@@ -203,8 +221,11 @@ ByteBuffer& operator<<(ByteBuffer& data, PlayerGuidLookupData const& lookupData)
     // the surname and one more (sent empty) - and their text after the name
     data << Bits<1>(lookupData.IsDeleted);
     data << SizedString::BitsSize<6>(lookupData.Name);
-    data << SizedString::BitsSize<9>(lookupData.Surname);
-    data << Bits<9>(0);
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        data << SizedString::BitsSize<9>(lookupData.Surname);
+        data << Bits<9>(0);
+    }
 
     for (uint8 i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
         data << SizedString::BitsSize<7>(lookupData.DeclinedNames.name[i]);
@@ -224,7 +245,8 @@ ByteBuffer& operator<<(ByteBuffer& data, PlayerGuidLookupData const& lookupData)
     data << uint8(lookupData.PvpFaction);
     data << int32(lookupData.TimerunningSeasonID);
     data << SizedString::Data(lookupData.Name);
-    data << SizedString::Data(lookupData.Surname);
+    if (ClassicOpcodes::IsClassicClient())
+        data << SizedString::Data(lookupData.Surname);
 
     return data;
 }

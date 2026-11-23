@@ -19,6 +19,7 @@
 #include "AuthenticationPackets.h"
 #include "BattlenetRpcErrorCodes.h"
 #include "CharacterTemplateDataStore.h"
+#include "ClassicOpcodes.h"
 #include "ClientConfigPackets.h"
 #include "DisableMgr.h"
 #include "GameTime.h"
@@ -108,14 +109,16 @@ void WorldSession::SendSetTimeZoneInformation()
 void WorldSession::SendFeatureSystemStatusGlueScreen()
 {
     WorldPackets::System::FeatureSystemStatusGlueScreen features;
-    features.BpayStoreAvailable = true;             // Classic 1.60: custom shop2 catalog shop (classic_re/shop_server.py)
+    features.BpayStoreAvailable = ClassicOpcodes::IsClassicClient(); // Classic 1.60: custom shop2 catalog shop (classic_re/shop_server.py)
     features.BpayStoreDisabledByParentalControls = false;
-    features.CommerceServerEnabled = true;
+    if (ClassicOpcodes::IsClassicClient())
+        features.CommerceServerEnabled = true;
     features.CharUndeleteEnabled = sWorld->getBoolConfig(CONFIG_FEATURE_SYSTEM_CHARACTER_UNDELETE_ENABLED);
     features.MaxCharactersOnThisRealm = sWorld->getIntConfig(CONFIG_CHARACTERS_PER_REALM);
     features.MinimumExpansionLevel = EXPANSION_CLASSIC;
     features.MaximumExpansionLevel = sWorld->getIntConfig(CONFIG_EXPANSION);
-    features.ContentSetID = int32(sRealmList->GetCurrentRealmContentSet()); // Classic 1.60: season of this realm's ruleset
+    if (ClassicOpcodes::IsClassicClient())
+        features.ContentSetID = int32(sRealmList->GetCurrentRealmContentSet()); // Classic 1.60: season of this realm's ruleset
 
     features.EuropaTicketSystemStatus.emplace();
     features.EuropaTicketSystemStatus->ThrottleState.MaxTries = 10;
@@ -143,6 +146,24 @@ void WorldSession::SendFeatureSystemStatusGlueScreen()
     features.AvailableGameModeIDs.push_back(8); // GameMode.db2, standard
 
     SendPacket(features.Write());
+
+    WorldPackets::System::MirrorVarSingle retailVars[] =
+    {
+        { "raidLockoutExtendEnabled"sv, "1"sv },
+        { "sellAllJunkEnabled"sv, "1"sv },
+        { "bypassItemLevelScalingCode"sv, "0"sv },
+        { "shop2Enabled"sv, "0"sv },
+        { "bpayStoreEnable"sv, "0"sv },
+        { "recentAlliesEnabledClient"sv, "0"sv },
+        { "browserEnabled"sv, "0"sv },
+        { "housingEnableCreateGuildNeighborhood"sv, "0"sv },
+        { "housingEnableDeleteHouse"sv, "0"sv },
+        { "housingServiceEnabled"sv, "0"sv },
+        { "housingEnableMoveHouse"sv, "0"sv },
+        { "housingEnableCreateCharterNeighborhood"sv, "0"sv },
+        { "housingEnableBuyHouse"sv, "0"sv },
+        { "housingMarketEnabled"sv, "0"sv },
+    };
 
     WorldPackets::System::MirrorVarSingle vars[] =
     {
@@ -182,6 +203,9 @@ void WorldSession::SendFeatureSystemStatusGlueScreen()
     };
 
     WorldPackets::System::MirrorVars variables;
-    variables.Variables = vars;
+    if (ClassicOpcodes::IsClassicClient())
+        variables.Variables = vars;
+    else
+        variables.Variables = retailVars;
     SendPacket(variables.Write());
 }
