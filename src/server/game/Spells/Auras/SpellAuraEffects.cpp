@@ -42,6 +42,7 @@
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellHistory.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellRules.h"
 #include "SpellScript.h"
@@ -1490,7 +1491,8 @@ bool AuraEffect::CheckEffectProc(AuraApplication* aurApp, ProcEventInfo& eventIn
 
                     // Classic 1.60 (vanilla, VMaNGOS HandleProcTriggerSpell): no extra attack proc at all while the extra attacks of another one
                     // are pending or running (Windfury cannot start Sword Specialization or Hand of Justice and the reverse), except Reckoning
-                    if (lastExtraAttackSpell && triggerSpellId != 20178)
+                    // (SpellMechanicsRules::ExtraAttackProcsBlockEachOther)
+                    if (sRuleset.SpellMechanics().ExtraAttackProcsBlockEachOther() && lastExtraAttackSpell && triggerSpellId != 20178)
                         return false;
                 }
             }
@@ -1576,7 +1578,7 @@ void AuraEffect::HandleShapeshiftBoosts(Unit* target, bool apply) const
             spellId4 = 106899;
             break;
         case FORM_MOONKIN_FORM:
-            spellId = 24905; // Moonkin Form (Passive): armor from items, as the form tooltip says
+            spellId = sRuleset.SpellMechanics().MoonkinFormPassiveSpell();
             break;
         case FORM_FLIGHT_FORM:
             spellId = 33948;
@@ -6345,7 +6347,7 @@ void AuraEffect::HandlePeriodicEnergizeAuraTick(Unit* target, Unit* caster) cons
     target->SendPeriodicAuraLog(&pInfo);
 
     if (caster)
-        target->GetThreatManager().ForwardThreatForAssistingMe(caster, float(gain)*0.5f, GetSpellInfo(), !Unit::ClassicRageThreatTakesModifiers(GetSpellInfo()));
+        target->GetThreatManager().ForwardThreatForAssistingMe(caster, float(gain)*0.5f, GetSpellInfo(), !sRuleset.SpellMechanics().PowerGainThreatTakesModifiers(GetSpellInfo()));
 }
 
 void AuraEffect::HandlePeriodicPowerBurnAuraTick(Unit* target, Unit* caster) const

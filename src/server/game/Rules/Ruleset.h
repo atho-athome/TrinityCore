@@ -40,6 +40,7 @@ namespace Trinity::Rules
     class ItemRules;
     class ResistRules;
     class SpellDataRules;
+    class SpellMechanicsRules;
     class SpellRules;
     class StatRules;
 
@@ -47,7 +48,7 @@ namespace Trinity::Rules
     {
     public:
         Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
-            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items);
+            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items, std::unique_ptr<SpellMechanicsRules> spellMechanics);
         ~Ruleset();
 
         Ruleset(Ruleset const&) = delete;
@@ -69,6 +70,8 @@ namespace Trinity::Rules
         CreatureRules const& Creatures() const { return *_creatures; }
         /// items: weapon damage and extra item stats, item and enchantment procs, bags, durability, sell price, auction deposit, disenchanting
         ItemRules const& Items() const { return *_items; }
+        /// runtime spell behaviour: Auto Shot, pushback, global cooldown, power costs and combo points, temporary enchants, pets, procs
+        SpellMechanicsRules const& SpellMechanics() const { return *_spellMechanics; }
 
     private:
         std::string _name;
@@ -79,6 +82,7 @@ namespace Trinity::Rules
         std::unique_ptr<SpellDataRules> _spellData;
         std::unique_ptr<CreatureRules> _creatures;
         std::unique_ptr<ItemRules> _items;
+        std::unique_ptr<SpellMechanicsRules> _spellMechanics;
     };
 
     using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;
