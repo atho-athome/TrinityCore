@@ -17,7 +17,6 @@
 
 #include "Unit.h"
 #include "ClassicAutoShot.h"
-#include "ClassicDaze.h"
 #include "ClassicLegacyPerks.h"
 #include "DeathRecap.h"
 #include "AbstractFollower.h"
@@ -59,6 +58,7 @@
 #include "LootMgr.h"
 #include "LootPackets.h"
 #include "MapUtils.h"
+#include "MeleeRules.h"
 #include "MiscPackets.h"
 #include "MotionMaster.h"
 #include "MovementGenerator.h"
@@ -1632,9 +1632,7 @@ void Unit::DealMeleeDamage(CalcDamageInfo* damageInfo, bool durabilityLoss)
         GetTypeId() != TYPEID_PLAYER && !ToCreature()->IsControlledByPlayer() && !victim->HasInArc(float(M_PI), this)
         && (victim->GetTypeId() == TYPEID_PLAYER || !victim->ToCreature()->isWorldBoss())&& !victim->IsVehicle())
     {
-        // Classic 1.60 (vanilla): 20% base, less below level 30, 0.2% per point of attacker skill over the victim's real defense
-        float const chance = ClassicDaze::Chance(uint8(victim->GetLevelForTarget(this)), int32(GetMaxSkillValueForLevel(victim)),
-            victim->GetClassicDefenseSkill(this));
+        float const chance = sRuleset.Melee().DazeChance(*this, *victim);
         if (roll_chance(chance))
             CastSpell(victim, SPELL_DAZED, true);
     }
@@ -2236,13 +2234,10 @@ void Unit::DoMeleeAttackIfReady()
     if (IsCreature() && !ToCreature()->CanMelee())
         return;
 
-    // Classic 1.60 (WoW Forever): throwing an explosive (dynamite, bombs, grenades: trade goods, explosives) does not hold the swing; a swing
-    // due during the 1 s cast lands in it as a plain white swing. Six Forever throws by meleeing players had one land inside the cast, and
-    // none of 271 swings inside an explosive's cast in Classic Era logs was a queued Heroic Strike or Cleave, so the cast drops the queued
-    // attack (wowsims/forever, MIT, docs/evidence EV-0088).
+    // forever: the swing keeps running through an explosive's cast, which drops the queued attack (ForeverMeleeRules.cpp)
     if (HasUnitState(UNIT_STATE_CASTING))
     {
-        if (!IsClassicExplosiveCast())
+        if (!sRuleset.Melee().SwingsThroughExplosiveCast() || !IsClassicExplosiveCast())
             return;
         if (GetCurrentSpell(CURRENT_MELEE_SPELL))
             InterruptSpell(CURRENT_MELEE_SPELL);
@@ -2431,8 +2426,8 @@ void Unit::HandleProcExtraAttackFor(Unit* victim, uint32 count)
 
 void Unit::AddExtraAttacks(uint32 count)
 {
-    // Classic 1.60 (vanilla, VMaNGOS EffectAddExtraAttacks): extra attacks already pending are not added to
-    if (!extraAttacksTargets.empty())
+    // forever: extra attacks already pending are not added to
+    if (sRuleset.Melee().PendingExtraAttacksBlockNew() && !extraAttacksTargets.empty())
         return;
 
     ObjectGuid targetGUID = _lastDamagedTargetGuid;
@@ -2591,9 +2586,7 @@ uint32 Unit::CalculateDamage(WeaponAttackType attType, bool normalized, bool add
     if (minDamage > maxDamage)
         std::swap(minDamage, maxDamage);
 
-    // Classic 1.60: roll inside the real range and round (truncating min and max took up to 1 damage off every hit: a level 1
-    // creature doing 1.2 - 1.6 always hit for 1, then 0 after armor)
-    return uint32(frand(minDamage, maxDamage) + 0.5f);
+    return sRuleset.Melee().RollWeaponDamage(minDamage, maxDamage);
 }
 
 void Unit::SendMeleeAttackStart(Unit* victim)
@@ -7008,11 +7001,9 @@ void Unit::SendEnergizeSpellLog(Unit* victim, uint32 spellID, int32 damage, int3
     SendCombatLogMessage(&data);
 }
 
-// Classic 1.60 (WoW Forever): druid Enrage 5229's rage, the instant part and every tick, threatens with the threat modifiers (the bear forms'
-// +115%): about 21.5 threat a 2 rage tick in Bear Form, 2 x 5 x 2.15 (wowsims/forever, MIT, docs/evidence EV-0037).
 bool Unit::ClassicRageThreatTakesModifiers(SpellInfo const* spellInfo)
 {
-    return spellInfo && spellInfo->Id == 5229;
+    return sRuleset.Melee().EnergizeThreatTakesModifiers(spellInfo);
 }
 
 void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damage, Powers powerType)
@@ -7027,8 +7018,7 @@ void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damag
 
     int32 gain = victim->ModifyPower(powerType, damage, false);
     int32 overEnergize = damage - gain;
-    // Classic 1.60 (WoW Forever): Enrage's rage threatens with the bear form's threat multiplier; other rage gains (Blood Frenzy, Shifting
-    // Power) stay unscaled (wowsims/forever, MIT, docs/evidence EV-0035, EV-0037)
+    // forever: Enrage's rage threatens with the bear form's threat multiplier (MeleeRules::EnergizeThreatTakesModifiers)
     victim->GetThreatManager().ForwardThreatForAssistingMe(this, float(damage) / 2, spellInfo, !ClassicRageThreatTakesModifiers(spellInfo));
     SendEnergizeSpellLog(victim, spellInfo->Id, gain, overEnergize, powerType);
 }
@@ -7197,9 +7187,10 @@ float Unit::SpellDamagePctDone(Unit* victim, SpellInfo const* spellProto, Damage
     if (GetTypeId() == TYPEID_UNIT && !IsPet())
         DoneTotalMod *= ToCreature()->GetSpellDamageMod(ToCreature()->GetCreatureTemplate()->Classification);
 
-    // Classic 1.60: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
-    if (Pet const* pet = ToPet())
-        DoneTotalMod *= pet->GetHappinessDamageMod();
+    // forever: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
+    if (sRuleset.Melee().PetHappinessModifiesDamage())
+        if (Pet const* pet = ToPet())
+            DoneTotalMod *= pet->GetHappinessDamageMod();
 
     // Versatility
     if (Player* modOwner = GetSpellModOwner())
@@ -8354,15 +8345,16 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
     if (APbonus != 0)                                       // Can be negative
     {
         bool const normalized = spellProto && spellProto->HasEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG);
-        DoneFlatBenefit += int32(APbonus / 14.0f * GetAPMultiplier(attType, normalized));   // Classic 1.60: vanilla 14 attack power per 1 dps (also creatures)
+        DoneFlatBenefit += int32(APbonus / sRuleset.Melee().AttackPowerPerDps() * GetAPMultiplier(attType, normalized));   // forever: vanilla 14 attack power per 1 dps (also creatures)
     }
 
     // Done total percent damage auras
     float DoneTotalMod = 1.0f;
 
-    // Classic 1.60: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
-    if (Pet const* pet = ToPet())
-        DoneTotalMod *= pet->GetHappinessDamageMod();
+    // forever: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
+    if (sRuleset.Melee().PetHappinessModifiesDamage())
+        if (Pet const* pet = ToPet())
+            DoneTotalMod *= pet->GetHappinessDamageMod();
 
     SpellSchoolMask schoolMask = spellProto ? spellProto->GetSchoolMask() : damageSchoolMask;
 
@@ -8434,7 +8426,7 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
             modOwner->ApplySpellMod(spellProto, damagetype == DOT ? SpellModOp::PeriodicHealingAndDamage : SpellModOp::HealingAndDamage, damageF);
 
     // bonus result can be negative
-    return int32(std::max(damageF, 0.0f) + 0.5f);   // Classic 1.60: rounded, not truncated
+    return sRuleset.Melee().RoundMeleeDamage(damageF);   // forever: rounded, not truncated
 }
 
 int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackType attType, DamageEffectType damagetype, SpellInfo const* spellProto /*= nullptr*/, SpellSchoolMask damageSchoolMask /*= SPELL_SCHOOL_MASK_NORMAL*/)
@@ -8452,11 +8444,14 @@ int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackTyp
     else
         TakenFlatBenefit += GetTotalAuraModifier(SPELL_AURA_MOD_RANGED_DAMAGE_TAKEN);
 
-    // Classic 1.60: a flat reduction (Force of Will, Stoneskin Totem, Gold-plated) takes at most half of the hit, one cap for every flat
-    // amount on the target together; before, a hit smaller than the reduction did nothing (wowsims EV-0154, Warcraft Logs: a swing under
-    // twice Force of Will's 51 lands at half). A flat bonus is not capped.
-    if (TakenFlatBenefit < 0)
-        TakenFlatBenefit = std::max(TakenFlatBenefit, -(pdamage / 2));
+    // forever: a flat reduction takes at most half of the hit (ForeverMeleeRules.cpp); retail: a hit smaller than the reduction does nothing
+    if (sRuleset.Melee().FlatDamageTakenReductionCappedAtHalf())
+    {
+        if (TakenFlatBenefit < 0)
+            TakenFlatBenefit = std::max(TakenFlatBenefit, -(pdamage / 2));
+    }
+    else if ((TakenFlatBenefit < 0) && (pdamage < -TakenFlatBenefit))
+        return 0;
 
     // Taken total percent damage auras
     float TakenTotalMod = 1.0f;
@@ -8546,7 +8541,7 @@ int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackTyp
     }
 
     float tmpDamage = float(pdamage + TakenFlatBenefit) * TakenTotalMod;
-    return int32(std::max(tmpDamage, 0.0f) + 0.5f);   // Classic 1.60: rounded, not truncated
+    return sRuleset.Melee().RoundMeleeDamage(tmpDamage);   // forever: rounded, not truncated
 }
 
 void Unit::ApplySpellImmune(uint32 spellId, SpellImmunity op, uint32 type, bool apply)
@@ -9084,10 +9079,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
     float min_speed       = 0.01f;
     float max_speed       = 100.0f;
 
-    // Classic 1.60: the stacking speed auras multiply with each other and with the main speed aura, as before the upstream merge
-    // (upstream a1845983e3 adds them all up: a 60% mount with +4% spurs and +3% carrot went from 171.4% to 167%, Sprint with the +8%
-    // boot enchant from 183.6% to 178%). stack_bonus stays in percent: the product of the auras, minus 100.
-    auto stackingPct = [this](AuraType auraType) { return (GetTotalAuraMultiplier(auraType) - 1.0f) * 100.0f; };
+    // forever: the stacking speed auras multiply with each other and with the main speed aura (ForeverMeleeRules.cpp)
+    auto stackingPct = [this](AuraType auraType) { return sRuleset.Melee().StackingSpeedBonus(*this, auraType); };
 
     switch (mtype)
     {
@@ -9112,10 +9105,10 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
                 stack_bonus     = stackingPct(SPELL_AURA_MOD_SPEED_ALWAYS);
                 non_stack_bonus = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_SPEED_NOT_STACK);
 
-                // Classic 1.60 Legacy perk The Quick and the Dead 1225500: movement speed while dead (ghost), a multiplier on the
+                // forever: Legacy perk The Quick and the Dead 1225500: movement speed while dead (ghost), a multiplier on the
                 // stacking bonus (the ghost aura's SPEED_ALWAYS), applied to (100 + bonus) as before the merge
                 if (Player const* player = ToPlayer(); player && HasAuraType(SPELL_AURA_GHOST))
-                    if (int32 ghostSpeed = player->GetClassicLegacyPerkAmount(1225500, EFFECT_0))
+                    if (int32 ghostSpeed = sRuleset.Melee().GhostSpeedBonusPct(*player))
                         stack_bonus = (100.0f + stack_bonus) * (1.0f + ghostSpeed / 100.0f) - 100.0f;
             }
             break;
@@ -9159,10 +9152,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
             return;
     }
 
-    // now we ready for speed calculation (Classic 1.60: the larger bonus times the main speed aura, see stackingPct above)
-    float speed = 1.0f + std::max(non_stack_bonus, stack_bonus) / 100.0f;
-    if (main_speed_mod)
-        AddPct(speed, main_speed_mod);
+    // now we ready for speed calculation
+    float speed = sRuleset.Melee().CombineSpeedBonuses(main_speed_mod, stack_bonus, non_stack_bonus);
 
     switch (mtype)
     {
@@ -9172,15 +9163,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
         case MOVE_FLIGHT:
         {
             // Set creature speed rate
-            // Classic 1.60: creature_template.speed_run scales run, swim and flight speed of every creature, pets and minions included,
-            // as before the upstream merge (upstream a1845983e3 applies it to run speed only and not to player pets: the warlock
-            // minions and hunter pets, speed_run 1.14286, fell from 8 to 7 yd/s behind the mobs they chase, swimming mobs slowed down)
-            if (mtype != MOVE_RUN_BACK && GetTypeId() == TYPEID_UNIT)
-                speed *= ToCreature()->GetCreatureTemplate()->speed_run;
-
             float baseSpeedRate = 1.0f;
-            if (GetTypeId() == TYPEID_UNIT && !GetOwnerGUID().IsPlayer() && !IsHunterPet())
-                baseSpeedRate = ToCreature()->GetCreatureTemplate()->speed_run;
+            sRuleset.Melee().ApplyCreatureSpeedRate(*this, mtype, speed, baseSpeedRate);
 
             if (float min_speed_aura = GetMaxPositiveAuraModifier(SPELL_AURA_SPEED_LIMIT_MIN_PCT))
                 min_speed = CalculatePct(baseSpeedRate, min_speed_aura);
@@ -9203,9 +9187,12 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
                             break;
 
                 // Use speed from aura
-                // Classic 1.60: the limit caps the speed before slows and the pet catch-up, as before the upstream merge (upstream
-                // clamps at the end, after the slow, so a slowed flag carrier ran faster than before)
-                speed = std::min(speed, max_speed_aura / (IsControlledByPlayer() ? playerBaseMoveSpeed[mtype] : baseMoveSpeed[mtype]));
+                // forever: the limit caps the speed before slows and the pet catch-up (ForeverMeleeRules.cpp)
+                float const speedLimit = max_speed_aura / (IsControlledByPlayer() ? playerBaseMoveSpeed[mtype] : baseMoveSpeed[mtype]);
+                if (sRuleset.Melee().SpeedLimitCapsBeforeSlows())
+                    speed = std::min(speed, speedLimit);
+                else
+                    max_speed = speedLimit;
             }
             break;
         }
@@ -10936,8 +10923,8 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
     // For melee/ranged based attack need update skills and set some Aura states if victim present
     if (typeMask & MELEE_BASED_TRIGGER_MASK && procTarget)
     {
-        // Classic 1.60: weapon skill of the attacker, defense of the victim (not against players or critters)
-        if (Player* player = ToPlayer())
+        // forever: weapon skill of the attacker, defense of the victim (not against players or critters)
+        if (Player* player = sRuleset.Melee().GainsWeaponAndDefenseSkill() ? ToPlayer() : nullptr)
         {
             if (procTarget->GetTypeId() != TYPEID_PLAYER && !procTarget->IsCritter())
             {
@@ -10951,8 +10938,8 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
         // If exist crit/parry/dodge/block need update aura state (for victim and attacker)
         if (hitMask & (PROC_HIT_CRITICAL | PROC_HIT_PARRY | PROC_HIT_DODGE | PROC_HIT_BLOCK))
         {
-            // Classic 1.60: the Riposte and Revenge window lasts as long as the client's Defensive State 5302 (5000 ms), not the stock 4 s
-            static constexpr uint32 CLASSIC_DEFENSIVE_STATE_MS = 5000;
+            // forever: the Riposte and Revenge window lasts as long as the client's Defensive State 5302 (5000 ms), not the stock 4 s
+            uint32 const defensiveStateMs = sRuleset.Melee().DefensiveStateDuration();
 
             // for victim
             if (isVictim)
@@ -10964,13 +10951,13 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
                     if (GetClass() != CLASS_ROGUE) // skip Rogue Riposte
                     {
                         ModifyAuraState(AURA_STATE_DEFENSIVE, true);
-                        StartReactiveTimer(REACTIVE_DEFENSE, CLASSIC_DEFENSIVE_STATE_MS);
+                        StartReactiveTimer(REACTIVE_DEFENSE, defensiveStateMs);
                     }
                 }
                 // if victim and parry attack
                 if (hitMask & PROC_HIT_PARRY)
                 {
-                    if (GetClass() == CLASS_HUNTER)  // Counterattack needs the hunter parry state
+                    if (sRuleset.Melee().ParryGivesHunterState(*this))  // forever: Counterattack needs the hunter parry state
                     {
                         ModifyAuraState(AURA_STATE_DEFENSIVE_2, true);
                         StartReactiveTimer(REACTIVE_DEFENSE_2);
@@ -10978,14 +10965,14 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
                     else
                     {
                         ModifyAuraState(AURA_STATE_DEFENSIVE, true);
-                        StartReactiveTimer(REACTIVE_DEFENSE, CLASSIC_DEFENSIVE_STATE_MS);
+                        StartReactiveTimer(REACTIVE_DEFENSE, defensiveStateMs);
                     }
                 }
                 // if and victim block attack
                 if (hitMask & PROC_HIT_BLOCK)
                 {
                     ModifyAuraState(AURA_STATE_DEFENSIVE, true);
-                    StartReactiveTimer(REACTIVE_DEFENSE, CLASSIC_DEFENSIVE_STATE_MS);
+                    StartReactiveTimer(REACTIVE_DEFENSE, defensiveStateMs);
                 }
             }
             // for attacker: a warrior whose target dodges gets the combo point Overpower costs from the client's own proc aura 1282735
@@ -11405,8 +11392,8 @@ void Unit::UpdateReactives(uint32 p_time)
             switch (reactive)
             {
                 case REACTIVE_DEFENSE:
-                    // Classic 1.60: an aura that gives the state (1310726 Expose Prey) keeps it after the reactive timer
-                    if (HasAuraState(AURA_STATE_DEFENSIVE) && !m_auraStateAuras.contains(AURA_STATE_DEFENSIVE))
+                    // forever: an aura that gives the state (1310726 Expose Prey) keeps it after the reactive timer
+                    if (HasAuraState(AURA_STATE_DEFENSIVE) && !(sRuleset.Melee().AuraKeepsDefensiveState() && m_auraStateAuras.contains(AURA_STATE_DEFENSIVE)))
                         ModifyAuraState(AURA_STATE_DEFENSIVE, false);
                     break;
                 case REACTIVE_DEFENSE_2:
@@ -11578,9 +11565,8 @@ void Unit::SetCantProc(bool apply)
 
 float Unit::GetAPMultiplier(WeaponAttackType attType, bool normalized) const
 {
-    // Classic 1.60 (WoW Forever): in a form the normalized speed is the form's own swing time too (1 s Cat, 2.5 s Bear), not the held
-    // weapon's normalization (a staff's 3.3 s) (wowsims/forever, MIT, sim/druid/forms.go NormalizedSwingSpeed)
-    if (GetTypeId() != TYPEID_PLAYER || IsInFeralForm())
+    // forever: in a form the normalized speed is the form's own swing time too (ForeverMeleeRules.cpp)
+    if (GetTypeId() != TYPEID_PLAYER || (IsInFeralForm() && (sRuleset.Melee().FormSwingTimeIsNormalizedSpeed() || !normalized)))
         return GetBaseAttackTime(attType) / 1000.0f;
 
     Item* weapon = ToPlayer()->GetWeaponForAttack(attType, true);

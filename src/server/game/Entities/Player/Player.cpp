@@ -98,6 +98,7 @@
 #include "MailPackets.h"
 #include "MapManager.h"
 #include "MapUtils.h"
+#include "MeleeRules.h"
 #include "Memory.h"
 #include "MiscPackets.h"
 #include "MotionMaster.h"
@@ -5474,9 +5475,8 @@ void Player::UpdateDamageDoneMods(WeaponAttackType attackType, int32 skipEnchant
 
         for (uint8 i = 0; i < MAX_ITEM_ENCHANTMENT_EFFECTS; ++i)
         {
-            // Classic 1.60: the client data keeps the value in EffectPointsMin with no scaling points (Superior Striking +5,
-            // sharpening stones, weightstones, scopes, Rockbiter); retail scaled enchants use EffectScalingPoints
-            float points = enchantmentEntry->EffectScalingPoints[i] != 0.0f ? enchantmentEntry->EffectScalingPoints[i] : float(enchantmentEntry->EffectPointsMin[i]);
+            // forever: the Classic client data keeps the value in EffectPointsMin with no scaling points
+            float points = sRuleset.Melee().WeaponEnchantDamagePoints(*enchantmentEntry, i);
             switch (enchantmentEntry->Effect[i])
             {
                 case ITEM_ENCHANTMENT_TYPE_DAMAGE:
@@ -9022,7 +9022,7 @@ void Player::_ApplyWeaponDamage(uint8 slot, Item* item, bool apply)
 
     float damage = 0.0f;
     float minDamage, maxDamage;
-    item->GetClassicWeaponDamage(this, minDamage, maxDamage);   // Classic 1.60: caster share and QualityModifier (EV-0097)
+    sRuleset.Melee().WeaponDamage(*this, *item, minDamage, maxDamage);   // forever: caster share and QualityModifier (EV-0097)
 
     if (minDamage > 0)
     {
@@ -9040,8 +9040,8 @@ void Player::_ApplyWeaponDamage(uint8 slot, Item* item, bool apply)
     if (proto->GetDelay() && !(shapeshift && shapeshift->CombatRoundTime))
         SetBaseAttackTime(attType, apply ? proto->GetDelay() : BASE_ATTACK_TIME);
 
-    // Classic 1.60: no weapon based attack power (retail adds weapon dps * 6 to the attack power of abilities)
-    int32 weaponBasedAttackPower = 0;
+    // forever: no weapon based attack power (retail adds weapon dps * 6 to the attack power of abilities)
+    int32 weaponBasedAttackPower = sRuleset.Melee().WeaponBasedAttackPower(*this, *item, apply);
     switch (attType)
     {
         case BASE_ATTACK:

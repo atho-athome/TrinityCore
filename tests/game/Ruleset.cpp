@@ -18,9 +18,12 @@
 #include "tc_catch2.h"
 #include "CombatRules.h"
 #include "ForeverCombatRules.h"
+#include "ForeverMeleeRules.h"
 #include "ForeverResistRules.h"
 #include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
+#include "MeleeRules.h"
+#include "RetailMeleeRules.h"
 #include "RetailResistRules.h"
 #include "RetailSpellRules.h"
 #include "ResistRules.h"
@@ -56,7 +59,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         bool const added = RegisterRuleset("test-mixed", []
         {
             return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<RetailMeleeRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -66,6 +69,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(dynamic_cast<ForeverCombatRules const*>(&sRuleset.Combat()) != nullptr);
             CHECK(dynamic_cast<RetailSpellRules const*>(&sRuleset.Spells()) != nullptr);
             CHECK(dynamic_cast<RetailResistRules const*>(&sRuleset.Resists()) != nullptr);
+            CHECK(dynamic_cast<RetailMeleeRules const*>(&sRuleset.Melee()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -155,5 +159,48 @@ TEST_CASE("Resist rules: spell hit table and partial resists", "[Ruleset]")
         CHECK(forever.ResistShare(nullptr, true, ClassicResistRoll::Spell) == 1.0f);
         CHECK(retail.TakesPartialResist(nullptr, ClassicResistRoll::Binary));
         CHECK(retail.ResistShare(nullptr, true, ClassicResistRoll::TenthShare) == 1.0f);
+    }
+}
+
+TEST_CASE("Melee rules: damage rounding, attack power, speed bonuses", "[Ruleset]")
+{
+    ForeverMeleeRules const forever;
+    RetailMeleeRules const retail;
+
+    SECTION("melee damage rounds (forever) or truncates (retail), never below 0")
+    {
+        CHECK(forever.RoundMeleeDamage(10.5f) == 11);
+        CHECK(forever.RoundMeleeDamage(10.4f) == 10);
+        CHECK(retail.RoundMeleeDamage(10.9f) == 10);
+        CHECK(forever.RoundMeleeDamage(-3.0f) == 0);
+        CHECK(retail.RoundMeleeDamage(-3.0f) == 0);
+    }
+
+    SECTION("an equal weapon damage range rolls that damage")
+    {
+        CHECK(forever.RollWeaponDamage(7.0f, 7.0f) == 7);
+        CHECK(retail.RollWeaponDamage(7.0f, 7.0f) == 7);
+        uint32 const rolled = forever.RollWeaponDamage(1.2f, 1.6f);
+        CHECK((rolled == 1 || rolled == 2));
+    }
+
+    SECTION("14 (forever) or 3.5 (retail) attack power per damage per second")
+    {
+        CHECK(forever.AttackPowerPerDps() == 14.0f);
+        CHECK(retail.AttackPowerPerDps() == 3.5f);
+    }
+
+    SECTION("the main speed aura multiplies the stacking bonus (forever) or adds to it (retail)")
+    {
+        CHECK(forever.CombineSpeedBonuses(60.0f, 7.12f, 0.0f) == Catch::Approx(1.0712f * 1.6f));
+        CHECK(retail.CombineSpeedBonuses(60.0f, 7.0f, 0.0f) == Catch::Approx(1.67f));
+        CHECK(forever.CombineSpeedBonuses(0.0f, 0.0f, 40.0f) == Catch::Approx(1.4f));
+        CHECK(retail.CombineSpeedBonuses(0.0f, 0.0f, 40.0f) == Catch::Approx(1.4f));
+    }
+
+    SECTION("defensive state lasts 5 s (forever) or 4 s (retail)")
+    {
+        CHECK(forever.DefensiveStateDuration() == 5000);
+        CHECK(retail.DefensiveStateDuration() == 4000);
     }
 }
