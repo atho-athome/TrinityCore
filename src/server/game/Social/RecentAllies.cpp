@@ -25,6 +25,7 @@
 
 #include "Packet.h"
 #include "RecentAllies.h"
+#include "ClassicOpcodes.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -62,7 +63,8 @@ namespace
     // both directions; throttled interactions are skipped when the pair was saved less than RepeatSeconds ago
     void RecordPair(ObjectGuid const& a, ObjectGuid const& b, uint8 type, uint32 value, bool throttled)
     {
-        if (a == b)
+        // only the Classic client has the Allies tab (retail: upstream keeps no such list)
+        if (a == b || !ClassicOpcodes::IsClassicClient())
             return;
 
         if (throttled)
@@ -117,7 +119,7 @@ void RecentAllies::OnWhisper(Player const* sender, Player const* receiver)
 
 void RecentAllies::OnCreatureKill(Creature* creature)
 {
-    if (!creature || creature->IsPet() || creature->IsTotem())
+    if (!creature || creature->IsPet() || creature->IsTotem() || !ClassicOpcodes::IsClassicClient())
         return;
 
     std::vector<ObjectGuid> fighters;
@@ -138,6 +140,11 @@ void RecentAllies::OnCreatureKill(Creature* creature)
 
 void WorldSession::HandleRecentAllyProbe(WorldPackets::Null& packet)
 {
+    // Classic only: the retail handler table leaves these opcodes unhandled and has no SMSG_RECENT_ALLY_LIST /
+    // SMSG_CLASSIC_SOCIAL_WINDOW_OPEN_RESPONSE
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
+
     WorldPacket const* raw = packet.GetRawPacket();
     switch (packet.GetOpcode())
     {

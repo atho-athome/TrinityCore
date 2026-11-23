@@ -34,21 +34,46 @@ namespace WorldPackets::Party
 WorldPacket const* PartyCommandResult::Write()
 {
     // Classic 1.60: 6 bit name and 9 bit surname length (sniffs of the official beta: "Helpz" + "Meplz", "Gle" + "Syr")
-    _worldPacket << SizedString::BitsSize<6>(Name);
-    _worldPacket << SizedString::BitsSize<9>(Surname);
+    bool const classic = ClassicOpcodes::IsClassicClient();
+    if (classic)
+    {
+        _worldPacket << SizedString::BitsSize<6>(Name);
+        _worldPacket << SizedString::BitsSize<9>(Surname);
+    }
+    else
+        _worldPacket << SizedString::BitsSize<9>(Name);
     _worldPacket << Bits<4>(Command);
     _worldPacket << Bits<6>(Result);
 
     _worldPacket << uint32(ResultData);
     _worldPacket << ResultGUID;
     _worldPacket << SizedString::Data(Name);
-    _worldPacket << SizedString::Data(Surname);
+    if (classic)
+        _worldPacket << SizedString::Data(Surname);
 
     return &_worldPacket;
 }
 
 void PartyInviteClient::Read()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket >> OptionalInit(PartyIndex);
+
+        _worldPacket.ResetBitPos();
+        _worldPacket >> SizedString::BitsSize<9>(TargetName);
+        _worldPacket >> SizedString::BitsSize<9>(TargetRealm);
+
+        _worldPacket >> ProposedRoles;
+        _worldPacket >> TargetGUID;
+
+        _worldPacket >> SizedString::Data(TargetName);
+        _worldPacket >> SizedString::Data(TargetRealm);
+        if (PartyIndex)
+            _worldPacket >> *PartyIndex;
+        return;
+    }
+
     // The 70450 client sends the target name length in 6 bits and the realm length in 9 (as the server's PartyInvite and
     // PartyCommandResult carry the name and surname). Read as 9 + 9 bits the name length took the top three bits of the realm length too
     // (a 8 letter name read as 64, a 9 letter one as 72): "Attempted to get value with size: 64 in ByteBuffer (pos: 7 size: 22)", the
@@ -88,7 +113,9 @@ WorldPacket const* PartyInvite::Write()
     _worldPacket << Bits<1>(AllowMultipleRoles);
     _worldPacket << Bits<1>(QuestSessionActive);
     _worldPacket << SizedString::BitsSize<6>(InviterName);
-    _worldPacket << SizedString::BitsSize<9>(InviterSurname);    // Classic 1.60 (sniff of the official beta: "Gank" + "Norris")
+    bool const classic = ClassicOpcodes::IsClassicClient();
+    if (classic)
+        _worldPacket << SizedString::BitsSize<9>(InviterSurname);    // Classic 1.60 (sniff of the official beta: "Gank" + "Norris")
     _worldPacket << Bits<1>(IsCrossFaction);
 
     _worldPacket << InviterGUID;
@@ -100,7 +127,8 @@ WorldPacket const* PartyInvite::Write()
     _worldPacket << uint32(LfgCompletedMask);
 
     _worldPacket << SizedString::Data(InviterName);
-    _worldPacket << SizedString::Data(InviterSurname);
+    if (classic)
+        _worldPacket << SizedString::Data(InviterSurname);
 
     for (uint32 lfgSlot : LfgSlots)
         _worldPacket << lfgSlot;

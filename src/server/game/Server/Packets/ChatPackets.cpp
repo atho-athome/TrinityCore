@@ -16,6 +16,7 @@
  */
 
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "Creature.h"
 #include "PacketOperators.h"
 #include "Player.h"
@@ -50,12 +51,15 @@ void ChatMessageWhisper::Read()
 
     // Classic 1.60: a second 9 bit sized string sits between Target and Text (seen empty in every sniffed whisper)
     std::string unknownName;
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket >> SizedCString::BitsSize<9>(Target);
-    _worldPacket >> SizedCString::BitsSize<9>(unknownName);
+    if (classic)
+        _worldPacket >> SizedCString::BitsSize<9>(unknownName);
     _worldPacket >> SizedCString::BitsSize<11>(Text);
 
     _worldPacket >> SizedCString::Data(Target);
-    _worldPacket >> SizedCString::Data(unknownName);
+    if (classic)
+        _worldPacket >> SizedCString::Data(unknownName);
     _worldPacket >> SizedCString::Data(Text);
 }
 
@@ -100,12 +104,15 @@ void ChatAddonMessageTargeted::Read()
     // Classic 1.60: a second 9 bit sized string follows PlayerName, as in CMSG_CHAT_MESSAGE_WHISPER (empty in every sniffed packet).
     // Without it the bit block is read one byte short and PlayerName starts a byte early ("Karrz" read as "\0Karr").
     std::string unknownName;
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket >> SizedCString::BitsSize<9>(PlayerName);
-    _worldPacket >> SizedCString::BitsSize<9>(unknownName);
+    if (classic)
+        _worldPacket >> SizedCString::BitsSize<9>(unknownName);
     _worldPacket >> SizedCString::BitsSize<8>(ChannelName);
 
     _worldPacket >> SizedCString::Data(PlayerName);
-    _worldPacket >> SizedCString::Data(unknownName);
+    if (classic)
+        _worldPacket >> SizedCString::Data(unknownName);
     _worldPacket >> SizedCString::Data(ChannelName);
 }
 
