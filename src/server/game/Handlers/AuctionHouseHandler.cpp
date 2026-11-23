@@ -20,6 +20,7 @@
 #include "AuctionHouseMgr.h"
 #include "AuctionHousePackets.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
@@ -382,7 +383,8 @@ void WorldSession::HandleAuctionPlaceBid(WorldPackets::AuctionHouse::AuctionPlac
     AuctionHouseObject* auctionHouse = sAuctionMgr->GetAuctionsMap(creature->GetFaction());
 
     AuctionPosting* auction = auctionHouse->GetAuction(placeBid.AuctionID);
-    if (!auction)
+    // Retail: commodities are bought through the commodity quote flow only (upstream)
+    if (!auction || (!ClassicOpcodes::IsClassicClient() && auction->IsCommodity()))
     {
         SendAuctionCommandResult(placeBid.AuctionID, AuctionCommand::PlaceBid, AuctionResult::ItemNotFound, throttle.DelayUntilNext);
         return;

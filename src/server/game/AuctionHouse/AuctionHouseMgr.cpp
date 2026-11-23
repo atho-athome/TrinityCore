@@ -23,6 +23,7 @@
 #include "Bag.h"
 #include "BattlePetMgr.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "CollectionMgr.h"
 #include "Common.h"
 #include "DB2Stores.h"
@@ -1474,6 +1475,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
     TimePoint curTime = GameTime::Now();
 
     auto throttleItr = _replicateThrottleMap.find(player->GetGUID());
+    bool const classic = ClassicOpcodes::IsClassicClient();
     if (throttleItr != _replicateThrottleMap.end())
     {
         bool const sameScan = throttleItr->second.Global == global && throttleItr->second.Cursor == cursor && throttleItr->second.Tombstone == tombstone;
@@ -1482,7 +1484,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
         // request that marks it finished, so "restart an unfinished scan at once" let every new request rebuild the whole
         // auction list, item data included, with no cooldown at all; with the auction house bot's thousands of listings that
         // can slow the auction house down for everyone. The cooldown now holds for every new scan.
-        bool const freshScan = !global && !cursor && !tombstone;
+        bool const freshScan = classic && !global && !cursor && !tombstone; // retail: upstream
         if (!sameScan && !freshScan)
             return;
 
@@ -1505,7 +1507,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
         throttleItr->second.Global = sAuctionMgr->GenerateReplicationId();
     }
 
-    if (_itemsByAuctionId.empty())
+    if (_itemsByAuctionId.empty() || (!classic && !count))
         return;
 
     // Classic 1.60: a count of 0 asks for everything at once (the answer was empty before).
@@ -1520,7 +1522,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
         WorldPackets::AuctionHouse::AuctionItem& auctionItem = replicateResponse.Items.emplace_back();
         // Classic 1.60 has no separate commodity scan, so stackable goods (cloth, herbs, potions: most of what the auction
         // house bot sells) carry their item too; without it a scanning add-on could not tell what they were.
-        auction.BuildAuctionItem(&auctionItem, true, true, true, auction.Bidder.IsEmpty());
+        auction.BuildAuctionItem(&auctionItem, classic, true, true, auction.Bidder.IsEmpty());
         if (!--count)
             break;
     }

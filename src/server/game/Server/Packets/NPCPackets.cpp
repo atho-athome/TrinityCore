@@ -16,6 +16,7 @@
  */
 
 #include "NPCPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::NPC
@@ -172,6 +173,18 @@ WorldPacket const* TrainerList::Write()
     _worldPacket << Size<uint32>(Spells);
     for (TrainerListSpell const& spell : Spells)
     {
+        if (!ClassicOpcodes::IsClassicClient())
+        {
+            _worldPacket << int32(spell.SpellID);
+            _worldPacket << uint32(spell.MoneyCost);
+            _worldPacket << uint32(spell.ReqSkillLine);
+            _worldPacket << uint32(spell.ReqSkillRank);
+            _worldPacket.append(spell.ReqAbility.data(), spell.ReqAbility.size());
+            _worldPacket << uint8(spell.Usable);
+            _worldPacket << uint8(spell.ReqLevel);
+            continue;
+        }
+
         // Classic 1.60.1.70009 (client decoder rva 0x8162E0, 33 bytes per spell), verified with marker values in game:
         // +8 = cost (GetTrainerServiceCost), +0xC byte = required level (GetTrainerServiceLevelReq). The client derives the
         // available/used state itself (used = spell known); the int32 at +4 and the two uint32 after the level had no visible
