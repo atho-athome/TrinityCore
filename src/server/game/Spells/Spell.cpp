@@ -53,6 +53,7 @@
 #include "Pet.h"
 #include "PhasingHandler.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
 #include "SpellAuraEffects.h"
@@ -60,6 +61,7 @@
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
+#include "SpellRules.h"
 #include "SpellScript.h"
 #include "TemporarySummon.h"
 #include "TradeData.h"
@@ -6004,8 +6006,9 @@ void Spell::HandleEffects(Unit* pUnitTarget, Item* pItemTarget, GameObject* pGoT
     effectInfo = &spellEffectInfo;
 
     effectValue = CalculateDamage(spellEffectInfo, unitTarget, &variance);
-    // Classic 1.60: a physical effect already rolled its base points (SpellEffectInfo::CalcValue); the handler must not roll it again
-    if (!spellEffectInfo.ClassicRollsWholeAmount())
+    // SpellRules::VarianceRollsWholeAmount: a physical effect already rolled its base points (SpellEffectInfo::CalcValue); the handler
+    // must not roll it again
+    if (sRuleset.Spells().VarianceRollsWholeAmount() && !spellEffectInfo.ClassicRollsWholeAmount())
         variance = 0.0f;
 
     bool preventDefault = CallScriptEffectHandlers(spellEffectInfo.EffectIndex, mode);

@@ -29,6 +29,7 @@ namespace Trinity::Rules
         bool KeepsFractions() const override;
         int32 RoundAmount(double exact) const override;
         int32 VariedAmount(int32 amount, float variance, double factor = 1.0) const override;
+        bool VarianceRollsWholeAmount() const override;
 
         float BonusCoefficient(SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo) const override;
         bool DamageTakenBonusAfterDoneMods() const override;

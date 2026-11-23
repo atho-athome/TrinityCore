@@ -52,6 +52,13 @@ namespace Trinity::Rules
         return ClassicRounding::RoundByFraction(amount * (1.0 + variance) * factor, rand_norm());
     }
 
+    // WoW Forever: a spell-school hit or heal rolls its whole amount, power included, once by +-Variance/2; a physical effect rolls its
+    // base only (wowsims/forever, MIT, docs/evidence EV-0106 and EV-0045, docs/rulings R-0033)
+    bool ForeverSpellRules::VarianceRollsWholeAmount() const
+    {
+        return true;
+    }
+
     // the spell power / healing power factor of an effect with the vanilla level penalty in. A vanilla table row is already penalised and
     // is taken as it is; the client's coefficient is the unpenalized one and gets 1 - (20 - spell level) * 3.75% below level 20
     // (Fireball rank 1: 0.429 x 0.2875 = 0.123). See ClassicSpellValue::BonusCoefficientWithLevelPenalty.

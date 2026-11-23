@@ -45,6 +45,9 @@ namespace Trinity::Rules
         virtual int32 RoundAmount(double exact) const = 0;
         /// a direct damage, heal or drain amount after its random variance (SpellEffectInfo::Variance), times a factor
         virtual int32 VariedAmount(int32 amount, float variance, double factor = 1.0) const = 0;
+        /// true: a spell-school hit or heal rolls its variance once, on its whole amount (in the effect handler), and a physical effect
+        /// on its base points only (SpellEffectInfo::ClassicRollsWholeAmount); false: the base points and the whole amount both roll
+        virtual bool VarianceRollsWholeAmount() const = 0;
 
         // Spell power
 

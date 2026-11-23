@@ -628,10 +628,9 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
     {
         float delta = fabs(scalingVariance * 0.5f);
         float valueVariance = frand(-delta, delta);
-        // Classic 1.60 (WoW Forever): a spell-school hit or heal rolls its whole amount, power included, once by +-Variance/2; the effect
-        // handler applies that roll after the bonuses (Spell::EffectSchoolDMG, EffectHeal, ...), so the base is not rolled here as well.
-        // A physical effect rolls its base only (wowsims/forever, MIT, docs/evidence EV-0106 and EV-0045, docs/rulings R-0033).
-        if (!variance || !ClassicRollsWholeAmount())
+        // SpellRules::VarianceRollsWholeAmount: a spell-school hit or heal rolls its whole amount once; the effect handler applies that
+        // roll after the bonuses (Spell::EffectSchoolDMG, EffectHeal, ...), so the base is not rolled here as well
+        if (!variance || !sRuleset.Spells().VarianceRollsWholeAmount() || !ClassicRollsWholeAmount())
             value += basePoints * valueVariance;
 
         if (variance)

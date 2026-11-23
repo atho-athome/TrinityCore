@@ -40,6 +40,11 @@ namespace Trinity::Rules
         return int32(varied * factor);
     }
 
+    bool RetailSpellRules::VarianceRollsWholeAmount() const
+    {
+        return false;
+    }
+
     float RetailSpellRules::BonusCoefficient(SpellInfo const* /*spellInfo*/, SpellEffectInfo const& effectInfo) const
     {
         return effectInfo.BonusCoefficient;
