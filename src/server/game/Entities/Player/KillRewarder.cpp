@@ -94,12 +94,15 @@ inline void KillRewarder::_InitGroupData(Player const* killer)
 {
     // Reward() calls this once for every killer: each group is measured on its own, not on top of the one before (a second
     // party on the tap list kept the first one's count, level sum and highest level)
-    _count = 0;
-    _sumLevel = 0;
-    _maxLevel = 0;
-    _maxNotGrayMember = nullptr;
-    _isFullXP = false;
-    _xp = 0;
+    if (sRuleset.Progression().KillXpMeasuresEachGroupAlone())
+    {
+        _count = 0;
+        _sumLevel = 0;
+        _maxLevel = 0;
+        _maxNotGrayMember = nullptr;
+        _isFullXP = false;
+        _xp = 0;
+    }
 
     if (Group const* group = killer->GetGroup())
     {
@@ -175,7 +178,7 @@ inline void KillRewarder::_RewardXP(Player* player, float rate)
 
         // 4.2.1b. Classic 1.60 (WoW Forever hotfixes of November 13 and 14 2026): no kill XP for anyone in the party in a 5 player
         //         dungeon while its highest level member in reward range is more than 12 levels above the enemy (no carries).
-        if (xp && sWorld->getBoolConfig(CONFIG_CLASSIC_DUNGEON_CARRY_XP_BLOCK) && _victim->GetMap()->IsNonRaidDungeon()
+        if (xp && sRuleset.Progression().DungeonCarryBlocksKillXp() && _victim->GetMap()->IsNonRaidDungeon()
             && Trinity::XP::BlocksDungeonCarry(_maxLevel, _victim->GetLevel()))
             xp = 0;
     }

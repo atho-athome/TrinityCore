@@ -32,6 +32,7 @@
 #include "ItemTemplate.h"
 #include "MeleeRules.h"
 #include "ProgressionRules.h"
+#include "QuestDef.h"
 #include "ResistRules.h"
 #include "RetailCreatureRules.h"
 #include "RetailItemRules.h"
@@ -41,6 +42,7 @@
 #include "RetailSpellDataRules.h"
 #include "RetailSpellMechanicsRules.h"
 #include "RetailSpellRules.h"
+#include "RetailStatRules.h"
 #include "Ruleset.h"
 #include "SpellDataRules.h"
 #include "SpellInfo.h"
@@ -319,7 +321,35 @@ TEST_CASE("Item rules: random stats, auctions, procs", "[Ruleset]")
         CHECK(forever.SpellHealingDamageAndBlockValueStats());
         CHECK_FALSE(retail.SpellHealingDamageAndBlockValueStats());
         CHECK(retail.AutoEquipNewBags());
+        CHECK(forever.RecastEquipSpellsOnResurrect());
+        CHECK_FALSE(retail.RecastEquipSpellsOnResurrect());
+        CHECK(forever.ReappliesZoneLimitedEquipSpells());
+        CHECK_FALSE(retail.ReappliesZoneLimitedEquipSpells());
+        CHECK(forever.VendorPricesRoundUp());
+        CHECK_FALSE(retail.VendorPricesRoundUp());
     }
+
+    SECTION("reputation price factor: forever 10% off from Honored on, retail 5% per rank above Neutral")
+    {
+        CHECK(forever.ReputationPriceFactor(REP_FRIENDLY) == 1.0f);
+        CHECK(forever.ReputationPriceFactor(REP_HONORED) == 0.9f);
+        CHECK(forever.ReputationPriceFactor(REP_EXALTED) == 0.9f);
+        CHECK(retail.ReputationPriceFactor(REP_NEUTRAL) == 1.0f);
+        CHECK(retail.ReputationPriceFactor(REP_HONORED) == Catch::Approx(0.9f));
+        CHECK(retail.ReputationPriceFactor(REP_REVERED) == Catch::Approx(0.85f));
+        CHECK(retail.ReputationPriceFactor(REP_EXALTED) == Catch::Approx(0.8f));
+    }
+}
+
+TEST_CASE("Stat rules: resurrect powers and haste regen", "[Ruleset]")
+{
+    ForeverStatRules const forever;
+    RetailStatRules const retail;
+
+    CHECK(forever.ResurrectSetsFixedPowers());
+    CHECK_FALSE(retail.ResurrectSetsFixedPowers());
+    CHECK_FALSE(forever.PowerRegenAffectedByHaste());
+    CHECK(retail.PowerRegenAffectedByHaste());
 }
 
 TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[Ruleset]")
@@ -576,5 +606,40 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
         CHECK_FALSE(retail.UnownedTrapUsesFullRadius());
         CHECK(forever.ChestsOpenSeveralTimes());
         CHECK_FALSE(retail.ChestsOpenSeveralTimes());
+        CHECK(forever.KillXpMeasuresEachGroupAlone());
+        CHECK_FALSE(retail.KillXpMeasuresEachGroupAlone());
+        CHECK(forever.VendorOptionNeedsItems());
+        CHECK_FALSE(retail.VendorOptionNeedsItems());
+        CHECK(forever.GossipOptionCastsItemSpell());
+        CHECK_FALSE(retail.GossipOptionCastsItemSpell());
+        CHECK(forever.QuestChestsOfferQuestStarters());
+        CHECK_FALSE(retail.QuestChestsOfferQuestStarters());
+        CHECK(forever.FishingUnknownAreaDespawnsBobber());
+        CHECK_FALSE(retail.FishingUnknownAreaDespawnsBobber());
+        CHECK(forever.LearnedFormSpellAppliesInForm());
+        CHECK_FALSE(retail.LearnedFormSpellAppliesInForm());
+        CHECK(forever.PrimaryProfessionSlotPerSkill());
+        CHECK_FALSE(retail.PrimaryProfessionSlotPerSkill());
+        CHECK(forever.PrimaryProfessionsWithoutRaceClassInfo());
+        CHECK_FALSE(retail.PrimaryProfessionsWithoutRaceClassInfo());
+        CHECK(forever.TeachingSpellFitsByTaughtSpells());
+        CHECK_FALSE(retail.TeachingSpellFitsByTaughtSpells());
+        CHECK(forever.QuestMoneyObjectiveSpentOnTurnIn());
+        CHECK_FALSE(retail.QuestMoneyObjectiveSpentOnTurnIn());
+        CHECK(forever.QuestSourceItemGivenWhenMissing());
+        CHECK_FALSE(retail.QuestSourceItemGivenWhenMissing());
+        CHECK(forever.TrapPlayerCastBySelf());
+        CHECK_FALSE(retail.TrapPlayerCastBySelf());
+        CHECK(forever.ChestShowsLootToLaterOpeners());
+        CHECK_FALSE(retail.ChestShowsLootToLaterOpeners());
+        CHECK(forever.ControlZoneCaptureTimeCapped());
+        CHECK_FALSE(retail.ControlZoneCaptureTimeCapped());
+        CHECK(forever.FreeForAllLootCountsUnlootedItems());
+        CHECK_FALSE(retail.FreeForAllLootCountsUnlootedItems());
+        CHECK(forever.StartsWithoutFlightPaths());
+        CHECK_FALSE(retail.StartsWithoutFlightPaths());
+        CHECK_FALSE(retail.DungeonCarryBlocksKillXp());
+        CHECK_FALSE(retail.InstanceAttunementIgnored());
+        CHECK(retail.QuestLogSize() == MAX_QUEST_LOG_SIZE);
     }
 }

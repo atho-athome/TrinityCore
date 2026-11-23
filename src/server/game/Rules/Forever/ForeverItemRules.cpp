@@ -19,6 +19,7 @@
 #include "Item.h"
 #include "ItemTemplate.h"
 #include "Player.h"
+#include "ReputationDiscount.h"
 #include "World.h"
 #include <algorithm>
 #include <cmath>
@@ -161,6 +162,18 @@ namespace Trinity::Rules
         return sWorld->getBoolConfig(CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS);
     }
 
+    // Classic 1.60: equip spells that fell off on death come back with the resurrection
+    bool ForeverItemRules::RecastEquipSpellsOnResurrect() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: zone limited equip spells come back when entering an area where they work
+    bool ForeverItemRules::ReappliesZoneLimitedEquipSpells() const
+    {
+        return true;
+    }
+
     // Classic: always the item's own sell price, the one its tooltip shows. 919 client items have no gold-cost override flag
     // and got the retail item level formula instead (a different price, or money for items the game marks as unsellable)
     uint32 ForeverItemRules::SellPrice(ItemTemplate const* proto, uint32 /*quality*/, uint32 /*itemLevel*/) const
@@ -210,5 +223,17 @@ namespace Trinity::Rules
     bool ForeverItemRules::AuctionPricesInWholeSilver() const
     {
         return false;
+    }
+
+    // Classic 1.60: fractional prices round up, nothing is sold for 0
+    bool ForeverItemRules::VendorPricesRoundUp() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: vanilla discounts (see Trinity::Reputation::PriceFactor)
+    float ForeverItemRules::ReputationPriceFactor(ReputationRank rank) const
+    {
+        return Trinity::Reputation::PriceFactor(rank);
     }
 }

@@ -26,7 +26,9 @@
 #include "MapUtils.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "Random.h"
+#include "Ruleset.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "World.h"
@@ -66,6 +68,9 @@ static bool IsQuestDropForPlayer(uint32 itemId, Player const* player)
 {
     if (player->HasQuestForItem(itemId))
         return true;
+
+    if (!sRuleset.Progression().QuestChestsOfferQuestStarters())
+        return false;
 
     ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
     if (!proto || !proto->GetStartQuest() || proto->HasFlag(ITEM_FLAGS_CU_IGNORE_QUEST_STATUS))

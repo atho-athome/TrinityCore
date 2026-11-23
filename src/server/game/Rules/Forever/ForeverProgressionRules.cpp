@@ -22,6 +22,7 @@
 #include "Map.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "QuestDef.h"
 #include "SharedDefines.h"
 #include "SpellMgr.h"
 #include "World.h"
@@ -354,6 +355,18 @@ namespace Trinity::Rules
         return true;
     }
 
+    // A second party on the tap list kept the first one's count, level sum and highest level (see KillRewarder::_InitGroupData)
+    bool ForeverProgressionRules::KillXpMeasuresEachGroupAlone() const
+    {
+        return true;
+    }
+
+    // Classic 1.60 (WoW Forever hotfixes of November 13 and 14 2026): Classic.DungeonCarryXpBlock, no dungeon carries
+    bool ForeverProgressionRules::DungeonCarryBlocksKillXp() const
+    {
+        return sWorld->getBoolConfig(CONFIG_CLASSIC_DUNGEON_CARRY_XP_BLOCK);
+    }
+
     // Classic 1.60: vanilla trainers teach profession ranks (e.g. First Aid 3273) directly instead of casting them, so the skill
     // starts when the spell is learned; value 0 would mean "no skill" (Spell::EffectSkill uses at least 1 too)
     bool ForeverProgressionRules::LearnedSkillStartsAtOne() const
@@ -425,6 +438,72 @@ namespace Trinity::Rules
         return true;
     }
 
+    // Classic 1.60: a vendor without items for the player shows no vendor option
+    bool ForeverProgressionRules::VendorOptionNeedsItems() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: gossip options of the vanilla content cast their spell
+    bool ForeverProgressionRules::GossipOptionCastsItemSpell() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: quest starter items in chests show for players who can take the quest
+    bool ForeverProgressionRules::QuestChestsOfferQuestStarters() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: no loot, do not leave the bobber in the water
+    bool ForeverProgressionRules::FishingUnknownAreaDespawnsBobber() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a form passive learned in the form applies without leaving it
+    bool ForeverProgressionRules::LearnedFormSpellAppliesInForm() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: vanilla profession ranks are separate spells of the same skill
+    bool ForeverProgressionRules::PrimaryProfessionSlotPerSkill() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: the classic profession skills have no SkillRaceClassInfo rows
+    bool ForeverProgressionRules::PrimaryProfessionsWithoutRaceClassInfo() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: vanilla trainer spells teach the rank through a learn effect
+    bool ForeverProgressionRules::TeachingSpellFitsByTaughtSpells() const
+    {
+        return true;
+    }
+
+    // Quests.LogSize
+    uint32 ForeverProgressionRules::QuestLogSize() const
+    {
+        return std::min<uint32>(sWorld->getIntConfig(CONFIG_QUEST_LOG_SIZE), MAX_QUEST_LOG_SIZE);
+    }
+
+    // Classic 1.60: vanilla quests that ask for money take it on turn-in
+    bool ForeverProgressionRules::QuestMoneyObjectiveSpentOnTurnIn() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a second accept does not hand out a second source item
+    bool ForeverProgressionRules::QuestSourceItemGivenWhenMissing() const
+    {
+        return true;
+    }
+
     // Classic 1.60 (vanilla, VMaNGOS): mail carrying items or money arrives after the delivery delay (one hour) whoever it is sent
     // to, also between your own characters and guild members; text-only mail arrives instantly
     bool ForeverProgressionRules::MailAttachmentsAlwaysDelayed() const
@@ -483,6 +562,42 @@ namespace Trinity::Rules
     // Classic 1.60: mining veins can be looted several times (copper veins 2-4) before they despawn: vanilla chest data 4/5 are
     // minSuccessOpens and maxSuccessOpens, where retail has restock counts that are not used for chests
     bool ForeverProgressionRules::ChestsOpenSeveralTimes() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: vanilla traps with playerCast are cast by the player who walks in
+    bool ForeverProgressionRules::TrapPlayerCastBySelf() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: a shared chest also gives later openers their own quest items
+    bool ForeverProgressionRules::ChestShowsLootToLaterOpeners() const
+    {
+        return true;
+    }
+
+    // the capture time stays between the zone's min and max time
+    bool ForeverProgressionRules::ControlZoneCaptureTimeCapped() const
+    {
+        return true;
+    }
+
+    // a free for all item still to loot keeps the loot open for the player
+    bool ForeverProgressionRules::FreeForAllLootCountsUnlootedItems() const
+    {
+        return true;
+    }
+
+    // Instance.IgnoreAttunement
+    bool ForeverProgressionRules::InstanceAttunementIgnored() const
+    {
+        return sWorld->getBoolConfig(CONFIG_INSTANCE_IGNORE_ATTUNEMENT);
+    }
+
+    // Classic 1.60 (WoW Forever): flight points are found by visiting their flight masters (see PlayerTaxi::InitTaxiNodesForLevel)
+    bool ForeverProgressionRules::StartsWithoutFlightPaths() const
     {
         return true;
     }

@@ -19,6 +19,7 @@
 
 #include "Define.h"
 #include "Duration.h"
+#include "SharedDefines.h"
 
 class Item;
 class Player;
@@ -77,6 +78,10 @@ namespace Trinity::Rules
         virtual bool EquipRestartsSwingTimer() const = 0;
         /// true if a new bag a player receives goes straight into a free bag slot (Player::CanStoreItem)
         virtual bool AutoEquipNewBags() const = 0;
+        /// true if resurrection recasts the equip spells that were lost on death
+        virtual bool RecastEquipSpellsOnResurrect() const = 0;
+        /// true if entering an area recasts the zone limited equip spells of the gear that are allowed there
+        virtual bool ReappliesZoneLimitedEquipSpells() const = 0;
 
         // Price, auctions, disenchanting
 
@@ -94,6 +99,10 @@ namespace Trinity::Rules
         virtual bool IsValidAuctionRunTime(uint32 runTime) const = 0;
         /// true if bids and listing prices must be whole silver
         virtual bool AuctionPricesInWholeSilver() const = 0;
+        /// true if vendor prices are rounded up to whole copper (at least 1); false: the price per item times the count, truncated
+        virtual bool VendorPricesRoundUp() const = 0;
+        /// price factor of a vendor at the given reputation rank with the vendor's faction
+        virtual float ReputationPriceFactor(ReputationRank rank) const = 0;
     };
 }
 

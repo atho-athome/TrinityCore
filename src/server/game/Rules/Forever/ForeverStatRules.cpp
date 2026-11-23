@@ -381,4 +381,16 @@ namespace Trinity::Rules
     {
         return false;
     }
+
+    // Classic 1.60: the fixed per-power rules the fork had before upstream 8f89a34954 read them from PowerType.db2 flags
+    bool ForeverStatRules::ResurrectSetsFixedPowers() const
+    {
+        return true;
+    }
+
+    // Classic 1.60: haste does not change power regeneration
+    bool ForeverStatRules::PowerRegenAffectedByHaste() const
+    {
+        return false;
+    }
 }

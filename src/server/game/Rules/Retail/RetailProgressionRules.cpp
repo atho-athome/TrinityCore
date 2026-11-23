@@ -27,6 +27,7 @@
 #include "Player.h"
 #include "QuestDef.h"
 #include "SharedDefines.h"
+#include "World.h"
 #include "WorldSession.h"
 #include <cmath>
 
@@ -317,6 +318,18 @@ namespace Trinity::Rules
         return false;
     }
 
+    // the figures of the groups before stay in the sums
+    bool RetailProgressionRules::KillXpMeasuresEachGroupAlone() const
+    {
+        return false;
+    }
+
+    // no carry block
+    bool RetailProgressionRules::DungeonCarryBlocksKillXp() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::LearnedSkillStartsAtOne() const
     {
         return false;
@@ -380,6 +393,62 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailProgressionRules::VendorOptionNeedsItems() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::GossipOptionCastsItemSpell() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::QuestChestsOfferQuestStarters() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::FishingUnknownAreaDespawnsBobber() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::LearnedFormSpellAppliesInForm() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::PrimaryProfessionSlotPerSkill() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::PrimaryProfessionsWithoutRaceClassInfo() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::TeachingSpellFitsByTaughtSpells() const
+    {
+        return false;
+    }
+
+    // every slot
+    uint32 RetailProgressionRules::QuestLogSize() const
+    {
+        return MAX_QUEST_LOG_SIZE;
+    }
+
+    bool RetailProgressionRules::QuestMoneyObjectiveSpentOnTurnIn() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::QuestSourceItemGivenWhenMissing() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::MailAttachmentsAlwaysDelayed() const
     {
         return false;
@@ -422,6 +491,38 @@ namespace Trinity::Rules
     }
 
     bool RetailProgressionRules::ChestsOpenSeveralTimes() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::TrapPlayerCastBySelf() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::ChestShowsLootToLaterOpeners() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::ControlZoneCaptureTimeCapped() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::FreeForAllLootCountsUnlootedItems() const
+    {
+        return false;
+    }
+
+    // the requirements always apply
+    bool RetailProgressionRules::InstanceAttunementIgnored() const
+    {
+        return false;
+    }
+
+    // the start list per race, class and level
+    bool RetailProgressionRules::StartsWithoutFlightPaths() const
     {
         return false;
     }

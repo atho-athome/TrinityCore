@@ -96,6 +96,11 @@ namespace Trinity::Rules
         virtual Optional<bool> IsManaRegenInterrupted(Player const& player) const = 0;
         /// whether combo points can regenerate from the power type's regen
         virtual bool RegeneratesComboPoints(Player const& player) const = 0;
+        /// true if resurrection sets rage and lunar power to 0 and energy and focus to the restore percent; false: every power type
+        /// follows its PowerType.db2 resurrect flags
+        virtual bool ResurrectSetsFixedPowers() const = 0;
+        /// true if haste speeds up the regeneration of power types flagged RegenAffectedByHaste
+        virtual bool PowerRegenAffectedByHaste() const = 0;
     };
 }
 

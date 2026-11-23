@@ -19,7 +19,6 @@
 #include "DB2Stores.h"
 #include "Item.h"
 #include "Player.h"
-#include "ClassicOpcodes.h"
 #include "ClassicSpellValue.h"
 #include "Pet.h"
 #include "CreatureRules.h"
@@ -916,7 +915,7 @@ void Player::UpdatePowerRegen(Powers power)
         pct_modifier *= sWorld->getRate(*PowerRegenInfo[AsUnderlyingType(power)]); // Config rate
 
     // Classic 1.60: power regeneration is not hasted (as before upstream e3916b2adc); the Classic PowerType flags are not verified
-    if (!ClassicOpcodes::IsClassicClient() && powerType->GetFlags().HasFlag(PowerTypeFlags::RegenAffectedByHaste))
+    if (sRuleset.Stats().PowerRegenAffectedByHaste() && powerType->GetFlags().HasFlag(PowerTypeFlags::RegenAffectedByHaste))
         pct_modifier /= m_unitData->ModHasteRegen;
 
     float const regenPercentAuras = GetTotalAuraMultiplierByMiscValue(SPELL_AURA_MOD_POWER_REGEN_PERCENT, AsUnderlyingType(power));

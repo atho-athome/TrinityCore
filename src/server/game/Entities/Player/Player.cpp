@@ -126,7 +126,6 @@
 #include "QuestPackets.h"
 #include "RealmList.h"
 #include "RecentAllies.h"
-#include "ReputationDiscount.h"
 #include "ReputationMgr.h"
 #include "RestMgr.h"
 #include "Ruleset.h"
@@ -3196,7 +3195,8 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
         castSpell = true;
     // A hidden form spell (AuraEffect::HandleShapeshiftBoosts casts it at every shapeshift into one of its forms) learned while already
     // in such a form goes on now, as it would at the next shapeshift (Feral Charge 1238122 teaches the Cat Form override 414925)
-    else if (!loading && IsInWorld() && spellInfo->Stances && spellInfo->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG))
+    else if (sRuleset.Progression().LearnedFormSpellAppliesInForm() && !loading && IsInWorld() && spellInfo->Stances
+        && spellInfo->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG))
         if (ShapeshiftForm const form = GetShapeshiftForm(); form != FORM_NONE)
             castSpell = (spellInfo->Stances & (UI64LIT(1) << (form - 1))) != 0;
 
@@ -3237,7 +3237,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
                 }
 
             bool alreadyCounted = false;
-            if (profSkill)
+            if (profSkill && sRuleset.Progression().PrimaryProfessionSlotPerSkill())
             {
                 for (auto const& [knownSpellId, knownSpell] : m_spells)
                 {
@@ -3311,7 +3311,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
                     if (rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE)
                         skill_value = new_skill_max_value;
                 }
-                else if (IsPrimaryProfessionSkill(spellLearnSkill->skill))
+                else if (sRuleset.Progression().PrimaryProfessionsWithoutRaceClassInfo() && IsPrimaryProfessionSkill(spellLearnSkill->skill))
                 {
                     // Modern 12.0+ client DB2 dropped SkillRaceClassInfo for
                     // the classic primary-profession skill lines while the
@@ -4761,7 +4761,7 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
         SetPower(POWER_MANA, GetMaxPower(POWER_MANA) * restore_percent);
         // Classic 1.60: the fixed per-power rules the fork had before upstream 8f89a34954 read them from PowerType.db2 flags (the Classic
         // client data's flags are not verified to give the same result)
-        if (ClassicOpcodes::IsClassicClient())
+        if (sRuleset.Stats().ResurrectSetsFixedPowers())
         {
             SetPower(POWER_RAGE, 0);
             SetPower(POWER_ENERGY, GetMaxPower(POWER_ENERGY) * restore_percent);
@@ -4770,14 +4770,16 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
         }
     }
 
-    if (!ClassicOpcodes::IsClassicClient())
-    for (Powers power : GetPowerTypes())
+    if (!sRuleset.Stats().ResurrectSetsFixedPowers())
     {
-        PowerTypeEntry const* powerType = sDB2Manager.GetPowerTypeEntry(power);
-        if (powerType->GetFlags().HasFlag(PowerTypeFlags::SetToMaxOnResurrect))
-            SetPower(power, GetMaxPower(power));
-        else if (!powerType->GetFlags().HasFlag(PowerTypeFlags::NotSetToDefaultOnResurrect))
-            SetPower(power, powerType->DefaultPower);
+        for (Powers power : GetPowerTypes())
+        {
+            PowerTypeEntry const* powerType = sDB2Manager.GetPowerTypeEntry(power);
+            if (powerType->GetFlags().HasFlag(PowerTypeFlags::SetToMaxOnResurrect))
+                SetPower(power, GetMaxPower(power));
+            else if (!powerType->GetFlags().HasFlag(PowerTypeFlags::NotSetToDefaultOnResurrect))
+                SetPower(power, powerType->DefaultPower);
+        }
     }
 
     // trigger update zone for alive state zone updates
@@ -4795,7 +4797,8 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
     // and the equip auras death took: a classic equip spell is often not passive (Onyxia Scale Cloak 22683 has no passive attribute
     // in the 1.60 data), so RemoveAllAurasOnDeath removed it and nothing cast it again until the item was re-equipped. Every raider
     // who died once was then open to Shadow Flame's burn 22682 with the cloak still on (BWL Nefarian, dev realm 2026-11-13).
-    CastAllEquipSpellsLostOnDeath();
+    if (sRuleset.Items().RecastEquipSpellsOnResurrect())
+        CastAllEquipSpellsLostOnDeath();
 
     if (!applySickness)
         return;
@@ -15107,6 +15110,8 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
                 {
                     // "I want to browse your goods" with nothing to sell opened no window at all (the shared fishing trainer menu 5665:
                     // Lee Brown in Elwynn and the other fishing trainers, Discord 2026-11-09). Shown only by an NPC that sells something.
+                    if (!sRuleset.Progression().VendorOptionNeedsItems())
+                        break;
                     VendorItemData const* items = sObjectMgr->GetNpcVendorItemList(creature->GetEntry());
                     if (!items || items->Empty())
                         canTalk = false;
@@ -15305,7 +15310,7 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
                 }
                 PlayerTalkClass->SendCloseGossip();
             }
-            else if (optionSpellId)
+            else if (optionSpellId && sRuleset.Progression().GossipOptionCastsItemSpell())
             {
                 // Options that hand out an item (quest reports and the like) carry the spell that makes it. Only spells
                 // that create an item are cast here, so options whose spell is just shown in the client stay as they were.
@@ -16104,7 +16109,7 @@ bool Player::CanRewardQuest(Quest const* quest, LootItemType rewardType, uint32 
 void Player::AddQuest(Quest const* quest, Object* questGiver)
 {
     // Quests.LogSize: how many quests a player may hold (the server keeps up to MAX_QUEST_LOG_SIZE)
-    uint16 const logSize = uint16(std::min<uint32>(sWorld->getIntConfig(CONFIG_QUEST_LOG_SIZE), MAX_QUEST_LOG_SIZE));
+    uint16 const logSize = uint16(sRuleset.Progression().QuestLogSize());
     uint16 log_slot = 0;
     while (log_slot < logSize && GetQuestSlotQuestId(log_slot))
         ++log_slot;
@@ -16390,6 +16395,8 @@ void Player::RewardQuest(Quest const* quest, LootItemType rewardType, uint32 rew
                 RemoveCurrency(obj.ObjectID, obj.Amount, CurrencyDestroyReason::QuestTurnin);
                 break;
             case QUEST_OBJECTIVE_MONEY:                     // pay-money objective (e.g. quest 97179): the money is spent on turn-in
+                if (!sRuleset.Progression().QuestMoneyObjectiveSpentOnTurnIn())
+                    break;
                 ModifyMoney(-int64(obj.Amount));
                 objectiveMoneyPaid += uint64(obj.Amount);
                 break;
@@ -16794,7 +16801,7 @@ bool Player::SatisfyQuestMaxLevel(Quest const* qInfo, bool msg) const
 bool Player::SatisfyQuestLog(bool msg) const
 {
     // exist free slot (Quests.LogSize of them can be used)
-    uint32 const logSize = std::min<uint32>(sWorld->getIntConfig(CONFIG_QUEST_LOG_SIZE), MAX_QUEST_LOG_SIZE);
+    uint32 const logSize = sRuleset.Progression().QuestLogSize();
     for (uint32 log_slot = 0; log_slot < logSize; ++log_slot)
         if (!GetQuestSlotQuestId(log_slot))
             return true;
@@ -17194,7 +17201,7 @@ bool Player::GiveQuestSourceItem(Quest const* quest)
         // a gameobject, and their source item also names the quest as its start quest. Without the item check the
         // player never got the item and could not finish the quest.
         ItemTemplate const* itemTemplate = ASSERT_NOTNULL(sObjectMgr->GetItemTemplate(srcitem));
-        if (quest->GetQuestId() == itemTemplate->GetStartQuest() && HasItemCount(srcitem, 1, true))
+        if (quest->GetQuestId() == itemTemplate->GetStartQuest() && (!sRuleset.Progression().QuestSourceItemGivenWhenMissing() || HasItemCount(srcitem, 1, true)))
             return true;
 
         uint32 count = quest->GetSrcItemCount();
@@ -21492,7 +21499,7 @@ bool Player::Satisfy(AccessRequirement const* ar, uint32 target_map, TransferAbo
                     LevelMax = ar->levelMax;
             }
 
-            if (!sWorld->getBoolConfig(CONFIG_INSTANCE_IGNORE_ATTUNEMENT))
+            if (!sRuleset.Progression().InstanceAttunementIgnored())
             {
                 if (ar->item)
                 {
@@ -25345,7 +25352,11 @@ bool Player::BuyItemFromVendorSlot(ObjectGuid vendorguid, uint32 vendorslot, uin
             count = uint32(maxCount);
         }
         // whole numbers: part of a stack (arrows) rounds up instead of down to free, and full stacks cost exactly the stack price
-        price = (basePrice * count + pProto->GetBuyCount() - 1) / pProto->GetBuyCount();
+        bool const wholeCopperPrices = sRuleset.Items().VendorPricesRoundUp();
+        if (wholeCopperPrices)
+            price = (basePrice * count + pProto->GetBuyCount() - 1) / pProto->GetBuyCount();
+        else
+            price = uint64(buyPricePerItem * count); //it should not exceed MAX_MONEY_AMOUNT
 
         // reputation discount
         price = uint64(floor(price * GetReputationPriceDiscount(creature)));
@@ -25356,7 +25367,8 @@ bool Player::BuyItemFromVendorSlot(ObjectGuid vendorguid, uint32 vendorslot, uin
             price -= CalculatePct(price, priceMod);
 
         price = ApplyClassicLegacyPriceMod(price, 0);   // Legacy perk Bartering
-        price = std::max(uint64(1), price);              // discounts never make a priced item free
+        if (wholeCopperPrices)
+            price = std::max(uint64(1), price);          // discounts never make a priced item free
 
         if (!HasEnoughMoney(price))
         {
@@ -27536,7 +27548,7 @@ float Player::GetReputationPriceDiscount(FactionTemplateEntry const* factionTemp
     if (!factionTemplate || !factionTemplate->Faction)
         return 1.0f;
 
-    return Trinity::Reputation::PriceFactor(GetReputationRank(factionTemplate->Faction));
+    return sRuleset.Items().ReputationPriceFactor(GetReputationRank(factionTemplate->Faction));
 }
 
 Player* Player::GetTrader() const
@@ -27554,7 +27566,7 @@ bool Player::IsSpellFitByClassAndRace(uint32 spell_id, uint32 learnSpellDepth /*
     {
         // spells without skill line abilities of their own (trainer spells that only teach other spells) fit when every spell they teach fits
         // the depth limit stops learn spell loops
-        if (learnSpellDepth < 5)
+        if (sRuleset.Progression().TeachingSpellFitsByTaughtSpells() && learnSpellDepth < 5)
             if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE))
                 for (SpellEffectInfo const& spellEffectInfo : spellInfo->GetEffects())
                     if (spellEffectInfo.IsEffect(SPELL_EFFECT_LEARN_SPELL) && !IsSpellFitByClassAndRace(spellEffectInfo.TriggerSpell, learnSpellDepth + 1))
@@ -27589,7 +27601,7 @@ bool Player::IsSpellFitByClassAndRace(uint32 spell_id, uint32 learnSpellDepth /*
             // race/class masks on the SkillLineAbility itself pass. Allow
             // primary profession spells through when race+class masks
             // pass and only rcInfo is missing.
-            if (IsPrimaryProfessionSkill(_spell_idx->second->SkillLine))
+            if (sRuleset.Progression().PrimaryProfessionsWithoutRaceClassInfo() && IsPrimaryProfessionSkill(_spell_idx->second->SkillLine))
                 primaryProfFitsByMasks = true;
             continue;
         }
@@ -28282,21 +28294,24 @@ void Player::UpdateAreaDependentAuras(uint32 newArea)
 
     // Classic 1.60: equip spells limited to some zones (Forsaken Weapons 1309369 of the Ruins of Lordaeron rewards: +2% speed in
     // Silverpine Forest and Hillsbrad Foothills) are removed above when leaving them; put them back when entering them
-    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    if (sRuleset.Items().ReappliesZoneLimitedEquipSpells())
     {
-        Item* item = m_items[slot];
-        if (!item || item->IsBroken())
-            continue;
-
-        for (ItemEffectEntry const* effect : item->GetEffects())
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
         {
-            if (effect->TriggerType != ITEM_SPELLTRIGGER_ON_EQUIP)
+            Item* item = m_items[slot];
+            if (!item || item->IsBroken())
                 continue;
 
-            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(effect->SpellID, DIFFICULTY_NONE);
-            if (spellInfo && spellInfo->RequiredAreasID > 0 && !HasAura(spellInfo->Id)
-                && spellInfo->CheckLocation(GetMapId(), m_zoneUpdateId, newArea, this) == SPELL_CAST_OK)
-                ApplyEquipSpell(spellInfo, item, true);
+            for (ItemEffectEntry const* effect : item->GetEffects())
+            {
+                if (effect->TriggerType != ITEM_SPELLTRIGGER_ON_EQUIP)
+                    continue;
+
+                SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(effect->SpellID, DIFFICULTY_NONE);
+                if (spellInfo && spellInfo->RequiredAreasID > 0 && !HasAura(spellInfo->Id)
+                    && spellInfo->CheckLocation(GetMapId(), m_zoneUpdateId, newArea, this) == SPELL_CAST_OK)
+                    ApplyEquipSpell(spellInfo, item, true);
+            }
         }
     }
 
@@ -29867,7 +29882,8 @@ bool Player::CanSeeGossipOn(Creature const* creature) const
     // "talk to" objectives: an npc the player still has to speak with stays interactable even without a gossip menu or
     // a quest of its own (Exploring the Alliance: Mekkatorque and Magni have neither, so the bubble was stripped and the
     // objective could never be credited). HandleGossipHelloOpcode / HandleQuestgiverHelloOpcode give the credit.
-    if ((creature->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP) || creature->HasNpcFlag(UNIT_NPC_FLAG_QUESTGIVER)) && HasPendingTalkToObjective(creature->GetEntry()))
+    if (sRuleset.Progression().GossipHelloCreditsTalkTo()
+        && (creature->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP) || creature->HasNpcFlag(UNIT_NPC_FLAG_QUESTGIVER)) && HasPendingTalkToObjective(creature->GetEntry()))
         return true;
 
     // for cases with questgiver/ender without gossip menus

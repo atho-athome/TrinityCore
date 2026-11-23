@@ -64,6 +64,8 @@ namespace Trinity::Rules
 
         bool PartyKillXpIsPersonal() const override;
         bool BattlegroundKillsGiveHonor() const override;
+        bool KillXpMeasuresEachGroupAlone() const override;
+        bool DungeonCarryBlocksKillXp() const override;
 
         bool LearnedSkillStartsAtOne() const override;
         bool GossipHelloCreditsTalkTo() const override;
@@ -76,6 +78,17 @@ namespace Trinity::Rules
         bool FishEscapeEndsFishing() const override;
         bool ConditionedGossipTextWins() const override;
         bool ClassTrainerHidesOtherClasses() const override;
+        bool VendorOptionNeedsItems() const override;
+        bool GossipOptionCastsItemSpell() const override;
+        bool QuestChestsOfferQuestStarters() const override;
+        bool FishingUnknownAreaDespawnsBobber() const override;
+        bool LearnedFormSpellAppliesInForm() const override;
+        bool PrimaryProfessionSlotPerSkill() const override;
+        bool PrimaryProfessionsWithoutRaceClassInfo() const override;
+        bool TeachingSpellFitsByTaughtSpells() const override;
+        uint32 QuestLogSize() const override;
+        bool QuestMoneyObjectiveSpentOnTurnIn() const override;
+        bool QuestSourceItemGivenWhenMissing() const override;
 
         bool MailAttachmentsAlwaysDelayed() const override;
         bool BankTabsAfterFirstUnlockBagSlots() const override;
@@ -86,6 +99,12 @@ namespace Trinity::Rules
         bool MountIndoorsRules() const override;
         bool UnownedTrapUsesFullRadius() const override;
         bool ChestsOpenSeveralTimes() const override;
+        bool TrapPlayerCastBySelf() const override;
+        bool ChestShowsLootToLaterOpeners() const override;
+        bool ControlZoneCaptureTimeCapped() const override;
+        bool FreeForAllLootCountsUnlootedItems() const override;
+        bool InstanceAttunementIgnored() const override;
+        bool StartsWithoutFlightPaths() const override;
     };
 }
 

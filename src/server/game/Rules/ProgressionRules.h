@@ -127,6 +127,12 @@ namespace Trinity::Rules
         /// true if a player kill in a battleground also gives honor (Battleground.GiveXPForKills then only decides the kill
         /// experience); false: a battleground kill gives only experience and only with Battleground.GiveXPForKills
         virtual bool BattlegroundKillsGiveHonor() const = 0;
+        /// true if every killer's group is measured on its own (member count, level sum, highest level); false: a second group on the
+        /// tap list adds to the figures of the one before
+        virtual bool KillXpMeasuresEachGroupAlone() const = 0;
+        /// true if a party in a 5 player dungeon gets no kill experience while its highest level member in reward range is more than
+        /// 12 levels above the enemy
+        virtual bool DungeonCarryBlocksKillXp() const = 0;
 
         // Skills, quests and fishing
 
@@ -152,6 +158,30 @@ namespace Trinity::Rules
         virtual bool ConditionedGossipTextWins() const = 0;
         /// true if a class trainer's gossip train option is hidden from players of another class
         virtual bool ClassTrainerHidesOtherClasses() const = 0;
+        /// true if a vendor gossip option is hidden while the vendor has no items for the player
+        virtual bool VendorOptionNeedsItems() const = 0;
+        /// true if selecting a gossip option whose spell creates an item (quest reports and the like) casts that spell on the player
+        virtual bool GossipOptionCastsItemSpell() const = 0;
+        /// true if loot counts a quest starter item as a quest drop for a player who can still take its quest (a quest chest like the
+        /// Excavation Tools 665282 opens for them); false: only items of quests in the log
+        virtual bool QuestChestsOfferQuestStarters() const = 0;
+        /// true if a bobber in an area missing from AreaTable.db2 (no fishing loot) despawns at once instead of staying in the water
+        virtual bool FishingUnknownAreaDespawnsBobber() const = 0;
+        /// true if learning a hidden form spell (shapeshift passive) while in that form applies it at once
+        virtual bool LearnedFormSpellAppliesInForm() const = 0;
+        /// true if learning another first rank of a primary profession the player already counts takes no second profession slot
+        virtual bool PrimaryProfessionSlotPerSkill() const = 0;
+        /// true if primary professions without SkillRaceClassInfo still count as professions (tier caps, class and race fit)
+        virtual bool PrimaryProfessionsWithoutRaceClassInfo() const = 0;
+        /// true if a spell without skill line abilities of its own (a trainer spell that only teaches others) fits a class and race only
+        /// when every spell it teaches fits; false: it always fits
+        virtual bool TeachingSpellFitsByTaughtSpells() const = 0;
+        /// how many quest log slots a player can use (at most MAX_QUEST_LOG_SIZE)
+        virtual uint32 QuestLogSize() const = 0;
+        /// true if a quest's money objective is taken from the player when the quest is turned in
+        virtual bool QuestMoneyObjectiveSpentOnTurnIn() const = 0;
+        /// true if a quest started from its source item skips handing that item out only while the player holds it; false: always skips
+        virtual bool QuestSourceItemGivenWhenMissing() const = 0;
 
         // World: mail, bank, groups and instances
 
@@ -175,6 +205,20 @@ namespace Trinity::Rules
         /// true if a chest (mining vein) can be looted minRestock..maxRestock times (template fields 4/5, Rate.Mining.Amount) before
         /// it despawns
         virtual bool ChestsOpenSeveralTimes() const = 0;
+        /// true if a trap with playerCast makes the unit that triggers it cast the trap spell on itself; false: the trap casts it
+        virtual bool TrapPlayerCastBySelf() const = 0;
+        /// true if a chest someone else opened first fills the quest and free for all items of a later opener who is not a looter yet
+        virtual bool ChestShowsLootToLaterOpeners() const = 0;
+        /// true if a control zone's capture time is computed in float and stops at minTime above maxSuperiority; false: the upstream
+        /// linear formula (uint32 minTime - maxTime, extrapolated past maxSuperiority)
+        virtual bool ControlZoneCaptureTimeCapped() const = 0;
+        /// true if a loot has items for a player while one of their free for all items is not looted yet; false: while one
+        /// of them is looted
+        virtual bool FreeForAllLootCountsUnlootedItems() const = 0;
+        /// true if entering an instance skips the attunement item and quest requirements
+        virtual bool InstanceAttunementIgnored() const = 0;
+        /// true if new characters know no flight points of their race (death knights keep theirs); false: the race start list
+        virtual bool StartsWithoutFlightPaths() const = 0;
     };
 }
 
