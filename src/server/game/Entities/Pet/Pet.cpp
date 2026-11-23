@@ -19,6 +19,7 @@
 #include "PetScaling.h"
 #include "CharmInfo.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "CreatureRules.h"
 #include "DatabaseEnv.h"
@@ -1153,7 +1154,8 @@ uint32 Pet::GetTrainingPointsUsed() const
 
 void Pet::UpdateTrainingPoints()
 {
-    if (!HasLoyalty())
+    // the training points are Classic-only UnitData fields
+    if (!HasLoyalty() || !ClassicOpcodes::IsClassicClient())
         return;
 
     auto unitData = m_values.ModifyValue(&Unit::m_unitData);

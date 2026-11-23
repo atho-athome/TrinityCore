@@ -31689,11 +31689,23 @@ PetStable& Player::GetOrInitPetStable()
     return *m_petStable;
 }
 
-void Player::AddPetToUpdateFields(PetStable::PetInfo const& pet, PetSaveMode slot, PetStableFlags /*flags*/)
+void Player::AddPetToUpdateFields(PetStable::PetInfo const& pet, PetSaveMode slot, PetStableFlags flags)
 {
-    // Classic 1.60 stable layout: client slot numbers and flags, the vanilla pet values the stable window shows
     auto ufStable = m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::PetStable, 0);
     auto ufPet = AddDynamicUpdateFieldValue(ufStable.ModifyValue(&UF::StableInfo::Pets));
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        ufPet.ModifyValue(&UF::StablePetInfo::PetSlot).SetValue(slot);
+        ufPet.ModifyValue(&UF::StablePetInfo::PetNumber).SetValue(pet.PetNumber);
+        ufPet.ModifyValue(&UF::StablePetInfo::CreatureID).SetValue(pet.CreatureId);
+        ufPet.ModifyValue(&UF::StablePetInfo::DisplayID).SetValue(pet.DisplayId);
+        ufPet.ModifyValue(&UF::StablePetInfo::ExperienceLevel).SetValue(pet.Level);
+        ufPet.ModifyValue(&UF::StablePetInfo::PetFlags).SetValue(flags);
+        ufPet.ModifyValue(&UF::StablePetInfo::Name).SetValue(pet.Name);
+        return;
+    }
+
+    // Classic 1.60 stable layout: client slot numbers and flags, the vanilla pet values the stable window shows
     ufPet.ModifyValue(&UF::StablePetInfo::PetSlot).SetValue(ToClassicStableSlot(slot));
     ufPet.ModifyValue(&UF::StablePetInfo::PetNumber).SetValue(pet.PetNumber);
     ufPet.ModifyValue(&UF::StablePetInfo::CreatureID).SetValue(pet.CreatureId);
@@ -31722,7 +31734,8 @@ void Player::UpdateStablePetLoyalty(uint32 petNumber, uint8 loyaltyLevel, int32 
         }
     }
 
-    if (!m_activePlayerData->PetStable.has_value())
+    // the loyalty values are Classic-only StablePetInfo fields
+    if (!ClassicOpcodes::IsClassicClient() || !m_activePlayerData->PetStable.has_value())
         return;
 
     int32 ufIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([petNumber](UF::StablePetInfo const& p) { return p.PetNumber == petNumber; });
@@ -31895,35 +31908,72 @@ void Player::SetPetSlot(uint32 petNumber, PetSaveMode dstPetSlot)
                 if (newActivePetIndex)
                     sess->GetPlayer()->GetPetStable()->SetCurrentActivePetIndex(*newActivePetIndex);
 
-                // Classic 1.60: the update fields hold the client slot numbers (0 = current pet, 1.. = stable), not the saved slot
-                int32 srcPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([srcPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(srcPetSlot); });
-                int32 dstPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([dstPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(dstPetSlot); });
-
-                // Classic 1.60: client slot numbers and flags; the moved pets show their saved values (official 70291: happiness
-                // is sent again when the pet is stabled)
-                auto updatePet = [this](int32 index, PetSaveMode slot, Optional<PetStable::PetInfo> const& info)
+                if (!ClassicOpcodes::IsClassicClient())
                 {
-                    auto petSetter = m_values.ModifyValue(&Player::m_activePlayerData)
-                        .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
-                        .ModifyValue(&UF::StableInfo::Pets, index);
+                    int32 srcPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([srcPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == uint32(srcPetSlot); });
+                    int32 dstPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([dstPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == uint32(dstPetSlot); });
 
-                    SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetSlot), ToClassicStableSlot(slot));
-                    SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), ClassicStablePetFlags(slot));
-                    if (info)
+                    auto updatePet = [this](int32 index, PetSaveMode slot)
                     {
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::ExperienceLevel), uint32(info->Level));
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Happiness), info->Mana);
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::LoyaltyLevel), info->LoyaltyLevel);
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Experience), info->Experience);
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::NextLevelExperience), Pet::GetHunterPetNextLevelExperience(info->Level));
-                    }
-                };
+                        PetStableFlags flagToAdd, flagToRemove;
+                        if (IsActivePetSlot(slot))
+                        {
+                            flagToAdd = PET_STABLE_ACTIVE;
+                            flagToRemove = PET_STABLE_INACTIVE;
+                        }
+                        else
+                        {
+                            flagToAdd = PET_STABLE_INACTIVE;
+                            flagToRemove = PET_STABLE_ACTIVE;
+                        }
 
-                if (srcPetIndex >= 0)
-                    updatePet(srcPetIndex, dstPetSlot, *dst);
+                        auto petSetter = m_values.ModifyValue(&Player::m_activePlayerData)
+                            .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
+                            .ModifyValue(&UF::StableInfo::Pets, index);
 
-                if (dstPetIndex >= 0)
-                    updatePet(dstPetIndex, srcPetSlot, *src);
+                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetSlot), slot);
+                        SetUpdateFieldFlagValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), flagToAdd);
+                        RemoveUpdateFieldFlagValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), flagToRemove);
+                    };
+
+                    if (srcPetIndex >= 0)
+                        updatePet(srcPetIndex, dstPetSlot);
+
+                    if (dstPetIndex >= 0)
+                        updatePet(dstPetIndex, srcPetSlot);
+                }
+                else
+                {
+                    // Classic 1.60: the update fields hold the client slot numbers (0 = current pet, 1.. = stable), not the saved slot
+                    int32 srcPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([srcPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(srcPetSlot); });
+                    int32 dstPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([dstPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(dstPetSlot); });
+
+                    // Classic 1.60: client slot numbers and flags; the moved pets show their saved values (official 70291: happiness
+                    // is sent again when the pet is stabled)
+                    auto updatePet = [this](int32 index, PetSaveMode slot, Optional<PetStable::PetInfo> const& info)
+                    {
+                        auto petSetter = m_values.ModifyValue(&Player::m_activePlayerData)
+                            .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
+                            .ModifyValue(&UF::StableInfo::Pets, index);
+
+                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetSlot), ToClassicStableSlot(slot));
+                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), ClassicStablePetFlags(slot));
+                        if (info)
+                        {
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::ExperienceLevel), uint32(info->Level));
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Happiness), info->Mana);
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::LoyaltyLevel), info->LoyaltyLevel);
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Experience), info->Experience);
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::NextLevelExperience), Pet::GetHunterPetNextLevelExperience(info->Level));
+                        }
+                    };
+
+                    if (srcPetIndex >= 0)
+                        updatePet(srcPetIndex, dstPetSlot, *dst);
+
+                    if (dstPetIndex >= 0)
+                        updatePet(dstPetIndex, srcPetSlot, *src);
+                }
 
                 sess->SendPetStableResult(StableResult::StableSuccess);
             }
