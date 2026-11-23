@@ -8823,11 +8823,13 @@ void Player::_ApplyItemBonuses(Item* item, uint8 slot, bool apply)
                 UpdateStatBuffMod(STAT_INTELLECT);
                 break;
             case ITEM_MOD_BLOCK_VALUE:                      // Classic 1.60: added to the shield block value
-                m_classicBlockValueBonus += apply ? int32(val) : -int32(val);
+                if (sRuleset.Items().SpellHealingDamageAndBlockValueStats())
+                    m_classicBlockValueBonus += apply ? int32(val) : -int32(val);
                 break;
             case ITEM_MOD_SPELL_HEALING_DONE:               // Classic 1.60: "Increases healing done by up to X" (393 items, e.g. Truefaith Vestments)
             case ITEM_MOD_SPELL_DAMAGE_DONE:                // Classic 1.60: "... and damage done by up to Y for all magical spells" (322 items)
-                _ApplyClassicSpellHealingOrDamageMod(statType, int32(val), apply);
+                if (sRuleset.Items().SpellHealingDamageAndBlockValueStats())
+                    _ApplyClassicSpellHealingOrDamageMod(statType, int32(val), apply);
                 break;
             default:
                 if (statType >= ITEM_MOD_CLASSIC_PHYSICAL_DAMAGE_DONE && statType < ITEM_MOD_CLASSIC_END
@@ -11502,10 +11504,9 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
 
     // search free slot
     // new bags can be directly equipped
-    // Classic 1.60 (WoW Forever, Blizzard notes of 2 November 2026): new bags are no longer equipped automatically; the player
-    // puts them on by hand. Classic.AutoEquipNewBags = 1 brings the old behaviour back. Bots still put new bags on themselves.
+    // Classic 1.60 (WoW Forever): new bags are put on by hand (ItemRules::AutoEquipNewBags). Bots still put new bags on themselves.
     if (!pItem && pProto->GetClass() == ITEM_CLASS_CONTAINER &&
-        (sWorld->getBoolConfig(CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS) || (GetSession() && GetSession()->IsBot())) &&
+        (sRuleset.Items().AutoEquipNewBags() || (GetSession() && GetSession()->IsBot())) &&
         (pProto->GetBonding() == BIND_NONE || pProto->GetBonding() == BIND_ON_ACQUIRE))
     {
         switch (pProto->GetSubClass())
@@ -14852,7 +14853,8 @@ void Player::ApplyEnchantment(Item* item, EnchantmentSlot slot, bool apply, bool
                             break;
                         case ITEM_MOD_SPELL_HEALING_DONE:   // Classic 1.60: "Healing Spells +$k1, Damage Spells +$k2" (8208, 8212, 8694 ...)
                         case ITEM_MOD_SPELL_DAMAGE_DONE:
-                            _ApplyClassicSpellHealingOrDamageMod(int32(enchant_spell_id), enchant_amount, apply);
+                            if (sRuleset.Items().SpellHealingDamageAndBlockValueStats())
+                                _ApplyClassicSpellHealingOrDamageMod(int32(enchant_spell_id), enchant_amount, apply);
                             break;
                         default:
                             // Classic 1.60: school damage, skill and penetration enchantments ("Holy Damage +$k1" 7646, "Lesser Flame" 8700,

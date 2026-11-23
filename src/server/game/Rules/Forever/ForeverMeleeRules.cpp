@@ -27,7 +27,6 @@
 
 namespace Trinity::Rules
 {
-    // Classic 1.60: caster share and QualityModifier (EV-0097)
     // Classic 1.60: no weapon based attack power (retail adds weapon dps * 6 to the attack power of abilities)
     int32 ForeverMeleeRules::WeaponBasedAttackPower(Player const& /*player*/, Item const& /*item*/, bool /*apply*/) const
     {
@@ -59,12 +58,6 @@ namespace Trinity::Rules
     float ForeverMeleeRules::AttackPowerPerDps() const
     {
         return 14.0f;
-    }
-
-    // Classic 1.60: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
-    bool ForeverMeleeRules::PetHappinessModifiesDamage() const
-    {
-        return true;
     }
 
     // Classic 1.60: a flat reduction (Force of Will, Stoneskin Totem, Gold-plated) takes at most half of the hit, one cap for every flat

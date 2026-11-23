@@ -31,6 +31,7 @@ namespace Trinity::Rules
         int32 ShieldBlock(Player const& player, uint32 shieldArmor) const override;
         uint32 ThrownWeaponSkill() const override;
         uint32 RangedRandomPropertyIndex(uint32 inventoryType, uint32 subClass) const override;
+        bool SpellHealingDamageAndBlockValueStats() const override;
 
         bool FeralSpecialsSkipWeaponProcs() const override;
         bool UnsetWeaponProcChanceUsesWeaponRate() const override;
@@ -41,11 +42,15 @@ namespace Trinity::Rules
         bool BagFamilyFromBag() const override;
         bool ProfessionBagsUseReagentBagSlot() const override;
         bool EquipRestartsSwingTimer() const override;
+        bool AutoEquipNewBags() const override;
 
         uint32 SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const override;
         uint64 CommodityAuctionDeposit(uint32 sellPrice, uint32 quantity, uint32 depositRate) const override;
         uint64 ItemAuctionDeposit(uint32 sellPrice, uint32 depositRate) const override;
         bool DisenchantToOwnLootTable() const override;
+        uint32 MinAuctionTime() const override;
+        bool IsValidAuctionRunTime(uint32 runTime) const override;
+        bool AuctionPricesInWholeSilver() const override;
     };
 }
 

@@ -246,7 +246,7 @@ TEST_CASE("Creature rules: creature damage and pets", "[Ruleset]")
     }
 }
 
-TEST_CASE("Item rules: durability, random stats, auction deposit", "[Ruleset]")
+TEST_CASE("Item rules: random stats, auctions, procs", "[Ruleset]")
 {
     ForeverItemRules const forever;
     RetailItemRules const retail;
@@ -278,6 +278,31 @@ TEST_CASE("Item rules: durability, random stats, auction deposit", "[Ruleset]")
         CHECK(forever.CombatEnchantProcCooldown(25) == 10s);
         CHECK(forever.CombatEnchantProcCooldown(26) == 0ms);
         CHECK(retail.CombatEnchantProcCooldown(25) == 0ms);
+    }
+
+    SECTION("auction durations: forever 2, 8 or 24 hours, retail 12, 24 or 48 hours")
+    {
+        CHECK(forever.MinAuctionTime() == 7200u);
+        CHECK(retail.MinAuctionTime() == 43200u);
+        CHECK(forever.IsValidAuctionRunTime(120));
+        CHECK(forever.IsValidAuctionRunTime(480));
+        CHECK(forever.IsValidAuctionRunTime(1440));
+        CHECK_FALSE(forever.IsValidAuctionRunTime(240));
+        CHECK_FALSE(forever.IsValidAuctionRunTime(2880));
+        CHECK(retail.IsValidAuctionRunTime(720));
+        CHECK(retail.IsValidAuctionRunTime(1440));
+        CHECK(retail.IsValidAuctionRunTime(2880));
+        CHECK_FALSE(retail.IsValidAuctionRunTime(120));
+        CHECK_FALSE(retail.IsValidAuctionRunTime(480));
+    }
+
+    SECTION("whole silver prices, legacy item stats and new bag equipping are retail or forever only")
+    {
+        CHECK_FALSE(forever.AuctionPricesInWholeSilver());
+        CHECK(retail.AuctionPricesInWholeSilver());
+        CHECK(forever.SpellHealingDamageAndBlockValueStats());
+        CHECK_FALSE(retail.SpellHealingDamageAndBlockValueStats());
+        CHECK(retail.AutoEquipNewBags());
     }
 }
 

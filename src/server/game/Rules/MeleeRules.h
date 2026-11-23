@@ -53,8 +53,6 @@ namespace Trinity::Rules
 
         /// attack power per 1 damage per second of a melee or ranged ability's attack power bonus, for every unit (Unit::MeleeDamageBonusDone)
         virtual float AttackPowerPerDps() const = 0;
-        /// true if a hunter pet's happiness scales the damage it does
-        virtual bool PetHappinessModifiesDamage() const = 0;
         /// true: a flat damage taken reduction takes at most half of a melee hit; false: a hit smaller than it does nothing
         virtual bool FlatDamageTakenReductionCappedAtHalf() const = 0;
         /// whole damage of a melee hit after its done or taken modifiers; 0 for anything not above 0

@@ -52,11 +52,6 @@ namespace Trinity::Rules
         return 3.5f;
     }
 
-    bool RetailMeleeRules::PetHappinessModifiesDamage() const
-    {
-        return false;
-    }
-
     bool RetailMeleeRules::FlatDamageTakenReductionCappedAtHalf() const
     {
         return false;

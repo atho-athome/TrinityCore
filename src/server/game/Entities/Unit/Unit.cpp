@@ -7191,10 +7191,9 @@ float Unit::SpellDamagePctDone(Unit* victim, SpellInfo const* spellProto, Damage
     if (GetTypeId() == TYPEID_UNIT && !IsPet())
         DoneTotalMod *= ToCreature()->GetSpellDamageMod(ToCreature()->GetCreatureTemplate()->Classification);
 
-    // forever: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
-    if (sRuleset.Melee().PetHappinessModifiesDamage())
-        if (Pet const* pet = ToPet())
-            DoneTotalMod *= pet->GetHappinessDamageMod();
+    // a hunter pet's mood (unhappy 75%, content 100%, happy 125%); 1 unless the ruleset has happiness (Pet::HasHappiness)
+    if (Pet const* pet = ToPet())
+        DoneTotalMod *= pet->GetHappinessDamageMod();
 
     // Versatility
     if (Player* modOwner = GetSpellModOwner())
@@ -8355,10 +8354,9 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
     // Done total percent damage auras
     float DoneTotalMod = 1.0f;
 
-    // forever: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
-    if (sRuleset.Melee().PetHappinessModifiesDamage())
-        if (Pet const* pet = ToPet())
-            DoneTotalMod *= pet->GetHappinessDamageMod();
+    // a hunter pet's mood (unhappy 75%, content 100%, happy 125%); 1 unless the ruleset has happiness (Pet::HasHappiness)
+    if (Pet const* pet = ToPet())
+        DoneTotalMod *= pet->GetHappinessDamageMod();
 
     SpellSchoolMask schoolMask = spellProto ? spellProto->GetSchoolMask() : damageSchoolMask;
 
@@ -10979,9 +10977,6 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
                     StartReactiveTimer(REACTIVE_DEFENSE, defensiveStateMs);
                 }
             }
-            // for attacker: a warrior whose target dodges gets the combo point Overpower costs from the client's own proc aura 1282735
-            // "Offensive State (DND)" -> 1282733 (restricted to dodges by its spell_proc row). The window that clears the point again starts
-            // where the point is given (Spell::EffectEnergize), so it also covers the Bloodthrill talent and lasts as long as 1282733 (5 s).
         }
     }
 }
