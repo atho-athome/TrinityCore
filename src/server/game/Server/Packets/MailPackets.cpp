@@ -16,6 +16,7 @@
  */
 
 #include "MailPackets.h"
+#include "ClassicOpcodes.h"
 #include "GameTime.h"
 #include "Item.h"
 #include "Mail.h"
@@ -207,7 +208,11 @@ void SendMail::Read()
 
     _worldPacket >> SizedString::Data(Info.Target);
     _worldPacket >> SizedString::Data(Info.Subject);
+    if (!ClassicOpcodes::IsClassicClient())
+        Strings::NoHyperlinks::Validate(Info.Subject);  // upstream's String<256, Strings::NoHyperlinks>
     _worldPacket >> SizedString::Data(Info.Body);
+    if (!ClassicOpcodes::IsClassicClient())
+        Strings::NoHyperlinks::Validate(Info.Body);     // upstream's String<2000, Strings::NoHyperlinks>
 
     for (StructSendMail::MailAttachment& att : Info.Attachments)
         _worldPacket >> att;

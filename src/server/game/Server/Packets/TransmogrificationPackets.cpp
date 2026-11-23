@@ -16,6 +16,7 @@
  */
 
 #include "TransmogrificationPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::Transmogrification
@@ -174,6 +175,8 @@ void TransmogOutfitUpdateSlots::Read()
 {
     _worldPacket >> OutfitID;
     _worldPacket >> Size<uint32>(Slots);
+    if (!ClassicOpcodes::IsClassicClient() && Slots.size() > RETAIL_MAX_TRANSMOG_OUTFIT_SLOTS)
+        OnInvalidArraySize(Slots.size(), RETAIL_MAX_TRANSMOG_OUTFIT_SLOTS);   // upstream's Array<TransmogOutfitSlotData, 30>
     _worldPacket >> Npc;
     _worldPacket >> Cost;
 
