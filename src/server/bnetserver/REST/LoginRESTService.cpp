@@ -179,6 +179,12 @@ bool LoginRESTService::StartNetwork(Trinity::Asio::IoContext& ioContext, std::st
         return HandleLauncherTransfers(std::move(session), context, LauncherTransfers::Action::Cancel);
     });
 
+    // Forever launcher announcements (LauncherAnnouncements.h): public, no launcher token
+    RegisterHandler(boost::beast::http::verb::get, "/bnetserver/launcher/announcements/"sv, [](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandleGetLauncherAnnouncements(std::move(session), context);
+    });
+
     // Account sign-up from a launcher (off unless LoginREST.Registration.Enable = 1): GET says whether it is open and needs an
     // invitation code, POST creates the battle.net account with its first game account, as ".bnetaccount create" does
     RegisterHandler(boost::beast::http::verb::get, "/bnetserver/register/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
@@ -688,6 +694,13 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandleLauncherTransfers
     {
         return LauncherTransfers::Handle(accountId, action, body);
     });
+}
+
+LoginRESTService::RequestHandlerResult LoginRESTService::HandleGetLauncherAnnouncements(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+{
+    LauncherAnnouncements::Reply reply = LauncherAnnouncements::List();
+    SendJson(*session, context, std::move(reply.Body), boost::beast::http::status(reply.Status));
+    return RequestHandlerResult::Handled;
 }
 
 LoginRESTService::RequestHandlerResult LoginRESTService::HandleGetRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const

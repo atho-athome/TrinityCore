@@ -762,6 +762,9 @@ enum RBACPermissions
     RBAC_PERM_COMMAND_BATTLETAG                              = 1002, // .battletag [name]: show or pick the account's BattleTag (players too)
     RBAC_PERM_COMMAND_GM_COMBATLOG                           = 1003, // .gm combatlog: a unit's or group's combat log from any distance (admins)
     RBAC_PERM_COMMAND_DEATHRECAP                             = 1004, // .deathrecap [name]: text dump of a player's last recorded death
+    RBAC_PERM_COMMAND_LAUNCHER_ANNOUNCE                      = 1005, // .launcher announce [duration] text: a Forever launcher announcement (moderators)
+    RBAC_PERM_COMMAND_LAUNCHER_LIST                          = 1006, // .launcher list: the active launcher announcements
+    RBAC_PERM_COMMAND_LAUNCHER_REMOVE                        = 1007, // .launcher remove #id: delete a launcher announcement
     RBAC_PERM_MAX
 };
 

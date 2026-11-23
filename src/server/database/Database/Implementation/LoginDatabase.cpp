@@ -208,6 +208,15 @@ void LoginDatabaseConnection::DoPrepareStatements()
 
     PrepareStatement(LOGIN_DEL_BNET_SSO_TOKENS_EXPIRED, "DELETE FROM battlenet_sso_tokens WHERE expires < UNIX_TIMESTAMP()", CONNECTION_ASYNC);
     PrepareStatement(LOGIN_INS_BNET_SSO_TOKEN, "INSERT INTO battlenet_sso_tokens (token, battlenetAccountId, accountId, realmId, characterGuid, issued, expires, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", CONNECTION_ASYNC);
+
+    // Forever launcher announcements (cs_launcher.cpp writes them, bnetserver LauncherAnnouncements.cpp serves them)
+    PrepareStatement(LOGIN_INS_LAUNCHER_ANNOUNCEMENT, "INSERT INTO battlenet_launcher_announcements (text, author, realm_id, created, expires) VALUES (?, ?, ?, ?, ?)", CONNECTION_SYNCH);
+    PrepareStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENT_ID, "SELECT MAX(id) FROM battlenet_launcher_announcements WHERE text = ? AND author = ? AND created = ?", CONNECTION_SYNCH);
+    PrepareStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENT, "SELECT text FROM battlenet_launcher_announcements WHERE id = ?", CONNECTION_SYNCH);
+    PrepareStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENTS_ACTIVE, "SELECT id, text, author, created, expires FROM battlenet_launcher_announcements "
+        "WHERE expires = 0 OR expires > ? ORDER BY created DESC, id DESC LIMIT ?", CONNECTION_SYNCH);
+    PrepareStatement(LOGIN_DEL_LAUNCHER_ANNOUNCEMENT, "DELETE FROM battlenet_launcher_announcements WHERE id = ?", CONNECTION_SYNCH);
+    PrepareStatement(LOGIN_UPD_LAUNCHER_ANNOUNCEMENTS_END, "UPDATE battlenet_launcher_announcements SET expires = ? WHERE realm_id = ? AND (expires = 0 OR expires > ?)", CONNECTION_SYNCH);
     // Playerbot module statements
     PrepareStatement(LOGIN_SEL_BNET_ACCOUNT_EXISTS, "SELECT ba.id FROM battlenet_accounts ba LEFT JOIN account a ON a.battlenet_account = ba.id WHERE ba.id = ? LIMIT 1", CONNECTION_SYNCH);
     PrepareStatement(LOGIN_SEL_BOT_ACCOUNTS_ALL, "SELECT ba.id, ba.email, a.id as legacy_account_id FROM battlenet_accounts ba LEFT JOIN account a ON a.battlenet_account = ba.id WHERE ba.email LIKE '%#%' OR ba.email LIKE '%@playerbot.local' ORDER BY ba.email", CONNECTION_SYNCH);

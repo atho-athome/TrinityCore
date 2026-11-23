@@ -192,6 +192,13 @@ enum LoginDatabaseStatements : uint32
 
     LOGIN_DEL_BNET_SSO_TOKENS_EXPIRED,
     LOGIN_INS_BNET_SSO_TOKEN,
+
+    LOGIN_INS_LAUNCHER_ANNOUNCEMENT,
+    LOGIN_SEL_LAUNCHER_ANNOUNCEMENT_ID,
+    LOGIN_SEL_LAUNCHER_ANNOUNCEMENT,
+    LOGIN_SEL_LAUNCHER_ANNOUNCEMENTS_ACTIVE,
+    LOGIN_DEL_LAUNCHER_ANNOUNCEMENT,
+    LOGIN_UPD_LAUNCHER_ANNOUNCEMENTS_END,
     // Playerbot module statements
     LOGIN_SEL_BNET_ACCOUNT_EXISTS,              // SELECT ba.id FROM battlenet_accounts ba LEFT JOIN account a ON a.battlenet_account = ba.id WHERE ba.id = ? LIMIT 1
     LOGIN_SEL_BOT_ACCOUNTS_ALL,                 // SELECT ba.id, ba.email, a.id as legacy_account_id FROM battlenet_accounts ba LEFT JOIN account a ON a.battlenet_account = ba.id WHERE ba.email LIKE '%#%' OR ba.email LIKE '%@playerbot.local' ORDER BY ba.email
