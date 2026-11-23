@@ -3670,6 +3670,24 @@ CharDelete.DemonHunter.MinLevel = 0
 CharDelete.KeepDays = 30
 
 #
+#    CharacterTransfer.Enable
+#        Description: Take part in realm transfers asked for from the Forever launcher (auth
+#                     battlenet_character_transfers): export characters to other realms and import
+#                     them from there. Source and target realm both need it, and the same game build.
+#        Default:     1 - (Enabled)
+#                     0 - (Disabled, the launcher does not offer this realm)
+
+CharacterTransfer.Enable = 1
+
+#
+#    CharacterTransfer.IndexInterval
+#        Description: Time (in seconds) between refreshes of this realm's character list that the
+#                     launcher shows for transfers. Minimum 30.
+#        Default:     300
+
+CharacterTransfer.IndexInterval = 300
+
+#
 ###################################################################################################
 
 ###################################################################################################

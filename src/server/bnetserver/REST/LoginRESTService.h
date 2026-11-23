@@ -21,6 +21,7 @@
 #include "AccountRegistration.h"
 #include "HttpService.h"
 #include "LauncherFriends.h"
+#include "LauncherTransfers.h"
 #include "Login.pb.h"
 #include "LoginHttpSession.h"
 #include <mutex>
@@ -81,6 +82,9 @@ private:
     RequestHandlerResult HandlePostLauncherLogin(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandlePostLauncherForget(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandleLauncherFriends(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context, LauncherFriends::Action action) const;
+    RequestHandlerResult HandleLauncherTransfers(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context, LauncherTransfers::Action action) const;
+    template <typename Handler>
+    RequestHandlerResult HandleLauncherCall(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context, Handler&& handler) const;
     RequestHandlerResult HandleGetRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const;
     RequestHandlerResult HandlePostRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context);
 

@@ -163,6 +163,22 @@ bool LoginRESTService::StartNetwork(Trinity::Asio::IoContext& ioContext, std::st
         });
     }
 
+    // Forever launcher realm transfers (LauncherTransfers.h): the worldservers of both realms carry them out
+    RegisterHandler(boost::beast::http::verb::get, "/bnetserver/launcher/transfers/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandleLauncherTransfers(std::move(session), context, LauncherTransfers::Action::List);
+    });
+
+    RegisterHandler(boost::beast::http::verb::post, "/bnetserver/launcher/transfers/request/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandleLauncherTransfers(std::move(session), context, LauncherTransfers::Action::Request);
+    });
+
+    RegisterHandler(boost::beast::http::verb::post, "/bnetserver/launcher/transfers/cancel/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandleLauncherTransfers(std::move(session), context, LauncherTransfers::Action::Cancel);
+    });
+
     // Account sign-up from a launcher (off unless LoginREST.Registration.Enable = 1): GET says whether it is open and needs an
     // invitation code, POST creates the battle.net account with its first game account, as ".bnetaccount create" does
     RegisterHandler(boost::beast::http::verb::get, "/bnetserver/register/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
@@ -629,8 +645,9 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandlePostLauncherForge
     return RequestHandlerResult::Handled;
 }
 
-LoginRESTService::RequestHandlerResult LoginRESTService::HandleLauncherFriends(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context,
-    LauncherFriends::Action action) const
+template <typename Handler>
+LoginRESTService::RequestHandlerResult LoginRESTService::HandleLauncherCall(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context,
+    Handler&& handler) const
 {
     std::string token = ExtractAuthorization(context.request);
     if (!IsHex(token, 64))
@@ -650,9 +667,27 @@ LoginRESTService::RequestHandlerResult LoginRESTService::HandleLauncherFriends(s
         return RequestHandlerResult::Handled;
     }
 
-    LauncherFriends::Reply reply = LauncherFriends::Handle((*result)[0].GetUInt32(), action, context.request.body());
+    LauncherFriends::Reply reply = handler((*result)[0].GetUInt32(), std::string_view(context.request.body()));
     SendJson(*session, context, std::move(reply.Body), boost::beast::http::status(reply.Status));
     return RequestHandlerResult::Handled;
+}
+
+LoginRESTService::RequestHandlerResult LoginRESTService::HandleLauncherFriends(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context,
+    LauncherFriends::Action action) const
+{
+    return HandleLauncherCall(std::move(session), context, [action](uint32 accountId, std::string_view body)
+    {
+        return LauncherFriends::Handle(accountId, action, body);
+    });
+}
+
+LoginRESTService::RequestHandlerResult LoginRESTService::HandleLauncherTransfers(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context,
+    LauncherTransfers::Action action) const
+{
+    return HandleLauncherCall(std::move(session), context, [action](uint32 accountId, std::string_view body)
+    {
+        return LauncherTransfers::Handle(accountId, action, body);
+    });
 }
 
 LoginRESTService::RequestHandlerResult LoginRESTService::HandleGetRegister(std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context) const
