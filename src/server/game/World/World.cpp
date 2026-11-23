@@ -36,6 +36,7 @@
 #include "CalendarMgr.h"
 #include "ChannelMgr.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "CharacterDatabaseCleaner.h"
 #include "CharacterTemplateDataStore.h"
 #include "Chat.h"
@@ -582,6 +583,11 @@ static void StoreConfigValue(T& oldValue, std::type_identity_t<T> value, ConfigO
 }
 
 /// Initialize config values
+std::vector<World::GameRule> const& World::GetGameRules() const
+{
+    return ClassicOpcodes::IsClassicClient() ? _gameRules : _retailGameRules;
+}
+
 void World::LoadConfigSettings(bool reload)
 {
     if (reload)
@@ -1323,6 +1329,13 @@ void World::LoadConfigSettings(bool reload)
 
     // PremadeGroupFinderStyle (93) = 2 is in the list above: the client loads its "Vanilla style" group finder
     // (Blizzard_GroupFinder_VanillaStyle) for it
+
+    // retail client: upstream's rules (the ruleset, and with it the client protocol, is picked after this, see GetGameRules)
+    _retailGameRules =
+    {
+        { .Rule = ::GameRule::TransmogEnabled, .Value = true },
+        { .Rule = ::GameRule::HousingEnabled, .Value = true }
+    };
 
     DeathRecap::LoadConfig();
 

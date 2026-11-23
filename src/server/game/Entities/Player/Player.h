@@ -1501,7 +1501,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
 
         // Classic 1.60 ammo: the ammo "slot" names the arrows or bullets shot by the ranged weapon; they stay in the bags.
         // Stored in ActivePlayerData::PvpMedals, whose position the Classic client reads as AmmoID.
-        uint32 GetAmmoId() const { return *m_activePlayerData->PvpMedals; }
+        uint32 GetAmmoId() const;                           // Classic ammo item id (ActivePlayerData::PvpMedals), 0 in retail
         bool SetAmmo(uint32 itemId);                        // 0 = none; false if the player can't use that ammo
         void AutoSelectAmmo();                              // keeps a usable ammo set, or picks one from the bags
         void TakeAmmo();                                    // one shot

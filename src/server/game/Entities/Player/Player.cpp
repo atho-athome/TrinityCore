@@ -3920,9 +3920,14 @@ void Player::BuildCreateUpdateBlockForPlayer(UpdateData* data, Player* target) c
 UF::UpdateFieldFlag Player::GetUpdateFieldFlagsFor(Player const* target) const
 {
     UF::UpdateFieldFlag flags = Unit::GetUpdateFieldFlagsFor(target);
-    // Classic 1.60: the party member fields (quest log, quest session, quest id map) only for the player himself for now - sent to
-    // other group members they crashed both clients on joining a group (client JamVectorDeltaType assert, size 0x17FFFFFF)
-    if (target == this)
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        // Classic 1.60: the party member fields (quest log, quest session, quest id map) only for the player himself for now - sent to
+        // other group members they crashed both clients on joining a group (client JamVectorDeltaType assert, size 0x17FFFFFF)
+        if (target == this)
+            flags |= UF::UpdateFieldFlag::PartyMember;
+    }
+    else if (IsInSameRaidWith(target))
         flags |= UF::UpdateFieldFlag::PartyMember;
 
     return flags;
@@ -8410,8 +8415,16 @@ void Player::DuelComplete(DuelCompleteType type)
         };
 
         WorldPackets::Duel::DuelWinner duelWinner;
-        duelWinner.BeatenName = nameWithSurname(type == DUEL_WON ? opponent : this);
-        duelWinner.WinnerName = nameWithSurname(type == DUEL_WON ? this : opponent);
+        if (ClassicOpcodes::IsClassicClient())
+        {
+            duelWinner.BeatenName = nameWithSurname(type == DUEL_WON ? opponent : this);
+            duelWinner.WinnerName = nameWithSurname(type == DUEL_WON ? this : opponent);
+        }
+        else
+        {
+            duelWinner.BeatenName = (type == DUEL_WON ? opponent : this)->GetName();
+            duelWinner.WinnerName = (type == DUEL_WON ? this : opponent)->GetName();
+        }
         duelWinner.BeatenVirtualRealmAddress = (type == DUEL_WON ? opponent : this)->m_playerData->VirtualPlayerRealm;
         duelWinner.WinnerVirtualRealmAddress = (type == DUEL_WON ? this : opponent)->m_playerData->VirtualPlayerRealm;
         duelWinner.Fled = type != DUEL_WON;
@@ -10572,8 +10585,18 @@ bool Player::IsAmmoUsableWithRangedWeapon(ItemTemplate const* proto) const
     return weapon == ITEM_SUBCLASS_WEAPON_GUN ? proto->GetSubClass() == ITEM_SUBCLASS_BULLET : proto->GetSubClass() == ITEM_SUBCLASS_ARROW;
 }
 
+uint32 Player::GetAmmoId() const
+{
+    // the Classic ammo slot reuses ActivePlayerData::PvpMedals; the retail client has no ammo, PvpMedals keeps upstream's meaning
+    if (!ClassicOpcodes::IsClassicClient())
+        return 0;
+    return *m_activePlayerData->PvpMedals;
+}
+
 bool Player::SetAmmo(uint32 itemId)
 {
+    if (!ClassicOpcodes::IsClassicClient())
+        return itemId == 0;
     if (itemId)
     {
         ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
@@ -10589,6 +10612,8 @@ bool Player::SetAmmo(uint32 itemId)
 
 void Player::AutoSelectAmmo()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
     // Without a client to choose its ammo, a player takes a stack that is drawn with a model, not the generic white-box display.
     bool const preferDrawable = m_preferDrawableAmmo;
     if (uint32 current = GetAmmoId())
@@ -15190,15 +15215,18 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
             return false;
         };
 
-        Trainer::Trainer const* ownTrainer = creature->GetTrainerId() ? sObjectMgr->GetTrainer(creature->GetTrainerId()) : nullptr;
-        if (creature->HasNpcFlag(UNIT_NPC_FLAG_TRAINER) && ownTrainer && (ownTrainer->GetClassMask() & GetClassMask())
-            && !hasOption(GossipOptionNpc::Trainer))
-            menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_TRAINER, menu.GetMenuItemCount(), GossipOptionNpc::Trainer, "Train me.", 0,
-                GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
+        if (ClassicOpcodes::IsClassicClient())
+        {
+            Trainer::Trainer const* ownTrainer = creature->GetTrainerId() ? sObjectMgr->GetTrainer(creature->GetTrainerId()) : nullptr;
+            if (creature->HasNpcFlag(UNIT_NPC_FLAG_TRAINER) && ownTrainer && (ownTrainer->GetClassMask() & GetClassMask())
+                && !hasOption(GossipOptionNpc::Trainer))
+                menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_TRAINER, menu.GetMenuItemCount(), GossipOptionNpc::Trainer, "Train me.", 0,
+                    GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
 
-        if (creature->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) && creature->GetVendorItems() && !hasOption(GossipOptionNpc::Vendor))
-            menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_VENDOR, menu.GetMenuItemCount(), GossipOptionNpc::Vendor, "Let me browse your goods.", 0,
-                GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
+            if (creature->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) && creature->GetVendorItems() && !hasOption(GossipOptionNpc::Vendor))
+                menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_VENDOR, menu.GetMenuItemCount(), GossipOptionNpc::Vendor, "Let me browse your goods.", 0,
+                    GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
+        }
 
         // Legacy perk Personal Banking 1225493: "All innkeepers can now also grant you access to your bank. This access has a $1261854d
         // cooldown." (1261854 is the cooldown aura, cast when the bank is opened this way)
@@ -15323,6 +15351,11 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
             }
             break;
         case GossipOptionNpc::Vendor:
+            if (!ClassicOpcodes::IsClassicClient())
+            {
+                GetSession()->SendListInventory(guid);
+                break;
+            }
             PlayerTalkClass->SendCloseGossip();
             // Send NIOR only; don't send VendorInventory in the same flush.
             // The client's NIOR case 5 handler queues a UI event that sets
@@ -15356,7 +15389,7 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
             // Classic 1.60: vanilla menus point at sniffed trainers (and the added "Train me." option has no creature_trainer
             // row): fall back to the creature's trainer
             uint32 trainerId = sObjectMgr->GetCreatureTrainerForGossipOption(source->GetEntry(), menuId, optionOrderIndex);
-            if (!trainerId)
+            if (!trainerId && ClassicOpcodes::IsClassicClient())
                 if (Creature* trainerCreature = source->ToCreature())
                     trainerId = trainerCreature->GetTrainerId();
             GetSession()->SendTrainerList(source->ToCreature(), trainerId);
@@ -23837,8 +23870,11 @@ void Player::Whisper(std::string_view text, Language language, Player* target, b
     WorldPackets::Chat::Chat packet;
     packet.Initialize(CHAT_MSG_WHISPER, language, this, this, _text);
     // send the names too, the receiver may not have the sender in its name cache
-    packet.SenderName = GetName();
-    packet.TargetName = GetName();
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        packet.SenderName = GetName();
+        packet.TargetName = GetName();
+    }
     target->SendDirectMessage(packet.Write());
 
     // rest stuff shouldn't happen in case of addon message
@@ -23846,8 +23882,11 @@ void Player::Whisper(std::string_view text, Language language, Player* target, b
         return;
 
     packet.Initialize(CHAT_MSG_WHISPER_INFORM, language, target, target, _text);
-    packet.SenderName = target->GetName();
-    packet.TargetName = target->GetName();
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        packet.SenderName = target->GetName();
+        packet.TargetName = target->GetName();
+    }
     SendDirectMessage(packet.Write());
 
     RecentAllies::OnWhisper(this, target);
@@ -26770,7 +26809,8 @@ void Player::SendInitialPacketsAfterAddToMap()
     GetSession()->SendLoadCUFProfiles();
 
     // saved raid locks; the Classic client does not ask for them on its own
-    SendRaidInfo();
+    if (ClassicOpcodes::IsClassicClient())
+        SendRaidInfo();
 
     // Skip LOGINEFFECT for bots - visual effect requires client rendering
     // Bots don't send CMSG_CAST_SPELL ACKs, causing m_spellModTakingSpell assertion failures (Spell.cpp:603)
@@ -30015,7 +30055,7 @@ void Player::SendTalentsInfoData()
     // Classic classes have a single specialization; a second group exists once the character owns a combat trait config
     // flagged SecondarySpec (bought from a class trainer). Talents themselves live in the trait configs.
     if (ChrSpecializationEntry const* spec = sDB2Manager.GetChrSpecializationByIndex(GetClass(), 0);
-        spec && !sDB2Manager.GetChrSpecializationByIndex(GetClass(), 1))
+        ClassicOpcodes::IsClassicClient() && spec && !sDB2Manager.GetChrSpecializationByIndex(GetClass(), 1))
     {
         if (packet.Info.TalentGroups.empty())
         {
