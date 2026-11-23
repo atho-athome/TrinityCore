@@ -30,9 +30,11 @@
 #include "MotionMaster.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "SharedDefines.h"
 #include "Spell.h"
 #include "SpellAuraDefines.h"
+#include "SpellDataRules.h"
 #include "SpellInfo.h"
 #include "StringConvert.h"
 #include "World.h"
@@ -1618,7 +1620,7 @@ Optional<SpellProcEntry> SpellMgr::GenerateDefaultSpellProcEntry(SpellInfo const
 
     // Requiring a used modifier is aura-wide. Mixed trigger/modifier auras
     // retain their existing rules and can be configured explicitly in SQL.
-    bool chargedSpellmod = spellInfo.HasAttribute(SPELL_ATTR15_UNK13) && spellInfo.ProcCharges > 0
+    bool chargedSpellmod = sRuleset.SpellData().ClassicSpellData() && spellInfo.HasAttribute(SPELL_ATTR15_UNK13) && spellInfo.ProcCharges > 0
         && std::ranges::all_of(spellInfo.GetEffects(), [](SpellEffectInfo const& effect)
         {
             return !effect.IsAura() || effect.ApplyAuraName == SPELL_AURA_ADD_FLAT_MODIFIER
@@ -2347,6 +2349,12 @@ void SpellMgr::LoadPetTeachSpells()
 
     mPetTeachSpells.clear();
     mPetAbilitySpells.clear();
+
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped pet teach spells, the ruleset uses no Classic spell data");
+        return;
+    }
 
     // every ability a pet family can learn: its family skill line and the general pet line
     std::unordered_set<uint16> petSkillLines;
@@ -3345,6 +3353,7 @@ void SpellMgr::LoadSpellInfoCustomAttributes()
         // 0 partial resists on 2,158 held-out casters' binary hits against hundreds expected, full resists at the target's share). This
         // replaces TrinityCore's rule above (any non-damage effect with a value, with Frostbolt and Haunt excepted) for every spell that
         // deals damage; a spell that deals none (Polymorph, Fear) keeps it.
+        if (sRuleset.SpellData().ClassicSpellData())
         {
             bool dealsDamage = false;
             bool besideDamage = false;
@@ -3437,13 +3446,13 @@ void SpellMgr::LoadSpellInfoCustomAttributes()
                 spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_AURA_CC;
             // Classic 1.60: Shred (0x8000), Ravage (0x10000) and Pounce (0x20000) "Must be behind the target" (client tooltips). The client
             // data carries no flag for it and the client does not check it, so Shred landed from any side (Discord 6_1_8_8_1, 0.1.36).
-            if (spellInfoMutable->SpellFamilyFlags[0] & 0x38000)
+            if (sRuleset.SpellData().ClassicSpellData() && (spellInfoMutable->SpellFamilyFlags[0] & 0x38000))
                 spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET;
             break;
         case SPELLFAMILY_ROGUE:
             // Classic 1.60: Backstab (0x4), Garrote (0x100) and Ambush (0x200), every rank and the Forever twins: "Must be behind the target"
             // / "Must be stealthed and behind the target" (client tooltips), not flagged in the client data either.
-            if (spellInfoMutable->SpellFamilyFlags[0] & 0x304)
+            if (sRuleset.SpellData().ClassicSpellData() && (spellInfoMutable->SpellFamilyFlags[0] & 0x304))
                 spellInfoMutable->AttributesCu |= SPELL_ATTR0_CU_REQ_CASTER_BEHIND_TARGET;
             break;
         case SPELLFAMILY_GENERIC:
@@ -3825,6 +3834,12 @@ void SpellMgr::LoadClassicCreatureSpellTwins()
 
     mClassicCreatureSpellTwins.clear();
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic creature spell twins, the ruleset uses no Classic spell data");
+        return;
+    }
+
     auto sameAttributes = [](SpellInfo const& a, SpellInfo const& b)
     {
         return a.Attributes == b.Attributes && a.AttributesEx == b.AttributesEx && a.AttributesEx2 == b.AttributesEx2 &&
@@ -3923,7 +3938,7 @@ ClassicSpellValue::Cost const* SpellMgr::GetClassicSpellCost(uint32 spellId) con
 // - Improved Blizzard curve 83071 shows 30 / 50 / 65%.
 void SpellMgr::LoadForeverVanillaAoe()
 {
-    if (!sWorld->getBoolConfig(CONFIG_FOREVER_VANILLA_AOE))
+    if (!sWorld->getBoolConfig(CONFIG_FOREVER_VANILLA_AOE) || !sRuleset.SpellData().ClassicSpellData())
         return;
 
     uint32 sent = 0;
@@ -4206,111 +4221,114 @@ void SpellMgr::LoadSpellInfoCorrections()
         });
     }
 
-    // Forever priest Holy Binding: the self heal (1328570) generates no threat, as its talent says
-    ApplySpellFix({ 1328570 }, [](SpellInfo* spellInfo)
+    if (sRuleset.SpellData().ClassicSpellData())
     {
-        spellInfo->AttributesEx |= SPELL_ATTR1_NO_THREAT;
-    });
+        // Forever priest Holy Binding: the self heal (1328570) generates no threat, as its talent says
+        ApplySpellFix({ 1328570 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->AttributesEx |= SPELL_ATTR1_NO_THREAT;
+        });
 
-    // Forever quest Testing the Wells: the Well Testing Kit's dummy (1258773) aims at a "nearby entry" that no data names; it hits the
-    // caster, and classic_spell_quest_testing_the_wells gives the sample next to a well
-    ApplySpellFix({ 1258773 }, [](SpellInfo* spellInfo)
-    {
-        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        // Forever quest Testing the Wells: the Well Testing Kit's dummy (1258773) aims at a "nearby entry" that no data names; it hits the
+        // caster, and classic_spell_quest_testing_the_wells gives the sample next to a well
+        ApplySpellFix({ 1258773 }, [](SpellInfo* spellInfo)
         {
-            spellEffectInfo->TargetA = SpellImplicitTargetInfo(TARGET_UNIT_CASTER);
-            spellEffectInfo->TargetB = SpellImplicitTargetInfo();
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->TargetA = SpellImplicitTargetInfo(TARGET_UNIT_CASTER);
+                spellEffectInfo->TargetB = SpellImplicitTargetInfo();
+            });
         });
-    });
 
-    // Forever Skyborne racial Skysight: its buff (Elemental Blessing 1259688) also raises mounted speed, so it can be cast while
-    // mounted (client row through hotfixes 2026_11_09_40)
-    ApplySpellFix({ 1259686 }, [](SpellInfo* spellInfo)
-    {
-        spellInfo->Attributes |= SPELL_ATTR0_ALLOW_WHILE_MOUNTED;
-    });
+        // Forever Skyborne racial Skysight: its buff (Elemental Blessing 1259688) also raises mounted speed, so it can be cast while
+        // mounted (client row through hotfixes 2026_11_09_40)
+        ApplySpellFix({ 1259686 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->Attributes |= SPELL_ATTR0_ALLOW_WHILE_MOUNTED;
+        });
 
-    // Forever Skyborne racial buffs Elemental Blessing (Skysight) and Energized (Read Ley Line): next to an Elemental Convergence or a
-    // ley line the buff is doubled (classic_spell_skyborne_racial_focus), so the aura sends its real amounts; without them the client
-    // tooltip showed the single 15% / 50% from the client data
-    ApplySpellFix({ 1259688, 1270842 }, [](SpellInfo* spellInfo)
-    {
-        spellInfo->AttributesEx8 |= SPELL_ATTR8_AURA_POINTS_ON_CLIENT;
-    });
+        // Forever Skyborne racial buffs Elemental Blessing (Skysight) and Energized (Read Ley Line): next to an Elemental Convergence or a
+        // ley line the buff is doubled (classic_spell_skyborne_racial_focus), so the aura sends its real amounts; without them the client
+        // tooltip showed the single 15% / 50% from the client data
+        ApplySpellFix({ 1259688, 1270842 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->AttributesEx8 |= SPELL_ATTR8_AURA_POINTS_ON_CLIENT;
+        });
 
-    // Classic 1.60 Hoof-Shaped Foot Pedal (item 269902): the centaur form ends on entering combat only outside Desolace, which its
-    // script (classic_spell_hoof_shaped_foot_pedal) does; the interrupt in the client data would end it in Desolace too.
-    ApplySpellFix({ 1286814 }, [](SpellInfo* spellInfo)
-    {
-        spellInfo->AuraInterruptFlags &= ~SpellAuraInterruptFlags::EnteringCombat;
-    });
+        // Classic 1.60 Hoof-Shaped Foot Pedal (item 269902): the centaur form ends on entering combat only outside Desolace, which its
+        // script (classic_spell_hoof_shaped_foot_pedal) does; the interrupt in the client data would end it in Desolace too.
+        ApplySpellFix({ 1286814 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->AuraInterruptFlags &= ~SpellAuraInterruptFlags::EnteringCombat;
+        });
 
-    // Classic 1.60 world buffs: the client's spells are dummy auras that only carry the numbers; live puts the effect on a hidden copy
-    // (Rallying Cry 1304452, Warchief's Blessing 1304594, Slip'kik's Savvy 1304751). Each dummy effect becomes the aura the copy has.
-    // Rallying Cry of the Dragonslayer: crit chance of all spells and attacks, attack power, ranged attack power, spell damage, healing
-    ApplySpellFix({ 22888 }, [](SpellInfo* spellInfo)
-    {
-        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        // Classic 1.60 world buffs: the client's spells are dummy auras that only carry the numbers; live puts the effect on a hidden copy
+        // (Rallying Cry 1304452, Warchief's Blessing 1304594, Slip'kik's Savvy 1304751). Each dummy effect becomes the aura the copy has.
+        // Rallying Cry of the Dragonslayer: crit chance of all spells and attacks, attack power, ranged attack power, spell damage, healing
+        ApplySpellFix({ 22888 }, [](SpellInfo* spellInfo)
         {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_CRIT_PCT;
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_CRIT_PCT;
+            });
+            ApplySpellEffectFix(spellInfo, EFFECT_1, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_ATTACK_POWER;
+            });
+            ApplySpellEffectFix(spellInfo, EFFECT_2, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_RANGED_ATTACK_POWER;
+            });
+            ApplySpellEffectFix(spellInfo, EFFECT_3, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_DAMAGE_DONE;
+                spellEffectInfo->MiscValue = SPELL_SCHOOL_MASK_MAGIC;
+            });
+            ApplySpellEffectFix(spellInfo, EFFECT_4, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_HEALING_DONE;
+                spellEffectInfo->MiscValue = SPELL_SCHOOL_MASK_MAGIC;
+            });
         });
-        ApplySpellEffectFix(spellInfo, EFFECT_1, [](SpellEffectInfo* spellEffectInfo)
-        {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_ATTACK_POWER;
-        });
-        ApplySpellEffectFix(spellInfo, EFFECT_2, [](SpellEffectInfo* spellEffectInfo)
-        {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_RANGED_ATTACK_POWER;
-        });
-        ApplySpellEffectFix(spellInfo, EFFECT_3, [](SpellEffectInfo* spellEffectInfo)
-        {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_DAMAGE_DONE;
-            spellEffectInfo->MiscValue = SPELL_SCHOOL_MASK_MAGIC;
-        });
-        ApplySpellEffectFix(spellInfo, EFFECT_4, [](SpellEffectInfo* spellEffectInfo)
-        {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_HEALING_DONE;
-            spellEffectInfo->MiscValue = SPELL_SCHOOL_MASK_MAGIC;
-        });
-    });
 
-    // Warchief's Blessing: health, 15% haste to all spells and attacks (live's copy: melee and ranged haste plus cast speed), mana per 5 sec.
-    // Might of Stormwind 460939, the Alliance's buff for Rend's head, is the same three dummy auras in the client data.
-    ApplySpellFix({ 16609, 460939 }, [](SpellInfo* spellInfo)
-    {
-        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        // Warchief's Blessing: health, 15% haste to all spells and attacks (live's copy: melee and ranged haste plus cast speed), mana per 5 sec.
+        // Might of Stormwind 460939, the Alliance's buff for Rend's head, is the same three dummy auras in the client data.
+        ApplySpellFix({ 16609, 460939 }, [](SpellInfo* spellInfo)
         {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_INCREASE_HEALTH;
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_INCREASE_HEALTH;
+            });
+            ApplySpellEffectFix(spellInfo, EFFECT_1, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_MELEE_RANGED_CASTING_HASTE;
+            });
+            ApplySpellEffectFix(spellInfo, EFFECT_2, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_POWER_REGEN;
+                spellEffectInfo->MiscValue = POWER_MANA;
+            });
         });
-        ApplySpellEffectFix(spellInfo, EFFECT_1, [](SpellEffectInfo* spellEffectInfo)
-        {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_MELEE_RANGED_CASTING_HASTE;
-        });
-        ApplySpellEffectFix(spellInfo, EFFECT_2, [](SpellEffectInfo* spellEffectInfo)
-        {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_POWER_REGEN;
-            spellEffectInfo->MiscValue = POWER_MANA;
-        });
-    });
 
-    // Slip'kik's Savvy: crit chance of all spells and attacks
-    ApplySpellFix({ 22820 }, [](SpellInfo* spellInfo)
-    {
-        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        // Slip'kik's Savvy: crit chance of all spells and attacks
+        ApplySpellFix({ 22820 }, [](SpellInfo* spellInfo)
         {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_CRIT_PCT;
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_CRIT_PCT;
+            });
         });
-    });
 
-    // Classic 1.60 warrior Deep Wounds: the bleed tick (412613) never misses, never crits and ignores armor; WoW Forever: the warrior's
-    // damage bonuses (Death Wish, Enrage) do not scale it either (wowsims/forever, MIT, docs/evidence EV-0139)
-    ApplySpellFix({ 412613 }, [](SpellInfo* spellInfo)
-    {
-        spellInfo->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
-        spellInfo->AttributesEx2 |= SPELL_ATTR2_CANT_CRIT;
-        spellInfo->AttributesEx3 |= SPELL_ATTR3_ALWAYS_HIT;
-        spellInfo->AttributesCu |= SPELL_ATTR0_CU_IGNORE_ARMOR;
-    });
+        // Classic 1.60 warrior Deep Wounds: the bleed tick (412613) never misses, never crits and ignores armor; WoW Forever: the warrior's
+        // damage bonuses (Death Wish, Enrage) do not scale it either (wowsims/forever, MIT, docs/evidence EV-0139)
+        ApplySpellFix({ 412613 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->AttributesEx3 |= SPELL_ATTR3_IGNORE_CASTER_MODIFIERS;
+            spellInfo->AttributesEx2 |= SPELL_ATTR2_CANT_CRIT;
+            spellInfo->AttributesEx3 |= SPELL_ATTR3_ALWAYS_HIT;
+            spellInfo->AttributesCu |= SPELL_ATTR0_CU_IGNORE_ARMOR;
+        });
+    }
 
     // specific code for cases with no trigger spell provided in field
     {
@@ -4430,12 +4448,15 @@ void SpellMgr::LoadSpellInfoCorrections()
         spellInfo->RangeEntry = sSpellRangeStore.LookupEntry(6); // 100 yards
     });
 
-    // Devastate, the damage part of the Rune of Devastate (Sunder Armor triggers it through 403195)
-    // Classic 1.60: the client gives it 50000 yards, melee like Sunder Armor
-    ApplySpellFix({ 403196 }, [](SpellInfo* spellInfo)
+    if (sRuleset.SpellData().ClassicSpellData())
     {
-        spellInfo->RangeEntry = sSpellRangeStore.LookupEntry(2); // combat range
-    });
+        // Devastate, the damage part of the Rune of Devastate (Sunder Armor triggers it through 403195)
+        // Classic 1.60: the client gives it 50000 yards, melee like Sunder Armor
+        ApplySpellFix({ 403196 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->RangeEntry = sSpellRangeStore.LookupEntry(2); // combat range
+        });
+    }
 
     // They Must Burn Bomb Aura (self)
     ApplySpellFix({ 36350 }, [](SpellInfo* spellInfo)
@@ -4612,50 +4633,53 @@ void SpellMgr::LoadSpellInfoCorrections()
         });
     });
 
-    // Classic 1.60: Spirit of Redemption talent (20711). The client spell is a dummy aura; vMaNGOS (Unit::DealDamage) checks the aura on a
-    // lethal hit and casts 27827. The retail overkill absorb is the same hook here: the aura becomes an absorb of all schools without a
-    // limit, which spell_pri_spirit_of_redemption (bound to 20711) answers with 27827
-    ApplySpellFix({ 20711 }, [](SpellInfo* spellInfo)
+    if (sRuleset.SpellData().ClassicSpellData())
     {
-        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        // Classic 1.60: Spirit of Redemption talent (20711). The client spell is a dummy aura; vMaNGOS (Unit::DealDamage) checks the aura on a
+        // lethal hit and casts 27827. The retail overkill absorb is the same hook here: the aura becomes an absorb of all schools without a
+        // limit, which spell_pri_spirit_of_redemption (bound to 20711) answers with 27827
+        ApplySpellFix({ 20711 }, [](SpellInfo* spellInfo)
         {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_SCHOOL_ABSORB_OVERKILL;
-            spellEffectInfo->MiscValue = SPELL_SCHOOL_MASK_ALL;
-        });
-    });
-
-    // Classic 1.60: two Dire Maul / Felwood world buffs are dummy auras in the client data, so they gave nothing (naxx_patchwerk 1116 run 7:
-    // both on every tank, the tanks at 10.9k, the stamina and health of the other buffs adding up exactly without them).
-    // Mol'dar's Moxie (22818): stamina increased by 15% (the dummy's misc value is the stat, 2 = stamina).
-    ApplySpellFix({ 22818 }, [](SpellInfo* spellInfo)
-    {
-        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
-        {
-            if (spellEffectInfo->ApplyAuraName != SPELL_AURA_DUMMY || spellEffectInfo->MiscValue != STAT_STAMINA)
-                return;
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_TOTAL_STAT_PERCENTAGE;
-            spellEffectInfo->MiscValueB = 1 << STAT_STAMINA;
-        });
-    });
-
-    // Songflower Serenade (15366): 5% critical strike chance and 15 to all stats. Told apart by their amounts, not by their order.
-    ApplySpellFix({ 15366 }, [](SpellInfo* spellInfo)
-    {
-        auto const fix = [](SpellEffectInfo* spellEffectInfo)
-        {
-            if (spellEffectInfo->ApplyAuraName != SPELL_AURA_DUMMY)
-                return;
-            if (std::lround(spellEffectInfo->BasePoints) == 5)
-                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_CRIT_PCT;
-            else if (std::lround(spellEffectInfo->BasePoints) == 15)
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
             {
-                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_STAT;
-                spellEffectInfo->MiscValue = -1;   // all stats
-            }
-        };
-        ApplySpellEffectFix(spellInfo, EFFECT_0, fix);
-        ApplySpellEffectFix(spellInfo, EFFECT_1, fix);
-    });
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_SCHOOL_ABSORB_OVERKILL;
+                spellEffectInfo->MiscValue = SPELL_SCHOOL_MASK_ALL;
+            });
+        });
+
+        // Classic 1.60: two Dire Maul / Felwood world buffs are dummy auras in the client data, so they gave nothing (naxx_patchwerk 1116 run 7:
+        // both on every tank, the tanks at 10.9k, the stamina and health of the other buffs adding up exactly without them).
+        // Mol'dar's Moxie (22818): stamina increased by 15% (the dummy's misc value is the stat, 2 = stamina).
+        ApplySpellFix({ 22818 }, [](SpellInfo* spellInfo)
+        {
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                if (spellEffectInfo->ApplyAuraName != SPELL_AURA_DUMMY || spellEffectInfo->MiscValue != STAT_STAMINA)
+                    return;
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_TOTAL_STAT_PERCENTAGE;
+                spellEffectInfo->MiscValueB = 1 << STAT_STAMINA;
+            });
+        });
+
+        // Songflower Serenade (15366): 5% critical strike chance and 15 to all stats. Told apart by their amounts, not by their order.
+        ApplySpellFix({ 15366 }, [](SpellInfo* spellInfo)
+        {
+            auto const fix = [](SpellEffectInfo* spellEffectInfo)
+            {
+                if (spellEffectInfo->ApplyAuraName != SPELL_AURA_DUMMY)
+                    return;
+                if (std::lround(spellEffectInfo->BasePoints) == 5)
+                    spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_CRIT_PCT;
+                else if (std::lround(spellEffectInfo->BasePoints) == 15)
+                {
+                    spellEffectInfo->ApplyAuraName = SPELL_AURA_MOD_STAT;
+                    spellEffectInfo->MiscValue = -1;   // all stats
+                }
+            };
+            ApplySpellEffectFix(spellInfo, EFFECT_0, fix);
+            ApplySpellEffectFix(spellInfo, EFFECT_1, fix);
+        });
+    }
 
     // Parasitic Shadowfiend Passive
     ApplySpellFix({ 41913 }, [](SpellInfo* spellInfo)
@@ -6429,10 +6453,14 @@ void SpellMgr::LoadSpellInfoTargetCaps()
     });
 
     // Flamestrike (retail target cap; not on Classic rank 1 2120, vanilla Flamestrike hits every target)
-    ApplySpellFix({ 1254851 }, [](SpellInfo* spellInfo)
+    auto const flamestrikeTargetCap = [](SpellInfo* spellInfo)
     {
         spellInfo->_LoadSqrtTargetLimit(8, 0, {}, EFFECT_1, {}, {});
-    });
+    };
+    if (sRuleset.SpellData().ClassicSpellData())
+        ApplySpellFix({ 1254851 }, flamestrikeTargetCap);
+    else
+        ApplySpellFix({ 2120, 1254851 }, flamestrikeTargetCap);
 
     // Meteor
     ApplySpellFix({ 351140 }, [](SpellInfo* spellInfo)
@@ -6469,16 +6497,19 @@ void SpellMgr::LoadSpellInfoTargetCaps()
         spellInfo->_LoadSqrtTargetLimit(5, 0, {}, EFFECT_4, {}, {});
     });
 
-    // Revealed Flaw (Bonescythe Armor, 8 pieces): the client effect is an add-target-trigger without a class mask or a chance, which put the +100 crit
-    // aura 28815 on the rogue after every spell it cast. A proc trigger on Eviscerate (spell_proc 28814, classic_spell_rog_revealed_flaw rolls the chance).
-    ApplySpellFix({ 28814 }, [](SpellInfo* spellInfo)
+    if (sRuleset.SpellData().ClassicSpellData())
     {
-        ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+        // Revealed Flaw (Bonescythe Armor, 8 pieces): the client effect is an add-target-trigger without a class mask or a chance, which put the +100 crit
+        // aura 28815 on the rogue after every spell it cast. A proc trigger on Eviscerate (spell_proc 28814, classic_spell_rog_revealed_flaw rolls the chance).
+        ApplySpellFix({ 28814 }, [](SpellInfo* spellInfo)
         {
-            spellEffectInfo->ApplyAuraName = SPELL_AURA_PROC_TRIGGER_SPELL;
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->ApplyAuraName = SPELL_AURA_PROC_TRIGGER_SPELL;
+            });
+            spellInfo->ProcChance = 100;
         });
-        spellInfo->ProcChance = 100;
-    });
+    }
 
     // Rampaging Ruin
     ApplySpellFix({ 1265579, 1265580, 1265581, 1265582 }, [](SpellInfo* spellInfo)

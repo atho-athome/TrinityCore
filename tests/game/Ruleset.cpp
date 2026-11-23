@@ -19,12 +19,15 @@
 #include "CombatRules.h"
 #include "ForeverCombatRules.h"
 #include "ForeverResistRules.h"
+#include "ForeverSpellDataRules.h"
 #include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
 #include "RetailResistRules.h"
+#include "RetailSpellDataRules.h"
 #include "RetailSpellRules.h"
 #include "ResistRules.h"
 #include "Ruleset.h"
+#include "SpellDataRules.h"
 #include "SpellRules.h"
 #include "StatRules.h"
 #include "Unit.h"
@@ -56,7 +59,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         bool const added = RegisterRuleset("test-mixed", []
         {
             return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellDataRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -66,6 +69,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(dynamic_cast<ForeverCombatRules const*>(&sRuleset.Combat()) != nullptr);
             CHECK(dynamic_cast<RetailSpellRules const*>(&sRuleset.Spells()) != nullptr);
             CHECK(dynamic_cast<RetailResistRules const*>(&sRuleset.Resists()) != nullptr);
+            CHECK(dynamic_cast<ForeverSpellDataRules const*>(&sRuleset.SpellData()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -156,4 +160,23 @@ TEST_CASE("Resist rules: spell hit table and partial resists", "[Ruleset]")
         CHECK(retail.TakesPartialResist(nullptr, ClassicResistRoll::Binary));
         CHECK(retail.ResistShare(nullptr, true, ClassicResistRoll::TenthShare) == 1.0f);
     }
+}
+
+TEST_CASE("Spell data rules: classic fixups only in forever", "[Ruleset]")
+{
+    ForeverSpellDataRules const forever;
+    RetailSpellDataRules const retail;
+
+    CHECK(forever.ClassicSpellData());
+    CHECK(forever.ClassicDiminishing());
+    CHECK(forever.GameObjectSpellsUseOwnerLevel());
+    CHECK(forever.TraitAchievementsAccountWide());
+    CHECK(forever.CapsTraitCurrencyAtSourcedMax());
+
+    CHECK_FALSE(retail.ClassicSpellData());
+    CHECK_FALSE(retail.ClassicDiminishing());
+    CHECK_FALSE(retail.GameObjectSpellsUseOwnerLevel());
+    CHECK_FALSE(retail.AddsRangedSlotCastTime());
+    CHECK_FALSE(retail.TraitAchievementsAccountWide());
+    CHECK_FALSE(retail.CapsTraitCurrencyAtSourcedMax());
 }
