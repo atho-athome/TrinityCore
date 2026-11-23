@@ -47,8 +47,11 @@ namespace Trinity::Rules
         virtual bool GlobalCooldownScalesWithHaste() const = 0;
         /// true: SPELL_AURA_OVERRIDE_CLASS_SCRIPTS misc value 4327 (Loatheb's Corrupted Mind) makes the caster's healing spells fizzle
         virtual bool CorruptedMindFizzlesHeals() const = 0;
-        /// true: a swing due while throwing an explosive item (dynamite, bombs, grenades) lands as a white swing (Unit::IsClassicExplosiveCast)
-        virtual bool MeleeSwingsDuringExplosiveCasts() const = 0;
+        /// true: SPELL_ATTR8_ENFORCE_IN_COMBAT_RESSURECTION_LIMIT spells and accepting a resurrection use the instance's combat resurrection
+        /// charges during a boss encounter
+        virtual bool EnforcesCombatResurrectionLimit() const = 0;
+        /// true: a dead player may release the spirit during a boss encounter (InstanceEncounterAllowReleaseInProgress at its start)
+        virtual bool AllowsReleaseDuringEncounter() const = 0;
 
         // Power costs and combo points
 
@@ -65,6 +68,8 @@ namespace Trinity::Rules
         virtual bool ComboPointsBelongToOneTarget() const = 0;
         /// true if the threat of a rage (power) gain from this spell takes the threat modifiers
         virtual bool PowerGainThreatTakesModifiers(SpellInfo const* spellInfo) const = 0;
+        /// true: a warrior's own combo point is the Overpower window: gaining it starts REACTIVE_OVERPOWER, which clears it when it runs out
+        virtual bool WarriorComboPointIsOverpowerWindow() const = 0;
 
         // Items, enchants, pets, professions
 
@@ -77,10 +82,12 @@ namespace Trinity::Rules
         virtual bool TemporaryEnchantDurationAndChargesFromSpell() const = 0;
         /// true: teaching a pet a spell (warlock grimoires) checks the taught spell's level and the pet family's skill lines
         virtual bool PetSpellLearningChecksRankAndFamily() const = 0;
-        /// true: hunter pets have happiness, which food gives by its level (Pet::GetFoodBenefit)
-        virtual bool HunterPetFoodGivesHappiness() const = 0;
         /// seconds before the end of a fishing channel of the given duration (ms) after which no fish bites. Rolls random numbers.
         virtual int32 FishingBiteEndSeconds(int32 channelDurationMs) const = 0;
+        /// true: bows, guns and crossbows need the ammo in the ammo slot and every shot uses one
+        virtual bool RangedShotsUseAmmo() const = 0;
+        /// true: a hunter pet using a spell it knew in the wild may teach its hunter the Beast Training rank (Pet::CheckLearning)
+        virtual bool HunterPetsTeachWildSpells() const = 0;
 
         // Auras and procs
 

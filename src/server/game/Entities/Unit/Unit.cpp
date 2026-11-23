@@ -2214,12 +2214,9 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
 }
 
 // Classic 1.60: the only spell being cast is one thrown from an explosive item (trade goods, explosives: dynamite, bombs, grenades)
-// (SpellMechanicsRules::MeleeSwingsDuringExplosiveCasts)
+// (the caller checks MeleeRules::SwingsThroughExplosiveCast)
 bool Unit::IsClassicExplosiveCast() const
 {
-    if (!sRuleset.SpellMechanics().MeleeSwingsDuringExplosiveCasts())
-        return false;
-
     Spell const* generic = GetCurrentSpell(CURRENT_GENERIC_SPELL);
     if (!generic || GetCurrentSpell(CURRENT_CHANNELED_SPELL) || !generic->m_castItemEntry)
         return false;
@@ -11376,7 +11373,7 @@ void Unit::ClearAllReactives()
         ModifyAuraState(AURA_STATE_DEFENSIVE, false);
     if (HasAuraState(AURA_STATE_DEFENSIVE_2))
         ModifyAuraState(AURA_STATE_DEFENSIVE_2, false);
-    if (GetClass() == CLASS_WARRIOR && IsPlayer())
+    if (GetClass() == CLASS_WARRIOR && IsPlayer() && sRuleset.SpellMechanics().WarriorComboPointIsOverpowerWindow())
         SetPower(POWER_COMBO_POINTS, 0);
 }
 

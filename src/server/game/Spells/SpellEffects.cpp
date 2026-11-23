@@ -1707,7 +1707,9 @@ void Spell::EffectEnergize()
     // Classic 1.60: a warrior's combo point is the Overpower window. It comes from 1282733 "Overpower" (after a dodge, or the Bloodthrill talent),
     // whose own aura lasts 5 s; the point is cleared when that time is up (Unit::UpdateReactives). The window used to start only on a dodge and
     // last 4 s, so the button went dark a second early, and a Bloodthrill point never went away.
-    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->GetClass() == CLASS_WARRIOR && unitCaster->IsPlayer())
+    // (SpellMechanicsRules::WarriorComboPointIsOverpowerWindow)
+    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->GetClass() == CLASS_WARRIOR && unitCaster->IsPlayer()
+        && sRuleset.SpellMechanics().WarriorComboPointIsOverpowerWindow())
     {
         int32 const window = m_spellInfo->GetDuration();
         unitCaster->StartReactiveTimer(REACTIVE_OVERPOWER, window > 0 ? uint32(window) : 5000u);
@@ -3737,9 +3739,9 @@ void Spell::EffectFeedPet()
 
     ExecuteLogEffectDestroyItem(effectInfo->Effect, foodItem->GetEntry());
 
-    // SpellMechanicsRules::HunterPetFoodGivesHappiness: food gives hunter pets happiness, the trigger (Feed Pet Effect 1539) adds it
-    // every 2 s; vanilla benefit by level
-    if (sRuleset.SpellMechanics().HunterPetFoodGivesHappiness() && pet->HasHappiness())
+    // Pet::HasHappiness (CreatureRules::HunterPetHappinessAndLoyalty): food gives hunter pets happiness, the trigger (Feed Pet Effect 1539)
+    // adds it every 2 s; vanilla benefit by level
+    if (pet->HasHappiness())
     {
         int32 benefit = Pet::GetFoodBenefit(pet->GetLevel(), foodItem->GetTemplate()->GetBaseItemLevel());
         if (!benefit)

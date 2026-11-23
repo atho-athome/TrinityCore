@@ -57,6 +57,7 @@
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
 #include "SpellAuraEffects.h"
+#include "SpellDataRules.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
 #include "SpellMechanicsRules.h"
@@ -624,7 +625,7 @@ void Spell::InitExplicitTargets(SpellCastTargets const& targets)
     m_targets = targets;
 
     // Classic 1.60: shaman weapon imbues (Rockbiter, Flametongue, ...) enchant the main hand weapon without an item target
-    if (!m_targets.GetItemTarget() && m_spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
+    if (sRuleset.SpellData().ClassicSpellData() && !m_targets.GetItemTarget() && m_spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
         if (Player* player = m_caster->ToPlayer())
             if (Item* weapon = player->GetWeaponForAttack(BASE_ATTACK))
                 m_targets.SetItemTarget(weapon);
@@ -2876,7 +2877,7 @@ void Spell::TargetInfo::DoDamageAndTriggers(Spell* spell)
     Unit* caster = spell->m_originalCaster ? spell->m_originalCaster : spell->m_caster->ToUnit();
     if (caster)
     {
-        if (_spellHitTarget && caster->IsPlayer())
+        if (_spellHitTarget && caster->IsPlayer() && sRuleset.SpellData().ClassicSpellData())
             Spell::ApplyShadowburnDeathAura(*_spellHitTarget, *spell->m_spellInfo, HitAura, EffectMask);
 
         // Fill base trigger info
@@ -3936,9 +3937,9 @@ void Spell::_cast(bool skipCheck)
     if (!(_triggeredCastFlags & TRIGGERED_IGNORE_POWER_COST))
         TakePower();
 
-    // Classic 1.60: every shot of a bow, gun or crossbow uses one arrow or bullet
+    // Classic 1.60: every shot of a bow, gun or crossbow uses one arrow or bullet (SpellMechanicsRules::RangedShotsUseAmmo)
     if (Player* player = m_caster->ToPlayer())
-        if (m_spellInfo->HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) && player->NeedsAmmo()
+        if (m_spellInfo->HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) && sRuleset.SpellMechanics().RangedShotsUseAmmo() && player->NeedsAmmo()
             && (!(_triggeredCastFlags & TRIGGERED_IGNORE_POWER_COST) || m_spellInfo->IsAutoRepeatRangedSpell()))
             player->TakeAmmo();
 
@@ -4030,7 +4031,7 @@ void Spell::_cast(bool skipCheck)
     CallScriptAfterCastHandlers();
 
     // Classic 1.60 (vanilla): a hunter pet using an ability it knew in the wild may teach it to its hunter
-    if (!IsTriggered())
+    if (!IsTriggered() && sRuleset.SpellMechanics().HunterPetsTeachWildSpells())
         if (Unit* unitCaster = m_caster->ToUnit())
             if (Pet* pet = unitCaster->ToPet())
                 pet->CheckLearning(m_spellInfo->Id);
@@ -4541,7 +4542,7 @@ void Spell::finish(SpellCastResult result)
         unitCaster->AttackStop();
         // Classic Scatter Shot must also stop Auto Shot. AttackStop only
         // clears the melee victim, leaving the ranged autorepeat running.
-        if (m_spellInfo->Id == 19503 && m_spellInfo->HasAttribute(SPELL_ATTR15_UNK13)
+        if (m_spellInfo->Id == 19503 && sRuleset.SpellData().ClassicSpellData() && m_spellInfo->HasAttribute(SPELL_ATTR15_UNK13)
             && m_spellInfo->SpellFamilyName == SPELLFAMILY_HUNTER && unitCaster->GetClass() == CLASS_HUNTER)
             if (Spell const* autoShot = unitCaster->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
                 if (autoShot->GetSpellInfo()->Id == 75)
@@ -6622,8 +6623,8 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
                 if (foodItem->GetTemplate()->GetBaseItemLevel() + 30 <= pet->GetLevel())
                    return SPELL_FAILED_FOOD_LOWLEVEL;
 
-                // SpellMechanicsRules::HunterPetFoodGivesHappiness: food more than 14 levels below the pet gives no happiness
-                if (sRuleset.SpellMechanics().HunterPetFoodGivesHappiness() && pet->HasHappiness() && !Pet::GetFoodBenefit(pet->GetLevel(), foodItem->GetTemplate()->GetBaseItemLevel()))
+                // Pet::HasHappiness (CreatureRules::HunterPetHappinessAndLoyalty): food more than 14 levels below the pet gives no happiness
+                if (pet->HasHappiness() && !Pet::GetFoodBenefit(pet->GetLevel(), foodItem->GetTemplate()->GetBaseItemLevel()))
                    return SPELL_FAILED_FOOD_LOWLEVEL;
 
                 if (m_caster->ToPlayer()->IsInCombat() || pet->IsInCombat())
@@ -7848,8 +7849,8 @@ SpellCastResult Spell::CheckItems(int32* param1 /*= nullptr*/, int32* param2 /*=
     if (!player)
         return SPELL_CAST_OK;
 
-    // Classic 1.60: bows, guns and crossbows shoot the ammo named in the ammo slot
-    if (m_spellInfo->HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) && player->NeedsAmmo())
+    // Classic 1.60: bows, guns and crossbows shoot the ammo named in the ammo slot (SpellMechanicsRules::RangedShotsUseAmmo)
+    if (m_spellInfo->HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) && sRuleset.SpellMechanics().RangedShotsUseAmmo() && player->NeedsAmmo())
     {
         uint32 ammo = player->GetAmmoId();
         if (!ammo || !player->HasItemCount(ammo))

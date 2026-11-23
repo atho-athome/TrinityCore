@@ -321,6 +321,19 @@ TEST_CASE("Spell mechanics rules: procs per minute and power cost on a miss", "[
         CHECK_FALSE(forever.GlobalCooldownScalesWithHaste());
         CHECK(retail.GlobalCooldownScalesWithHaste());
     }
+
+    SECTION("encounters, ammo, warrior Overpower window and hunter pet teaching are Classic only")
+    {
+        CHECK(retail.EnforcesCombatResurrectionLimit());
+        CHECK(forever.AllowsReleaseDuringEncounter());
+        CHECK_FALSE(retail.AllowsReleaseDuringEncounter());
+        CHECK(forever.RangedShotsUseAmmo());
+        CHECK_FALSE(retail.RangedShotsUseAmmo());
+        CHECK(forever.WarriorComboPointIsOverpowerWindow());
+        CHECK_FALSE(retail.WarriorComboPointIsOverpowerWindow());
+        CHECK(forever.HunterPetsTeachWildSpells());
+        CHECK_FALSE(retail.HunterPetsTeachWildSpells());
+    }
 }
 
 TEST_CASE("Melee rules: damage rounding, attack power, speed bonuses", "[Ruleset]")
