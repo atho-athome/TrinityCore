@@ -44,7 +44,9 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "SpellAuras.h"
 #include "StringFormat.h"
 #include "TemporarySummon.h"
@@ -778,23 +780,13 @@ void Battleground::EndBattleground(Team winner)
 
     // Classic 1.60: vanilla marks of honor (VMaNGOS battleground_template, patch 1.12) replace the retail random / holiday
     // battleground completion honor on the classic maps
-    struct ClassicMarkSpells { uint32 MapId; uint32 Win; uint32 Lose; };
-    static constexpr ClassicMarkSpells ClassicMarks[] =
-    {
-        { 30,  24955, 24954 },                              // Alterac Valley Mark of Honor 20560
-        { 489, 24951, 24950 },                              // Warsong Gulch Mark of Honor 20558
-        { 529, 24953, 24952 }                               // Arathi Basin Mark of Honor 20559
-    };
-    ClassicMarkSpells const* classicMarks = nullptr;
-    for (ClassicMarkSpells const& marks : ClassicMarks)
-        if (marks.MapId == GetBgMap()->GetId())
-            classicMarks = &marks;
+    Trinity::Rules::ProgressionRules::BattlegroundMarks const* classicMarks = sRuleset.Progression().GetBattlegroundMarks(GetBgMap()->GetId());
 
     // Classic 1.60: PvP rank. The rank is the renown track of faction 2800 "PvP Rank Points" (renown currency 3473, rank 1 at 750
     // points ... rank 14 at 24750 in all, RenownThresholdCurveID 103650). Battlegrounds are the main source of rank points on the
     // official realm; nothing in the client data pays them (no spell or quest reward), so the server gives them when a battle ends.
     static constexpr uint32 ClassicPvPRankFactionID = 2800;
-    FactionEntry const* classicPvPRankFaction = isBattleground() ? sFactionStore.LookupEntry(ClassicPvPRankFactionID) : nullptr;
+    FactionEntry const* classicPvPRankFaction = isBattleground() && sRuleset.Progression().HasRenownPvPRank() ? sFactionStore.LookupEntry(ClassicPvPRankFactionID) : nullptr;
     int32 const classicRankPointsWin = sConfigMgr->GetIntDefault("Classic.PvPRank.PointsBattlegroundWin", 250);
     int32 const classicRankPointsLoss = sConfigMgr->GetIntDefault("Classic.PvPRank.PointsBattlegroundLoss", 100);
 
