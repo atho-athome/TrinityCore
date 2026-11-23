@@ -42,6 +42,8 @@
 #include "QuestDef.h"
 #include "RestMgr.h"
 #include "Random.h"
+#include "ResistRules.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellHistory.h"
@@ -120,8 +122,8 @@ class classic_spell_ground_area_damage : public AuraScript
             if (!target || !target->IsAlive() || !caster->IsValidAttackTarget(target, spellInfo))
                 continue;
 
-            // a binary tick resists whole at the target's average resist
-            if (values.Resist == ClassicResistRoll::Binary
+            // a binary tick resists whole at the target's average resist (a fraction only in the forever ruleset)
+            if (values.Resist == ClassicResistRoll::Binary && sRuleset.Resists().BinarySpellsResistInHitRoll()
                 && roll_chance(100.0f * Unit::CalculateAverageResistReduction(caster, spellInfo->GetSchoolMask(), target, spellInfo)))
             {
                 caster->SendSpellMiss(target, spellInfo->Id, SPELL_MISS_RESIST);

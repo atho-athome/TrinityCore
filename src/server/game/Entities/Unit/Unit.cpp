@@ -78,6 +78,7 @@
 #include "PlayerAI.h"
 #include "QuestDef.h"
 #include "RecentAllies.h"
+#include "ResistRules.h"
 #include "Ruleset.h"
 #include "SpellRules.h"
 #include "Spell.h"
@@ -1792,41 +1793,6 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
     return sRuleset.Combat().ArmorReducedDamage(attacker, damage, armor, attackerLevel);
 }
 
-// Classic 1.60 (WoW Forever): a periodic tick, a channel's included, meets a tenth of the target's resistance share, where a direct hit
-// meets all of it; a hit or tick at a tenth takes no Spell Piercing bonus. Shadow Word: Pain, Corruption, Flame Shock, Drain Life and Wrack
-// ticks resist at a tenth (Drain Life 23 of 79 ticks with a partial against 25.3 at a tenth and 79 at the full share). Devouring Plague's,
-// Pyroblast's and Starshards' ticks meet the full share (Devouring Plague 262 of 262, Starshards 232 of 237 against 64.2 at a tenth), and
-// no row field tells them apart, so they are named here; Flamestrike's ground ticks are hits at a tenth (ClassicResistRoll::TenthShare).
-// A binary spell takes no partial resist at all (Unit::CalcSpellResistedDamage). Arcane Missiles' missiles are hits and meet the full
-// share (wowsims/forever, MIT, sim/core/spell_resistances.go, docs/evidence EV-0092 and EV-0142).
-/*static*/ float Unit::ClassicTickResistShare(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll /*= ClassicResistRoll::Spell*/)
-{
-    if (resistRoll == ClassicResistRoll::TenthShare)
-        return 0.1f;
-
-    if (!periodicTick || !spellInfo)
-        return 1.0f;
-
-    switch (spellInfo->Id)
-    {
-        case 2944: case 19276: case 19277: case 19278: case 19279: case 19280:          // Devouring Plague
-        case 11366: case 12505: case 12522: case 12523: case 12524: case 12525: case 12526: case 18809: // Pyroblast
-        case 10797: case 19296: case 19299: case 19302: case 19303: case 19304: case 19305: // Starshards
-            return 1.0f;
-        default:
-            return 0.1f;
-    }
-}
-
-// Classic 1.60 (WoW Forever): a binary spell's hit roll took its whole resist, so a hit or tick of one that lands takes no partial resist
-// and no Spell Piercing bonus (EV-0142: 0 partial resists on the live realms' binary hits and ticks against hundreds expected)
-static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistRoll resistRoll)
-{
-    if (resistRoll == ClassicResistRoll::Binary)
-        return true;
-    return resistRoll == ClassicResistRoll::Spell && spellInfo && spellInfo->HasAttribute(SPELL_ATTR0_CU_BINARY_SPELL);
-}
-
 /*static*/ uint32 Unit::CalcSpellResistedDamage(Unit const* attacker, Unit* victim, uint32 damage, SpellSchoolMask schoolMask, SpellInfo const* spellInfo, bool periodicTick /*= false*/,
     ClassicResistRoll resistRoll /*= ClassicResistRoll::Spell*/)
 {
@@ -1838,12 +1804,14 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
     if ((schoolMask & SPELL_SCHOOL_MASK_HOLY) && victim->GetTypeId() != TYPEID_UNIT)
         return 0;
 
-    // Classic 1.60 (vanilla): binary spells (Frostbolt, Frost Nova, crowd control...) are resisted completely or not at all
+    Trinity::Rules::ResistRules const& rules = sRuleset.Resists();
+
+    // forever (vanilla): binary spells (Frostbolt, Frost Nova, crowd control...) are resisted completely or not at all
     // (WorldObject::MagicSpellHitResult), never partially; the live realms agree (EV-0142)
-    if (IsClassicBinaryResistRoll(spellInfo, resistRoll))
+    if (!rules.TakesPartialResist(spellInfo, resistRoll))
         return 0;
 
-    float const averageResist = Unit::CalculateAverageResistReduction(attacker, schoolMask, victim, spellInfo) * ClassicTickResistShare(spellInfo, periodicTick, resistRoll);
+    float const averageResist = Unit::CalculateAverageResistReduction(attacker, schoolMask, victim, spellInfo) * rules.ResistShare(spellInfo, periodicTick, resistRoll);
     float discreteResistProbability[11] = { };
     if (averageResist <= 0.1f)
     {
@@ -1865,9 +1833,7 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
         if (roll < (probabilitySum += discreteResistProbability[resistance]))
             break;
 
-    // Classic 1.60 (WoW Forever): a partial resist never takes more than 75% of a hit; the roll's 80, 90 and 100% steps land on 75%, so a
-    // damage spell is never resisted whole by this roll (EV-0142: no live-realm hit lost more than 75%, 61 lost exactly 75%)
-    float damageResisted = damage * std::min(resistance / 10.f, 0.75f);
+    float damageResisted = rules.ResistedDamage(damage, resistance);
     if (damageResisted > 0.0f) // if any damage was resisted
     {
         float ignoredResistance = 0.0f;
@@ -1900,64 +1866,26 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
 
 /*static*/ float Unit::CalculateSignedAverageResist(WorldObject const* caster, SpellSchoolMask schoolMask, Unit const* victim, SpellInfo const* spellInfo /*= nullptr*/)
 {
-    // holy resistance exists in pve and comes from level difference, ignore template values
-    if (schoolMask & SPELL_SCHOOL_MASK_HOLY)
-        return 0.0f;
-
-    // Chaos Bolt exception, ignore all target resistances (unknown attribute?)
-    if (spellInfo && spellInfo->SpellFamilyName == SPELLFAMILY_WARLOCK && spellInfo->Id == 116858)
-        return 0.0f;
-
-    // Classic 1.60 (WoW Forever): the target's own resistance stops at 0, so a debuff that lowers it below 0 adds nothing; the caster's
-    // Spell Piercing is taken off after that and may take the total below 0 (wowsims/forever, MIT, sim/core/spell_resistances.go).
-    float victimResistance = std::max(float(victim->GetResistance(schoolMask)), 0.0f);
-
-    // Classic 1.60: the caller (CalcSpellResistedDamage) wants the average resisted fraction, retail returns the raw resistance
-    // (creatures have none there): with 1 point of resistance every spell was fully resisted. WoW Forever formula: resistance
-    // / (|resistance| + 8 * caster level + 19), fitted to Forever logs at levels 20 to 50 (Spell Piercing bonus rates and mobs casting at
-    // players of known resistance; wowsims/forever, MIT, docs/evidence EV-0091). Vanilla's resistance * 0.75 / (5 * caster level) gave
-    // 75% at 315 resistance against a level 63 caster where Forever gives about 38%. The 75% cap stays as a guard only (it needs about
-    // three times the constant). Creatures above the caster's level resist 8 more per level (not binary spells),
-    // scaled by caster level / 63 and rounded down as in VMaNGOS (SpellCaster::GetSpellResistChance). Unscaled, a level 1 caster
-    // lost 75% of every spell on a level 2 creature (8 * 0.75 / 5 = 1.2).
-    uint32 casterLevel = 1;
-    if (caster && caster->ToUnit())
-    {
-        casterLevel = std::max<uint32>(caster->ToUnit()->GetLevelForTarget(victim), 1);
-        int32 levelDiff = int32(victim->GetLevelForTarget(caster)) - int32(casterLevel);
-        if (levelDiff > 0 && victim->GetTypeId() == TYPEID_UNIT && !(spellInfo && spellInfo->HasAttribute(SPELL_ATTR0_CU_BINARY_SPELL)))
-            victimResistance += float(int32(8.0f * levelDiff * casterLevel / 63.0f));
-    }
-
-    if (caster)
-    {
-        // pets inherit 100% of masters penetration
-        if (Player const* player = caster->GetSpellModOwner())
-        {
-            victimResistance += float(player->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_TARGET_RESISTANCE, schoolMask));
-            victimResistance -= float(player->GetSpellPenetrationItemMod());
-            victimResistance -= float(player->GetClassicSpellPenetration(schoolMask));
-        }
-        else if (Unit const* unitCaster = caster->ToUnit())
-            victimResistance += float(unitCaster->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_TARGET_RESISTANCE, schoolMask));
-    }
-
-    return std::min(victimResistance / (std::fabs(victimResistance) + 8.0f * casterLevel + 19.0f), 0.75f);
+    return sRuleset.Resists().SignedAverageResist(caster, schoolMask, *victim, spellInfo);
 }
 
 // Classic 1.60 (WoW Forever): Spell Piercing beyond the target's resistance makes the average resist negative, and the partial resist roll
 // on its size pays out bonus damage in tenths instead: a hit gains 10% or 20% (wowsims/forever, MIT, docs/evidence EV-0091 and EV-0092:
 // pierced hits carry a negative resisted amount of exactly 10% or 20%, about 2:1, at the caster's piercing rate). A tick at a tenth
-// of the share (ClassicTickResistShare) and a binary spell take none (Shadow Word: Pain 0 of 515 at 8 piercing, Flamestrike's ground
+// of the share (ResistRules::ResistShare) and a binary spell take none (Shadow Word: Pain 0 of 515 at 8 piercing, Flamestrike's ground
 // ticks 0 of 4,177, Frostbolt 0 of 425, Frost Nova 0 of 1,258, Mind Flay ticks 0 of 320), while Fire Blast, Blizzard's ticks and Devouring
 // Plague's, Pyroblast's and Starshards' ticks take it in full (EV-0092, EV-0142).
 /*static*/ uint32 Unit::CalcSpellPiercingBonusDamage(Unit const* attacker, Unit* victim, uint32 damage, SpellSchoolMask schoolMask, SpellInfo const* spellInfo, bool periodicTick /*= false*/,
     ClassicResistRoll resistRoll /*= ClassicResistRoll::Spell*/)
 {
+    Trinity::Rules::ResistRules const& rules = sRuleset.Resists();
+    if (!rules.NegativeResistAddsDamage())
+        return 0;
+
     if (!attacker || !(schoolMask & SPELL_SCHOOL_MASK_MAGIC))
         return 0;
 
-    if (IsClassicBinaryResistRoll(spellInfo, resistRoll) || ClassicTickResistShare(spellInfo, periodicTick, resistRoll) < 1.0f)
+    if (!rules.TakesPartialResist(spellInfo, resistRoll) || rules.ResistShare(spellInfo, periodicTick, resistRoll) < 1.0f)
         return 0;
 
     float const averageResist = Unit::CalculateSignedAverageResist(attacker, schoolMask, victim, spellInfo);

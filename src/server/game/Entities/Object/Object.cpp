@@ -39,6 +39,8 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "ReputationMgr.h"
+#include "ResistRules.h"
+#include "Ruleset.h"
 #include "SmoothPhasing.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
@@ -1923,27 +1925,20 @@ SpellMissInfo WorldObject::MagicSpellHitResult(Unit* victim, SpellInfo const* sp
         if (spellInfo->HasAttribute(SPELL_ATTR7_NO_ATTACK_MISS))
             return 0.0f;
 
-        // vanilla: SPELL_ATTR_EX3_ALWAYS_HIT spells never miss (they are not subject to the 1% minimum miss below)
-        if (spellInfo->HasAttribute(SPELL_ATTR3_ALWAYS_HIT))
+        Trinity::Rules::ResistRules const& rules = sRuleset.Resists();
+
+        // forever: SPELL_ATTR3_ALWAYS_HIT spells never miss (they are not subject to the minimum miss below)
+        if (rules.AlwaysHitSpellsNeverMiss() && spellInfo->HasAttribute(SPELL_ATTR3_ALWAYS_HIT))
             return 0.0f;
 
         SpellSchoolMask schoolMask = spellInfo->GetSchoolMask();
-        // PvP - PvE spell misschances per leveldif > 2
-        int32 lchance = victim->GetTypeId() == TYPEID_PLAYER ? 7 : 11;
         int32 thisLevel = GetLevelForTarget(victim);
         if (GetTypeId() == TYPEID_UNIT && ToCreature()->IsTrigger())
             thisLevel = std::max<int32>(thisLevel, spellInfo->SpellLevel);
         int32 leveldif = int32(victim->GetLevelForTarget(this)) - thisLevel;
 
-        // Classic 1.60 (vanilla, VMaNGOS SpellCaster::MagicSpellHitChance): 96% against the same level, -1% per level up to +2,
-        // then -11% per level against creatures (-7% against players): 96 / 95 / 94 / 83 / 72; never below 22%
-        float modHitChance;
-        if (leveldif < 3)
-            modHitChance = float(96 - leveldif);
-        else
-            modHitChance = float(94 - (leveldif - 2) * lchance);
-        if (modHitChance < 22.0f)
-            modHitChance = 22.0f;
+        // Base hit chance from attacker and victim levels
+        float modHitChance = rules.BaseSpellHitChance(leveldif, victim->GetTypeId() == TYPEID_PLAYER);
 
         // Spellmod from SpellModOp::HitChance
         if (Player* modOwner = GetSpellModOwner())
@@ -1961,14 +1956,14 @@ SpellMissInfo WorldObject::MagicSpellHitResult(Unit* victim, SpellInfo const* sp
         if (Unit const* unit = ToUnit())
             HitChance += unit->m_modSpellHitChance;
 
-        // Classic 1.60 (vanilla, VMaNGOS MagicSpellHitChance): binary spells are fully resisted with the target's average resist
+        // forever (vanilla, VMaNGOS MagicSpellHitChance): binary spells are fully resisted with the target's average resist
         // chance for their school (no partial resists for them, Unit::CalcSpellResistedDamage)
-        if (spellInfo->HasAttribute(SPELL_ATTR0_CU_BINARY_SPELL) && (schoolMask & SPELL_SCHOOL_MASK_MAGIC)
+        if (rules.BinarySpellsResistInHitRoll() && spellInfo->HasAttribute(SPELL_ATTR0_CU_BINARY_SPELL) && (schoolMask & SPELL_SCHOOL_MASK_MAGIC)
             && !((schoolMask & SPELL_SCHOOL_MASK_HOLY) && victim->GetTypeId() != TYPEID_UNIT))
             HitChance *= 1.0f - Unit::CalculateAverageResistReduction(this, schoolMask, victim, spellInfo);
 
-        // vanilla: always at least 1% hit and at least 1% miss
-        RoundToInterval(HitChance, 1.0f, 99.0f);
+        // forever: always at least 1% hit and at least 1% miss
+        HitChance = rules.ClampSpellHitChance(HitChance);
 
         return 100.0f - HitChance;
     }();
@@ -1993,10 +1988,10 @@ SpellMissInfo WorldObject::MagicSpellHitResult(Unit* victim, SpellInfo const* sp
         if (deflect_chance > 0 && rand < (tmp += deflect_chance))
             return SPELL_MISS_DEFLECT;
 
-        // SPELL_AURA_ALLOW_BLOCKING_SPELLS (Classic 1.60 Shieldsworn 1328551: "allowing you to Block spells"): a damaging spell from the
-        // front is blocked with the melee block chance, unless the victim is casting (it cannot block a melee hit then either); the
-        // shield block value comes off its damage (Unit::CalculateSpellDamageTaken)
-        if (victim->HasAuraType(SPELL_AURA_ALLOW_BLOCKING_SPELLS) && !spellInfo->HasAttribute(SPELL_ATTR8_NO_ATTACK_BLOCK)
+        // forever: SPELL_AURA_ALLOW_BLOCKING_SPELLS (Classic 1.60 Shieldsworn 1328551: "allowing you to Block spells"): a damaging spell
+        // from the front is blocked with the melee block chance, unless the victim is casting (it cannot block a melee hit then either);
+        // the shield block value comes off its damage (Unit::CalculateSpellDamageTaken)
+        if (sRuleset.Resists().AuraAllowsBlockingSpells() && victim->HasAuraType(SPELL_AURA_ALLOW_BLOCKING_SPELLS) && !spellInfo->HasAttribute(SPELL_ATTR8_NO_ATTACK_BLOCK)
             && !victim->IsNonMeleeSpellCast(false, false, true) && spellInfo->HasEffect(SPELL_EFFECT_SCHOOL_DAMAGE))
         {
             if (Unit const* caster = ToUnit())

@@ -36,13 +36,15 @@
 namespace Trinity::Rules
 {
     class CombatRules;
+    class ResistRules;
     class SpellRules;
     class StatRules;
 
     class TC_GAME_API Ruleset
     {
     public:
-        Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells);
+        Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
+            std::unique_ptr<ResistRules> resists);
         ~Ruleset();
 
         Ruleset(Ruleset const&) = delete;
@@ -56,12 +58,15 @@ namespace Trinity::Rules
         StatRules const& Stats() const { return *_stats; }
         /// spell damage/healing/absorb amounts: rounding, spell power coefficients, spell power from stats, spell crit size
         SpellRules const& Spells() const { return *_spells; }
+        /// spell hit table and magic resistance: spell hit chance, average resist, partial resist roll
+        ResistRules const& Resists() const { return *_resists; }
 
     private:
         std::string _name;
         std::unique_ptr<CombatRules> _combat;
         std::unique_ptr<StatRules> _stats;
         std::unique_ptr<SpellRules> _spells;
+        std::unique_ptr<ResistRules> _resists;
     };
 
     using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;

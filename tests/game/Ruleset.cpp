@@ -18,12 +18,16 @@
 #include "tc_catch2.h"
 #include "CombatRules.h"
 #include "ForeverCombatRules.h"
+#include "ForeverResistRules.h"
 #include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
+#include "RetailResistRules.h"
 #include "RetailSpellRules.h"
+#include "ResistRules.h"
 #include "Ruleset.h"
 #include "SpellRules.h"
 #include "StatRules.h"
+#include "Unit.h"
 
 using namespace Trinity::Rules;
 
@@ -51,7 +55,8 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
     {
         bool const added = RegisterRuleset("test-mixed", []
         {
-            return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>());
+            return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
+                std::make_unique<RetailResistRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -60,6 +65,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(sRuleset.GetName() == "test-mixed");
             CHECK(dynamic_cast<ForeverCombatRules const*>(&sRuleset.Combat()) != nullptr);
             CHECK(dynamic_cast<RetailSpellRules const*>(&sRuleset.Spells()) != nullptr);
+            CHECK(dynamic_cast<RetailResistRules const*>(&sRuleset.Resists()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -96,5 +102,58 @@ TEST_CASE("Spell rules: crit size and rounding", "[Ruleset]")
         CHECK(retail.VariedAmount(100, 0.055f) == 105);
         CHECK(retail.VariedAmount(100, -0.055f) == 95);
         CHECK(forever.VariedAmount(100, 0.0f) == 100);
+    }
+}
+
+TEST_CASE("Resist rules: spell hit table and partial resists", "[Ruleset]")
+{
+    ForeverResistRules const forever;
+    RetailResistRules const retail;
+
+    SECTION("base spell hit chance against creatures and players")
+    {
+        // forever (VMaNGOS): 96 / 95 / 94 / 83 / 72, never below 22
+        CHECK(forever.BaseSpellHitChance(0, false) == 96.0f);
+        CHECK(forever.BaseSpellHitChance(2, false) == 94.0f);
+        CHECK(forever.BaseSpellHitChance(3, false) == 83.0f);
+        CHECK(forever.BaseSpellHitChance(3, true) == 87.0f);
+        CHECK(forever.BaseSpellHitChance(20, false) == 22.0f);
+        CHECK(forever.BaseSpellHitChance(-5, false) == 101.0f);
+        // retail (upstream)
+        CHECK(retail.BaseSpellHitChance(0, false) == 94.0f);
+        CHECK(retail.BaseSpellHitChance(3, false) == 85.0f);
+        CHECK(retail.BaseSpellHitChance(4, false) == 74.0f);
+        CHECK(retail.BaseSpellHitChance(2, true) == 94.0f);
+        CHECK(retail.BaseSpellHitChance(-5, false) == 102.0f);
+    }
+
+    SECTION("hit chance bounds")
+    {
+        CHECK(forever.ClampSpellHitChance(120.0f) == 99.0f);
+        CHECK(forever.ClampSpellHitChance(0.0f) == 1.0f);
+        CHECK(retail.ClampSpellHitChance(120.0f) == 100.0f);
+        CHECK(retail.ClampSpellHitChance(-5.0f) == 0.0f);
+    }
+
+    SECTION("a partial resist takes at most 75% (forever) or the whole hit (retail)")
+    {
+        CHECK(forever.ResistedDamage(1000, 3) == 300.0f);
+        CHECK(forever.ResistedDamage(1000, 10) == 750.0f);
+        CHECK(retail.ResistedDamage(1000, 10) == 1000.0f);
+        CHECK(retail.ResistedDamage(1000, 3) == 300.0f);
+        CHECK(forever.NegativeResistAddsDamage());
+        CHECK(forever.AuraAllowsBlockingSpells());
+        CHECK_FALSE(retail.AuraAllowsBlockingSpells());
+        CHECK_FALSE(retail.NegativeResistAddsDamage());
+    }
+
+    SECTION("binary and ground tick rolls: forever only")
+    {
+        CHECK_FALSE(forever.TakesPartialResist(nullptr, ClassicResistRoll::Binary));
+        CHECK(forever.TakesPartialResist(nullptr, ClassicResistRoll::Spell));
+        CHECK(forever.ResistShare(nullptr, false, ClassicResistRoll::TenthShare) == 0.1f);
+        CHECK(forever.ResistShare(nullptr, true, ClassicResistRoll::Spell) == 1.0f);
+        CHECK(retail.TakesPartialResist(nullptr, ClassicResistRoll::Binary));
+        CHECK(retail.ResistShare(nullptr, true, ClassicResistRoll::TenthShare) == 1.0f);
     }
 }
