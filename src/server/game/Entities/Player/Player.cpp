@@ -113,6 +113,7 @@
 #include "Pet.h"
 #include "PetPackets.h"
 #include "PoolMgr.h"
+#include "ProgressionRules.h"
 #include "PetitionMgr.h"
 #include "PhasingHandler.h"
 #include "PlayerChoice.h"
@@ -2277,7 +2278,7 @@ void Player::GiveLevel(uint8 level)
 
     WorldPackets::Misc::LevelUpInfo packet;
     packet.Level = level;
-    packet.HealthDelta = int32(info.baseHealth) - int32(GetCreateHealth());
+    packet.HealthDelta = int32(sRuleset.Progression().LevelBaseHealth(info)) - int32(GetCreateHealth());
 
     /// @todo find some better solution
     // for (int i = 0; i < MAX_STORED_POWERS; ++i)
@@ -2314,8 +2315,7 @@ void Player::GiveLevel(uint8 level)
     for (uint8 i = STAT_STRENGTH; i < MAX_STATS; ++i)
         SetCreateStat(Stats(i), info.stats[i]);
 
-    // Classic 1.60 (vanilla): class base health per level (retail: 0, all health from stamina)
-    SetCreateHealth(info.baseHealth);
+    SetCreateHealth(sRuleset.Progression().LevelBaseHealth(info));
     SetCreateMana(basemana);
 
     InitTalentForLevel();
@@ -2385,6 +2385,9 @@ void Player::GrantClassicFreeBankTab()
 
 void Player::UpdateClassicPvPRank()
 {
+    if (!sRuleset.Progression().HasRenownPvPRank())
+        return;
+
     // Classic 1.60: the PvP rank is the renown level of faction 2800 "PvP Rank Points" (renown currency 3473, rank 1 ... 14), but rank
     // gear (ItemSparse RequiredPVPRank) and the honor kill code read the old honor rank in ActivePlayerData::LifetimeMaxRank, where
     // rank 1 Private/Scout = 5 ... rank 14 Grand Marshal/High Warlord = 18. Nothing set it, so every rank item stayed red at the
@@ -2404,6 +2407,9 @@ void Player::UpdateClassicPvPRank()
 
 void Player::UpdateClassicLegacyUnlock()
 {
+    if (!sRuleset.Progression().HasLegacySystem())
+        return;
+
     // Classic 1.60: the Legacy system (micro menu "Legacy", LegacyMicroButtonMixin:IsLegacySystemUnlocked) opens with renown level 1
     // of the Legacy reward track faction 2802; renown level = quantity of its renown currency 3485. The client says it unlocks at level 25.
     static constexpr uint32 LegacyRenownCurrencyID = 3485;
@@ -2542,7 +2548,7 @@ void Player::InitTalentForLevel()
     // Classic 1.60: the first talent point comes at level 10, not at 15 as on retail; resetting below 15 wiped the
     // points spent at 10-14 on every level gain and spec swap. The Legacy perk Talented gives points from an earlier level
     // (5 to 9), and those points must survive a level gain below 10 too.
-    int32 firstTalentLevel = MIN_SPECIALIZATION_LEVEL;
+    int32 firstTalentLevel = sRuleset.Progression().FirstTalentLevel();
     if (int32 talentedStartLevel = TraitMgr::PlayerDataAccessor(this).GetClassicTalentedStartLevel(); talentedStartLevel > 0 && talentedStartLevel < firstTalentLevel)
         firstTalentLevel = talentedStartLevel;
 
@@ -2633,8 +2639,7 @@ void Player::InitStatsForLevel(bool reapplyMods)
     for (uint8 i = STAT_STRENGTH; i < MAX_STATS; ++i)
         SetStat(Stats(i), info.stats[i]);
 
-    // Classic 1.60 (vanilla): class base health per level (retail: 0, all health from stamina)
-    SetCreateHealth(info.baseHealth);
+    SetCreateHealth(sRuleset.Progression().LevelBaseHealth(info));
 
     //set create powers
     SetCreateMana(basemana);
@@ -2969,7 +2974,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
 
     // Classic 1.60: Devastate 403196 is only the damage that Sunder Armor triggers with the Rune of Devastate (the client marks it
     // never learned). Keep it out of the spellbook, also for characters that already have it saved, so it never sits on a bar.
-    if (spellId == 403196)
+    if (!sRuleset.Progression().CanLearnSpell(spellId))
         return false;
 
     if (!SpellMgr::IsSpellValid(spellInfo, this, false))
@@ -3355,7 +3360,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
         // character learns it from its own language and was then given the other faction's language at 1/300 through
         // SkillRaceClassInfo 49 (Orcish for Alliance) or 41 (Common for Horde), both Availability 0. On the official realm
         // those lines show 0/0 (70938 login sniffs, 18 and 19 Nov 2026). The other such spells are pet abilities.
-        bool const sharedBySkillLines = skill_bounds.first != skill_bounds.second
+        bool const sharedBySkillLines = !sRuleset.Progression().SharedAbilityOpensSkillLines() && skill_bounds.first != skill_bounds.second
             && std::any_of(skill_bounds.first, skill_bounds.second, [first = skill_bounds.first->second->SkillLine](SkillLineAbilityMap::value_type const& ability)
             {
                 return ability.second->SkillLine != first;
@@ -3387,8 +3392,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
             // Beast Training 5149 is the same for its skill line 261 (SkillRaceClassInfo 32, hunters, Availability 0): hunters had
             // the spell but not the skill, so the client refused to open the Beast Training window ("You can't do that right now",
             // player report 10 Nov) and Growl's Beast Training ranks (1853, 14922, learned with the skill) never came.
-            else if ((IsWeaponSkill(_spell_idx->second->SkillLine) || _spell_idx->second->SkillLine == SKILL_LOCKPICKING
-                    || _spell_idx->second->SkillLine == SKILL_BEAST_TRAINING)
+            else if (sRuleset.Progression().LearnedSpellOpensSkill(_spell_idx->second->SkillLine)
                 && !HasSkill(_spell_idx->second->SkillLine))
             {
                 if (SkillRaceClassInfoEntry const* rcInfo = sDB2Manager.GetSkillRaceClassInfo(_spell_idx->second->SkillLine, GetRace(), GetClass()))
@@ -3867,7 +3871,7 @@ bool Player::ResetTalents(bool involuntarily /*= false*/)
 
     // Classic 1.60: talents are a trait config (C_ClassTalents); drop every purchased rank of the active combat config
     // and keep only ranks the tree grants for free
-    if (UF::TraitConfig const* activeConfig = GetTraitConfig(m_activePlayerData->ActiveCombatTraitConfigID))
+    if (UF::TraitConfig const* activeConfig = sRuleset.Progression().TalentResetClearsTraitConfig() ? GetTraitConfig(m_activePlayerData->ActiveCombatTraitConfigID) : nullptr)
     {
         WorldPackets::Traits::TraitConfig resetConfig(*activeConfig);
         std::erase_if(resetConfig.Entries, [](WorldPackets::Traits::TraitEntry const& entry) { return entry.GrantedRanks == 0; });
@@ -4977,8 +4981,8 @@ void Player::DurabilityLoss(Item* item, double percent)
     if (!pMaxDurability)
         return;
 
-    // Classic 1.60: amounts are percent changes of the loss (Reinforce 1225497); retail divides by them (ItemRules::DurabilityLoss)
-    percent = sRuleset.Items().DurabilityLoss(percent, GetTotalAuraMultiplier(SPELL_AURA_MOD_DURABILITY_LOSS));
+    // Classic 1.60: amounts are percent changes of the loss (Reinforce 1225497); retail divides by them (ProgressionRules::DurabilityLossPct)
+    percent = sRuleset.Progression().DurabilityLossPct(percent, GetTotalAuraMultiplier(SPELL_AURA_MOD_DURABILITY_LOSS));
 
     uint32 pDurabilityLoss = uint32(pMaxDurability*percent);
 
@@ -5951,34 +5955,19 @@ bool Player::UpdateGatherSkill(uint32 skillId, uint32 skillValue, uint32 redLeve
 
     uint32 gatheringSkillGain = sWorld->getIntConfig(CONFIG_SKILL_GAIN_GATHERING);
 
-    // Classic 1.60 (vanilla, VMaNGOS UpdateGatherSkill): yellow 25, green 50, gray 100 points above the required skill
-    // (retail 30 / 60 / 90)
-    uint32 yellowLevel = redLevel + 25;
-    uint32 greenLevel = redLevel + 50;
-    uint32 grayLevel = redLevel + 100;
-
-    // The object's own trivial skill range (gameobject_template Data23 / Data24 of a chest) is the one its tooltip is coloured with
-    // (2026_11_12_00); the green rank lies half way, as on the tooltip. Without the range the classic ranks above stay as they are.
-    if (GameObject const* go = Object::ToGameObject(object))
-    {
-        if (go->GetGOInfo()->GetTrivialSkillLow() || go->GetGOInfo()->GetTrivialSkillHigh())
-        {
-            if (go->GetGOInfo()->GetTrivialSkillLow())
-                yellowLevel = go->GetGOInfo()->GetTrivialSkillLow();
-
-            if (go->GetGOInfo()->GetTrivialSkillHigh())
-                grayLevel = go->GetGOInfo()->GetTrivialSkillHigh();
-
-            greenLevel = (yellowLevel + grayLevel) / 2;
-        }
-    }
+    uint32 yellowLevel, greenLevel, grayLevel;
+    GameObject const* go = Object::ToGameObject(object);
+    sRuleset.Progression().GatherSkillRanks(redLevel, go ? go->GetGOInfo() : nullptr, yellowLevel, greenLevel, grayLevel);
 
     // For skinning and Mining chance decrease with level. 1-74 - no decrease, 75-149 - 2 times, 225-299 - 8 times
     // Classic 1.60: gathering levels the profession itself (Herbalism 182, Mining 186, Skinning 393), which has no parent line
-    switch (skillEntry->ParentSkillLineID ? skillEntry->ParentSkillLineID : skillEntry->ID)
+    switch (skillEntry->ParentSkillLineID || !sRuleset.Progression().ProfessionChildLinesMirrorParent() ? skillEntry->ParentSkillLineID : skillEntry->ID)
     {
-        case SKILL_HERBALISM:
         case SKILL_LOCKPICKING: // Classic 1.60 (vanilla, VMaNGOS): picking a lock raises Lockpicking like a gathering skill
+            if (!sRuleset.Progression().LockpickingIsGathering())
+                return false;
+            [[fallthrough]];
+        case SKILL_HERBALISM:
             return UpdateSkillPro(skillId, SkillGainChance(skillValue, grayLevel, greenLevel, yellowLevel) * multiplicator, gatheringSkillGain);
         case SKILL_SKINNING:
             if (sWorld->getIntConfig(CONFIG_SKILL_CHANCE_SKINNING_STEPS) == 0)
@@ -5994,18 +5983,6 @@ bool Player::UpdateGatherSkill(uint32 skillId, uint32 skillValue, uint32 redLeve
     return false;
 }
 
-uint8 GetFishingStepsNeededToLevelUp(uint32 SkillValue)
-{
-    // These formulas are guessed to be as close as possible to how the skill difficulty curve for fishing was on Retail.
-    if (SkillValue < 75)
-        return 1;
-
-    if (SkillValue <= 300)
-        return SkillValue / 44;
-
-    return SkillValue / 31;
-}
-
 bool Player::UpdateFishingSkill(int32 expansion)
 {
     TC_LOG_DEBUG("entities.player.skills", "Player::UpdateFishingSkill: Player '{}' ({}) Expansion: {}", GetName(), GetGUID().ToString(), expansion);
@@ -6019,11 +5996,12 @@ bool Player::UpdateFishingSkill(int32 expansion)
     if (skillValue >= GetMaxSkillValue(fishingSkill))
         return false;
 
-    // Classic 1.60 (vanilla, VMaNGOS UpdateFishingSkill): called on a catch only; 100% below 75 skill, then 2500 / (skill - 50)%
-    // (the retail GetFishingStepsNeededToLevelUp above is not used)
-    int32 chance = skillValue < 75 ? 100 : int32(2500 / (skillValue - 50));
+    int32 chance = sRuleset.Progression().FishingSkillUpChance(skillValue, m_fishingSteps);
+    if (chance <= 0)
+        return false;
+
     uint32 gatheringSkillGain = sWorld->getIntConfig(CONFIG_SKILL_GAIN_GATHERING);
-    return UpdateSkillPro(fishingSkill, chance * 10, gatheringSkillGain);
+    return UpdateSkillPro(fishingSkill, chance, gatheringSkillGain);
 }
 
 // Classic 1.60: retail has no weapon / defense skill gains; vanilla rules (as in MaNGOS / TrinityCore 3.3.5)
@@ -6113,7 +6091,7 @@ bool Player::UpdateSkillPro(uint16 skillId, int32 chance, uint32 step)
 
     // Classic 1.60 Legacy perk Working Overtime 1225451: higher chance of a skill increase from any primary, secondary or class-based
     // tradeskill (aura 657, percent of the chance)
-    if (chance > 0 && chance < 1000)
+    if (chance > 0 && chance < 1000 && sRuleset.Progression().AuraRaisesTradeskillChance())
     {
         if (int32 bonusPct = GetTotalAuraModifier(SPELL_AURA_657))
         {
@@ -6498,6 +6476,9 @@ void Player::SetSkill(uint32 id, uint16 step, uint16 newVal, uint16 maxVal)
 
 bool Player::IsClassicProfessionChildSkill(SkillLineEntry const* skillEntry)
 {
+    if (!sRuleset.Progression().ProfessionChildLinesMirrorParent())
+        return false;
+
     if (!skillEntry || !skillEntry->ParentSkillLineID)
         return false;
 
@@ -6507,6 +6488,9 @@ bool Player::IsClassicProfessionChildSkill(SkillLineEntry const* skillEntry)
 
 void Player::SyncClassicProfessionChildSkills(uint32 skill)
 {
+    if (!sRuleset.Progression().ProfessionChildLinesMirrorParent())
+        return;
+
     SkillLineEntry const* skillEntry = sSkillLineStore.LookupEntry(skill);
     if (!skillEntry || skillEntry->ParentSkillLineID || (skillEntry->CategoryID != SKILL_CATEGORY_PROFESSION && skillEntry->CategoryID != SKILL_CATEGORY_SECONDARY))
         return;
@@ -6537,7 +6521,8 @@ uint32 Player::GetProfessionSkillForExp(uint32 skill, int32 expansion) const
         return 0;
 
     // Classic 1.60: fishing, gathering etc. level the profession itself, not an expansion child line
-    if (!skillEntry->ParentSkillLineID && (skillEntry->CategoryID == SKILL_CATEGORY_PROFESSION || skillEntry->CategoryID == SKILL_CATEGORY_SECONDARY))
+    if (sRuleset.Progression().ProfessionChildLinesMirrorParent()
+        && !skillEntry->ParentSkillLineID && (skillEntry->CategoryID == SKILL_CATEGORY_PROFESSION || skillEntry->CategoryID == SKILL_CATEGORY_SECONDARY))
         return skillEntry->ID;
 
     if (skillEntry->ParentSkillLineID || (skillEntry->CategoryID != SKILL_CATEGORY_PROFESSION && skillEntry->CategoryID != SKILL_CATEGORY_SECONDARY))
@@ -7024,7 +7009,7 @@ void Player::UpdateIndoorsOutdoorsAuras()
         RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
 
     // Classic: walking indoors dismounts
-    if (HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
+    if (sRuleset.Progression().IndoorsDismounts() && HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
         RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
 
@@ -7299,7 +7284,7 @@ void Player::RewardReputation(Quest const* quest)
 
         // Classic 1.60: the Zephras quests reward both the Windshapers (Horde) and the High Order (Alliance); the official beta only
         // raised the player's side (sniff 70205: a Horde player got the Windshapers' +50s only)
-        if (GetReputationMgr().IsOtherSideFaction(factionEntry))
+        if (sRuleset.Progression().QuestReputationSkipsOtherSide() && GetReputationMgr().IsOtherSideFaction(factionEntry))
             continue;
 
         int32 rep = 0;
@@ -7482,7 +7467,7 @@ bool Player::RewardHonor(Unit* victim, uint32 groupsize, int32 honor, HonorGainS
     // Classic 1.60: honor is the Honor currency (1792). The PvP quartermasters (Lady Palanseer 12792, Brave Stonehide
     // 12793, Sergeant Thunderhorn 14581) price their goods in it through ItemExtendedCost (11575-11706: 1792 plus marks),
     // so honor that only fed the retail honor level bar could never be spent.
-    if (honor > 0 && sCurrencyTypesStore.HasRecord(CURRENCY_HONOR_CLASSIC))
+    if (sRuleset.Progression().HonorIsCurrency() && honor > 0 && sCurrencyTypesStore.HasRecord(CURRENCY_HONOR_CLASSIC))
         ModifyCurrency(CURRENCY_HONOR_CLASSIC, honor, CurrencyGainSource::PvPHonorReward);
 
     if (InBattleground() && honor > 0)
@@ -27151,7 +27136,7 @@ void Player::LearnSkillRewardedSpells(uint32 skillId, uint32 skillValue, Races r
         // Check race if set
         // Classic 1.60: Riding teaches every race's riding spell (Horse Riding, Mechanostrider Piloting... dummies under skill 762):
         // the mount items require that spell (ItemSparse.RequiredAbility), and any race may use any mount here (MountCapability hotfix)
-        if (!ability->RaceMask.IsEmpty() && !ability->RaceMask.HasRace(race) && skillId != SKILL_RIDING)
+        if (!ability->RaceMask.IsEmpty() && !ability->RaceMask.HasRace(race) && !(sRuleset.Progression().RidingTeachesAllRaces() && skillId == SKILL_RIDING))
             continue;
 
         // Check class if set
@@ -28067,7 +28052,7 @@ void Player::InitializeSelfResurrectionSpells()
         // Classic 1.60 (VMaNGOS Player.cpp): the passive ranks 20707, 20762..20765. The retail family flag (0x1000000) is not on them; the client
         // data has 0x4000000 in the second mask, so the flag check never matched and a Soulstone never resurrected.
         uint32 const dummyId = (*itr)->GetId();
-        if (dummyId == 20707 || (dummyId >= 20762 && dummyId <= 20765)
+        if (sRuleset.Progression().IsSoulstoneAura(dummyId)
             || ((*itr)->GetSpellInfo()->SpellFamilyName == SPELLFAMILY_WARLOCK && (*itr)->GetSpellInfo()->SpellFamilyFlags[1] & 0x1000000))
             spells[0] = 3026;
         // Twisting Nether                                  // prio: 2 (max)

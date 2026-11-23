@@ -18,31 +18,31 @@
 #include "tc_catch2.h"
 #include "CombatRules.h"
 #include "CreatureRules.h"
-#include "ForeverCreatureRules.h"
 #include "ForeverCombatRules.h"
+#include "ForeverCreatureRules.h"
 #include "ForeverItemRules.h"
 #include "ForeverMeleeRules.h"
+#include "ForeverProgressionRules.h"
 #include "ForeverResistRules.h"
 #include "ForeverSpellDataRules.h"
 #include "ForeverSpellMechanicsRules.h"
 #include "ForeverSpellRules.h"
 #include "ForeverStatRules.h"
-#include "RetailCreatureRules.h"
 #include "ItemRules.h"
 #include "ItemTemplate.h"
-#include "RetailItemRules.h"
 #include "MeleeRules.h"
+#include "ProgressionRules.h"
+#include "ResistRules.h"
+#include "RetailCreatureRules.h"
+#include "RetailItemRules.h"
 #include "RetailMeleeRules.h"
+#include "RetailProgressionRules.h"
 #include "RetailResistRules.h"
 #include "RetailSpellDataRules.h"
-#include "RetailSpellRules.h"
-#include "ResistRules.h"
-#include "Ruleset.h"
-#include "SpellDataRules.h"
 #include "RetailSpellMechanicsRules.h"
 #include "RetailSpellRules.h"
-#include "ResistRules.h"
 #include "Ruleset.h"
+#include "SpellDataRules.h"
 #include "SpellInfo.h"
 #include "SpellMechanicsRules.h"
 #include "SpellRules.h"
@@ -76,7 +76,8 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         bool const added = RegisterRuleset("test-mixed", []
         {
             return std::make_unique<Ruleset>("test-mixed", std::make_unique<ForeverCombatRules>(), std::make_unique<ForeverStatRules>(), std::make_unique<RetailSpellRules>(),
-                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<ForeverItemRules>(), std::make_unique<ForeverSpellMechanicsRules>(), std::make_unique<RetailMeleeRules>());
+                std::make_unique<RetailResistRules>(), std::make_unique<ForeverSpellDataRules>(), std::make_unique<RetailCreatureRules>(), std::make_unique<ForeverItemRules>(),
+                std::make_unique<ForeverSpellMechanicsRules>(), std::make_unique<RetailMeleeRules>(), std::make_unique<ForeverProgressionRules>());
         });
         CHECK_FALSE(RegisterRuleset("test-mixed", nullptr));
         if (added)
@@ -91,6 +92,7 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
             CHECK(dynamic_cast<ForeverItemRules const*>(&sRuleset.Items()) != nullptr);
             CHECK(dynamic_cast<ForeverSpellMechanicsRules const*>(&sRuleset.SpellMechanics()) != nullptr);
             CHECK(dynamic_cast<RetailMeleeRules const*>(&sRuleset.Melee()) != nullptr);
+            CHECK(dynamic_cast<ForeverProgressionRules const*>(&sRuleset.Progression()) != nullptr);
         }
         REQUIRE(SelectRuleset(ForeverRulesetName));
     }
@@ -249,12 +251,6 @@ TEST_CASE("Item rules: durability, random stats, auction deposit", "[Ruleset]")
     ForeverItemRules const forever;
     RetailItemRules const retail;
 
-    SECTION("durability loss auras: forever multiplies by the aura multiplier, retail divides")
-    {
-        CHECK(forever.DurabilityLoss(0.1f, 0.8f) == Catch::Approx(0.08f));
-        CHECK(retail.DurabilityLoss(0.1f, 0.5f) == Catch::Approx(0.2f));
-    }
-
     SECTION("ranged weapons take the fifth RandPropPoints column in forever, the two-hand or wand column in retail")
     {
         CHECK(forever.RangedRandomPropertyIndex(INVTYPE_RANGED, ITEM_SUBCLASS_WEAPON_BOW) == 4);
@@ -367,5 +363,75 @@ TEST_CASE("Melee rules: damage rounding, attack power, speed bonuses", "[Ruleset
     {
         CHECK(forever.DefensiveStateDuration() == 5000);
         CHECK(retail.DefensiveStateDuration() == 4000);
+    }
+}
+
+TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[Ruleset]")
+{
+    ForeverProgressionRules const forever;
+    RetailProgressionRules const retail;
+
+    SECTION("gray level and zero difference")
+    {
+        CHECK(forever.GrayLevel(5) == 0);
+        CHECK(forever.GrayLevel(30) == 22);
+        CHECK(forever.GrayLevel(60) == 47);
+        CHECK(retail.GrayLevel(6) == 0);
+        CHECK(retail.GrayLevel(20) == 12);
+        CHECK(retail.GrayLevel(60) == 50);
+        CHECK(forever.ZeroDifference(5) == 5);
+        CHECK(retail.ZeroDifference(5) == 6);
+        CHECK(retail.ZeroDifference(3) == 5);
+    }
+
+    SECTION("dungeon carry block only in forever")
+    {
+        CHECK(forever.BlocksDungeonCarry(60, 40));
+        CHECK_FALSE(forever.BlocksDungeonCarry(52, 40));
+        CHECK_FALSE(retail.BlocksDungeonCarry(60, 40));
+    }
+
+    SECTION("durability loss aura multiplier")
+    {
+        CHECK(forever.DurabilityLossPct(0.1, 0.5f) == 0.05);
+        CHECK(retail.DurabilityLossPct(0.1, 0.5f) == 0.2);
+    }
+
+    SECTION("fishing skill-ups")
+    {
+        uint8 steps = 0;
+        CHECK(forever.FishingSkillUpChance(50, steps) == 1000);
+        CHECK(forever.FishingSkillUpChance(150, steps) == 250);
+        CHECK(steps == 0);
+        CHECK(retail.FishingSkillUpChance(50, steps) == 1000);
+        CHECK(steps == 0);
+        CHECK(retail.FishingSkillUpChance(100, steps) == 0);
+        CHECK(steps == 1);
+        CHECK(retail.FishingSkillUpChance(100, steps) == 1000);
+        CHECK(steps == 0);
+    }
+
+    SECTION("gather skill ranks without a gameobject")
+    {
+        uint32 yellow = 0, green = 0, gray = 0;
+        forever.GatherSkillRanks(100, nullptr, yellow, green, gray);
+        CHECK(yellow == 125);
+        CHECK(green == 150);
+        CHECK(gray == 200);
+        retail.GatherSkillRanks(100, nullptr, yellow, green, gray);
+        CHECK(yellow == 130);
+        CHECK(green == 160);
+        CHECK(gray == 190);
+    }
+
+    SECTION("talents and spells")
+    {
+        CHECK(forever.FirstTalentLevel() == 10);
+        CHECK(retail.FirstTalentLevel() == 15);
+        CHECK_FALSE(forever.CanLearnSpell(403196));
+        CHECK(retail.CanLearnSpell(403196));
+        CHECK(retail.GetBattlegroundMarks(489) == nullptr);
+        REQUIRE(forever.GetBattlegroundMarks(489) != nullptr);
+        CHECK(forever.GetBattlegroundMarks(489)->Win == 24951);
     }
 }

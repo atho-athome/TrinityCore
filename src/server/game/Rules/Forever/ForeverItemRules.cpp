@@ -145,13 +145,6 @@ namespace Trinity::Rules
         return true;
     }
 
-    // amounts are percent changes of the loss (Classic Legacy talent Reinforce 1225497: -20 per rank = less loss)
-    float ForeverItemRules::DurabilityLoss(float percent, float auraMultiplier) const
-    {
-        percent *= auraMultiplier;
-        return percent;
-    }
-
     // Classic: always the item's own sell price, the one its tooltip shows. 919 client items have no gold-cost override flag
     // and got the retail item level formula instead (a different price, or money for items the game marks as unsellable)
     uint32 ForeverItemRules::SellPrice(ItemTemplate const* proto, uint32 /*quality*/, uint32 /*itemLevel*/) const

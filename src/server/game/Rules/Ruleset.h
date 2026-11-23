@@ -39,6 +39,7 @@ namespace Trinity::Rules
     class CreatureRules;
     class ItemRules;
     class MeleeRules;
+    class ProgressionRules;
     class ResistRules;
     class SpellDataRules;
     class SpellMechanicsRules;
@@ -49,7 +50,8 @@ namespace Trinity::Rules
     {
     public:
         Ruleset(std::string name, std::unique_ptr<CombatRules> combat, std::unique_ptr<StatRules> stats, std::unique_ptr<SpellRules> spells,
-            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items, std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee);
+            std::unique_ptr<ResistRules> resists, std::unique_ptr<SpellDataRules> spellData, std::unique_ptr<CreatureRules> creatures, std::unique_ptr<ItemRules> items,
+            std::unique_ptr<SpellMechanicsRules> spellMechanics, std::unique_ptr<MeleeRules> melee, std::unique_ptr<ProgressionRules> progression);
         ~Ruleset();
 
         Ruleset(Ruleset const&) = delete;
@@ -69,12 +71,14 @@ namespace Trinity::Rules
         SpellDataRules const& SpellData() const { return *_spellData; }
         /// creatures and pets: respawn times, creature damage, pet stats and attack speed, hunter pet happiness and loyalty
         CreatureRules const& Creatures() const { return *_creatures; }
-        /// items: weapon damage and extra item stats, item and enchantment procs, bags, durability, sell price, auction deposit, disenchanting
+        /// items: weapon damage and extra item stats, item and enchantment procs, bags, sell price, auction deposit, disenchanting
         ItemRules const& Items() const { return *_items; }
         /// runtime spell behaviour: Auto Shot, pushback, global cooldown, power costs and combo points, temporary enchants, pets, procs
         SpellMechanicsRules const& SpellMechanics() const { return *_spellMechanics; }
         /// melee and physical combat: weapon damage, melee damage modifiers, weapon skill, reactive states, daze, extra attacks, movement speed
         MeleeRules const& Melee() const { return *_melee; }
+        /// character progression: kill/quest XP, level health, talents, profession skill-ups, durability loss, honor, renown, legacy
+        ProgressionRules const& Progression() const { return *_progression; }
 
     private:
         std::string _name;
@@ -87,6 +91,7 @@ namespace Trinity::Rules
         std::unique_ptr<ItemRules> _items;
         std::unique_ptr<SpellMechanicsRules> _spellMechanics;
         std::unique_ptr<MeleeRules> _melee;
+        std::unique_ptr<ProgressionRules> _progression;
     };
 
     using RulesetFactory = std::function<std::unique_ptr<Ruleset>()>;

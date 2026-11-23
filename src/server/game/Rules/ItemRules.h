@@ -75,8 +75,6 @@ namespace Trinity::Rules
 
         // Durability, price, auctions, disenchanting
 
-        /// share of max durability lost after SPELL_AURA_MOD_DURABILITY_LOSS (auraMultiplier: its total multiplier)
-        virtual float DurabilityLoss(float percent, float auraMultiplier) const = 0;
         /// vendor sell price of one item
         virtual uint32 SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const = 0;
         /// auction deposit of a commodity listing per MIN_AUCTION_TIME (depositRate: AuctionHouse.db2 DepositRate, percent)

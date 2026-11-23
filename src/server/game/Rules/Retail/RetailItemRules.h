@@ -42,7 +42,6 @@ namespace Trinity::Rules
         bool ProfessionBagsUseReagentBagSlot() const override;
         bool EquipRestartsSwingTimer() const override;
 
-        float DurabilityLoss(float percent, float auraMultiplier) const override;
         uint32 SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const override;
         uint64 CommodityAuctionDeposit(uint32 sellPrice, uint32 quantity, uint32 depositRate) const override;
         uint64 ItemAuctionDeposit(uint32 sellPrice, uint32 depositRate) const override;

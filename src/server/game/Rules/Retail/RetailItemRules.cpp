@@ -103,12 +103,6 @@ namespace Trinity::Rules
         return false;
     }
 
-    float RetailItemRules::DurabilityLoss(float percent, float auraMultiplier) const
-    {
-        percent /= auraMultiplier;
-        return percent;
-    }
-
     uint32 RetailItemRules::SellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel) const
     {
         if (proto->HasFlag(ITEM_FLAG2_OVERRIDE_GOLD_COST))
