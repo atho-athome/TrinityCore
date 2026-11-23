@@ -17,6 +17,7 @@
 
 #include "WorldserverGameUtilitiesService.h"
 #include "BattlenetRpcErrorCodes.h"
+#include "ClassicOpcodes.h"
 #include "IpAddress.h"
 #include "Log.h"
 #include "MapUtils.h"
@@ -68,9 +69,14 @@ uint32 GameUtilities::HandleClientRequest(WorldSession const* session,
             return GetRealmList(session, params, responseValues);
         case Trinity::HashFnv1a<>::GetHash("Command_RealmJoinRequest_v1"sv):
             return JoinRealm(session, params, responseValues);
+        // Classic client commands; the retail client gets upstream's unknown command answer
         case Trinity::HashFnv1a<>::GetHash("Command_SuperDistrictListRequest_v1"sv):
+            if (!ClassicOpcodes::IsClassicClient())
+                break;
             return GetSuperDistrictList(session, params, responseValues);
         case Trinity::HashFnv1a<>::GetHash("Command_LastCharPlayedRequest_v1"sv):
+            if (!ClassicOpcodes::IsClassicClient())
+                break;
             return GetLastCharPlayed(session, params, responseValues);
         default:
             break;
@@ -85,7 +91,7 @@ uint32 GameUtilities::HandleGetAllValuesForAttribute(WorldSession const* session
     switch (Trinity::HashFnv1a<>::GetHash(command))
     {
         case Trinity::HashFnv1a<>::GetHash("Command_RealmListRequest_v1"sv):
-            for (std::string& subRegion : sRealmList->GetSubRegions())
+            for (std::string& subRegion : sRealmList->GetSubRegions(session->GetClientBuild()))
                 responseValues.emplace_back(std::move(subRegion));
             return ERROR_OK;
         default:
