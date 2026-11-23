@@ -598,6 +598,33 @@ static void LoadDB2(std::bitset<TOTAL_LOCALES>& availableDb2Locales, std::vector
             storage->GetFileName().c_str(), loadInfo->Meta->GetRecordSize(), cppRecordSize);
     }
 
+    // retail: the upstream layout the files are read in must match its own column list too
+    if (storage->GetFileLoadInfo() != storage->GetLoadInfo())
+    {
+        DB2LoadInfo const* loadInfo = storage->GetFileLoadInfo();
+        std::string clientMetaString, ourMetaString;
+        for (std::size_t i = 0; i < loadInfo->Meta->FieldCount; ++i)
+        {
+            for (std::size_t j = 0; j < loadInfo->Meta->Fields[i].ArraySize; ++j)
+            {
+                if (i >= loadInfo->Meta->FileFieldCount && int32(i) == loadInfo->Meta->ParentIndexField)
+                {
+                    clientMetaString += char(FT_INT);
+                    continue;
+                }
+
+                clientMetaString += char(loadInfo->Meta->Fields[i].Type);
+            }
+        }
+
+        for (std::size_t i = loadInfo->Meta->HasIndexFieldInData() ? 0 : 1; i < loadInfo->FieldCount; ++i)
+            ourMetaString += char(loadInfo->Fields[i].Type);
+
+        ASSERT(clientMetaString == ourMetaString,
+            "%s upstream layout fields %s do not match generated types from the client %s",
+            storage->GetFileName().c_str(), ourMetaString.c_str(), clientMetaString.c_str());
+    }
+
     try
     {
         storage->Load(db2Path + localeNames[defaultLocale] + '/', defaultLocale);
@@ -646,6 +673,9 @@ static void LoadDB2(std::bitset<TOTAL_LOCALES>& availableDb2Locales, std::vector
         if (availableDb2Locales[i])
             storage->LoadStringsFromDB(i);
 
+    // retail: move the records read in upstream's layout into the C++ structure (nothing to do for Classic)
+    storage->ConvertToStructLayout();
+
     stores[storage->GetTableHash()] = storage;
 }
 
@@ -680,8 +710,35 @@ uint32 DB2Manager::LoadStores(std::string const& dataPath, LocaleConstant defaul
     if (!availableDb2Locales[defaultLocale])
         return 0;
 
-    // game tables extracted from a client up to 70685 have the old SpellDuration layout: rewrite them into the 70707 layout the server reads
-    DB2LegacyLayout::UpgradeLegacyDB2Files(db2Path);
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        // game tables extracted from a client up to 70685 have the old SpellDuration layout: rewrite them into the 70707 layout the server reads
+        DB2LegacyLayout::UpgradeLegacyDB2Files(db2Path);
+    }
+    else
+    {
+        // retail client data: the tables the Classic 1.60.1 data changed are read in upstream's layout (columns, layout hash, hotfix
+        // query) and moved into the superset structures; the old-layout SpellDuration upgrade above must not run (that layout is retail's)
+        std::pair<DB2StorageBase*, DB2LoadInfo const*> const retailLayouts[] =
+        {
+            { &sAreaTableStore, &AreaTableRetailLoadInfo::Instance },
+            { &sCfgRegionsStore, &CfgRegionsRetailLoadInfo::Instance },
+            { &sCharacterLoadoutStore, &CharacterLoadoutRetailLoadInfo::Instance },
+            { &sCurrencyTypesStore, &CurrencyTypesRetailLoadInfo::Instance },
+            { &sFactionStore, &FactionRetailLoadInfo::Instance },
+            { &sGlobalCurveStore, &GlobalCurveRetailLoadInfo::Instance },
+            { &sItemStore, &ItemRetailLoadInfo::Instance },
+            { &sItemSparseStore, &ItemSparseRetailLoadInfo::Instance },
+            { &sMapStore, &MapRetailLoadInfo::Instance },
+            { &sNameGenStore, &NameGenRetailLoadInfo::Instance },
+            { &sSkillLineAbilityStore, &SkillLineAbilityRetailLoadInfo::Instance },
+            { &sSpellDurationStore, &SpellDurationRetailLoadInfo::Instance },
+            { &sTraitCurrencyStore, &TraitCurrencyRetailLoadInfo::Instance },
+            { &sTraitCurrencySourceStore, &TraitCurrencySourceRetailLoadInfo::Instance },
+        };
+        for (auto const& [store, retailLoadInfo] : retailLayouts)
+            store->SetFileLoadInfo(retailLoadInfo);
+    }
 
     auto LOAD_DB2 = [&]<typename T>(DB2Storage<T>& store)
     {
@@ -1064,8 +1121,15 @@ uint32 DB2Manager::LoadStores(std::string const& dataPath, LocaleConstant defaul
     // Classic 1.60.x client: bank tab bags are retail-only items and do not exist in its ItemSparse.db2,
     // so report them as a warning instead of a fatal error (buying a bank tab just fails with ITEM_NOT_FOUND)
     for (uint32 criticalItemId : { ITEM_ACCOUNT_BANK_TAB_BAG, ITEM_CHARACTER_BANK_TAB_BAG })
+    {
         if (!sItemSparseStore.LookupEntry(criticalItemId))
-            TC_LOG_WARN("server.loading", "Missing item {} from ItemSparse.db2 (or its hotfix table) - retail-only item, ignored for Classic client", criticalItemId);
+        {
+            if (ClassicOpcodes::IsClassicClient())
+                TC_LOG_WARN("server.loading", "Missing item {} from ItemSparse.db2 (or its hotfix table) - retail-only item, ignored for Classic client", criticalItemId);
+            else
+                loadErrors.emplace_back(Trinity::StringFormat("Missing required item {} from ItemSparse.db2 (or its hotfix table)", criticalItemId));
+        }
+    }
 
     if (!loadErrors.empty())
     {
@@ -1273,6 +1337,7 @@ void DB2Manager::IndexLoadedStores()
 
     // Classic 1.60: the druid form appearances are options of their own form models (ChrModel 189 bear, 190 cat, 191 aquatic,
     // 192 travel, 194 moonkin), not of the race models; the race comes from each choice's requirement (Skyborne druids: req 4906)
+    if (ClassicOpcodes::IsClassicClient())
     for (std::pair<uint32 const, std::pair<uint32, uint8>> const& shapeshiftOption : shapeshiftFormByModel)
     {
         std::vector<ChrCustomizationChoiceEntry const*> const* choices = Trinity::Containers::MapGetValuePtr(_chrCustomizationChoicesByOption, shapeshiftOption.second.first);
@@ -1357,7 +1422,7 @@ void DB2Manager::IndexLoadedStores()
             // the server works out is far below the one the client shows and every outfit save is refused. Interpolated
             // curves are looked up by X, so put their points in X order (OrderIndex still decides between equal X).
             // Bezier curves (type 2) use their points as control points in OrderIndex order and are left alone.
-            if (sCurveStore.AssertEntry(curveId)->Type != 2
+            if (ClassicOpcodes::IsClassicClient() && sCurveStore.AssertEntry(curveId)->Type != 2
                 && !std::ranges::is_sorted(curvePoints, {}, [](CurvePointEntry const* point) { return point->Pos.X; }))
                 std::ranges::stable_sort(curvePoints, {}, [](CurvePointEntry const* point) { return point->Pos.X; });
 
@@ -1765,10 +1830,22 @@ void DB2Manager::IndexLoadedStores()
         if (node->GetFlags().HasFlag(TaxiNodeFlags::ShowOnAllianceMap))
             sAllianceTaxiNodesMask[field] |= submask;
 
-        // Classic 1.60: the old continents are simply Eastern Kingdoms (map 0) and Kalimdor (map 1); retail looked them up by the
-        // Cataclysm world map ids 985/986, which the Classic UiMap data does not use (the mask stayed empty)
-        if (node->ContinentID == 0 || node->ContinentID == 1)
-            sOldContinentsNodesMask[field] |= submask;
+        if (ClassicOpcodes::IsClassicClient())
+        {
+            // Classic 1.60: the old continents are simply Eastern Kingdoms (map 0) and Kalimdor (map 1); retail looked them up by the
+            // Cataclysm world map ids 985/986, which the Classic UiMap data does not use (the mask stayed empty)
+            if (node->ContinentID == 0 || node->ContinentID == 1)
+                sOldContinentsNodesMask[field] |= submask;
+        }
+        else
+        {
+            uint32 uiMapId = uint32(-1);
+            if (!GetUiMapPosition(node->Pos.X, node->Pos.Y, node->Pos.Z, node->ContinentID, 0, 0, 0, UI_MAP_SYSTEM_ADVENTURE, false, &uiMapId))
+                GetUiMapPosition(node->Pos.X, node->Pos.Y, node->Pos.Z, node->ContinentID, 0, 0, 0, UI_MAP_SYSTEM_TAXI, false, &uiMapId);
+
+            if (uiMapId == 985 || uiMapId == 986)
+                sOldContinentsNodesMask[field] |= submask;
+        }
     }
 
     TC_LOG_INFO("server.loading", ">> Indexed DB2 data stores in {} ms", GetMSTimeDiffToNow(oldMSTime));
@@ -2029,6 +2106,9 @@ std::vector<DB2Manager::HotfixOptionalData> const* DB2Manager::GetHotfixOptional
 
 uint32 DB2Manager::GetEmptyAnimStateID() const
 {
+    if (!ClassicOpcodes::IsClassicClient())
+        return sAnimationDataStore.GetNumRows();
+
     // "no state animation" = one past the last AnimationData row OF THE CLIENT. Classic 1.60.1.70170 expects 1866 (official beta
     // sniff: every gameobject create carries 1866); our extracted DB2s are older (1806), and the client then plays animation 1806 as
     // a state: fishing bobbers never splash, NPC/object animations break. Remove when the DB2s are re-extracted from 70170 or newer.
