@@ -7,7 +7,7 @@ Built on [TrinityCore](https://github.com/TrinityCore/TrinityCore). ForeverCore 
 Built ForeverCore yourself, or joining a friend? Put `WoWForeverLauncher.exe` in any folder, start it, pick join and
 enter the server's address. Send the same link to friends who want to join.
 
-A server for the **WoW Forever client (Classic 1.60.1, build 70938)**, based on TrinityCore. Older supported builds (70888, 70790 and the rest in `repack/client-builds.txt`) keep working.
+A server for the **WoW Forever client (Classic 1.60.1, build 71139)**, based on TrinityCore. Older supported builds (70888, 70790 and the rest in `repack/client-builds.txt`) keep working.
 
 - Blizzlike: it plays like Blizzard's realms. Fixes come from real game data or fix the server itself.
 - No custom items, quests or rates. Every option starts at Blizzard's setting.
