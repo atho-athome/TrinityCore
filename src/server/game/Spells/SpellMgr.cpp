@@ -4271,6 +4271,14 @@ void SpellMgr::LoadSpellInfoCorrections()
 
     if (sRuleset.SpellData().ClassicSpellData())
     {
+        // Forever rogue Poised: the buff (1328826) lowers the cost of Sap, but Sap suppresses its caster's procs (SPELL_ATTR3_SUPPRESS_CASTER_PROCS),
+        // so the cast-phase proc that spends the charge never ran and the buff stayed after a Sap from Stealth (WoW Forever hotfix 25 Nov 2026).
+        // The spell_proc row's PROC_ATTR_REQ_SPELLMOD still limits the proc to the abilities the buff lowered.
+        ApplySpellFix({ 1328826 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->AttributesEx12 |= SPELL_ATTR12_CAN_PROC_FROM_SUPPRESSED_CASTER_PROCS;
+        });
+
         // Forever priest Holy Binding: the self heal (1328570) generates no threat, as its talent says
         ApplySpellFix({ 1328570 }, [](SpellInfo* spellInfo)
         {

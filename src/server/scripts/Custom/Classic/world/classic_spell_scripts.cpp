@@ -365,20 +365,33 @@ private:
 
 // 20271 - Judgement: unleashes the active seal's judgement on the target; the seal stays (sniff of the official beta 2026-10-06: Seal of
 // Righteousness -> 20187, Seal of the Crusader -> 21183, Seal of Righteousness keeps adding Holy damage to the swings after Judgement)
-enum ClassicPaladinJudgement
+// The judgement debuffs the paladin's own swings keep on the target: the judgement also puts a proc aura on the paladin (ProcTypeMask 4,
+// a melee swing), which triggers a dummy at the swing's target that casts the judgement again. The client has the pair for each of the
+// four (sniff 2026-10-06 for the Crusader: every swing after the judgement shows 25942, 21183, 25943); only the Crusader had it here.
+struct ClassicJudgementRefresh
 {
-    SPELL_JUDGEMENT_OF_THE_CRUSADER_REFRESH_PROC = 25942,
-    SPELL_JUDGEMENT_OF_THE_CRUSADER_REFRESH      = 25943
+    uint32 ProcAura;
+    uint32 RefreshSpell;
 };
 
-static bool IsCrusaderJudgement(uint32 spellId)
+static ClassicJudgementRefresh const* GetJudgementRefresh(uint32 judgementId)
 {
-    switch (spellId)
+    static constexpr ClassicJudgementRefresh Crusader = { 25942, 25943 };
+    static constexpr ClassicJudgementRefresh Light    = { 25752, 25753 };
+    static constexpr ClassicJudgementRefresh Wisdom   = { 25757, 25758 };
+    static constexpr ClassicJudgementRefresh Justice  = { 25945, 25944 };
+    switch (judgementId)
     {
         case 21183: case 20188: case 20300: case 20301: case 20302: case 20303:
-            return true;
+            return &Crusader;
+        case 20185: case 20344: case 20345: case 20346:
+            return &Light;
+        case 20186: case 20354: case 20355:
+            return &Wisdom;
+        case 20184:
+            return &Justice;
         default:
-            return false;
+            return nullptr;
     }
 }
 
@@ -398,9 +411,9 @@ class classic_spell_pal_judgement : public SpellScript
                 continue;
 
             caster->CastSpell(target, judgement, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
-            // Judgement of the Crusader: the paladin's swings keep it on the target (25942 procs 25943, which casts it again)
-            if (IsCrusaderJudgement(judgement))
-                caster->CastSpell(caster, SPELL_JUDGEMENT_OF_THE_CRUSADER_REFRESH_PROC, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
+            // Crusader, Light, Wisdom, Justice: the paladin's swings keep it on the target (see GetJudgementRefresh)
+            if (ClassicJudgementRefresh const* refresh = GetJudgementRefresh(judgement))
+                caster->CastSpell(caster, refresh->ProcAura, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
             break;
         }
     }
@@ -521,9 +534,12 @@ class classic_spell_pal_judgement_intermediate : public SpellScript
     }
 };
 
-// 25943 - Judgement of the Crusader (refresh, from the 25942 swing proc): casts the paladin's Judgement of the Crusader on the target
-// again while it is on it (sniff 2026-10-06: every swing after the judgement shows 25942, 21183, 25943)
-class classic_spell_pal_judgement_of_the_crusader_refresh : public SpellScript
+// 25943, 25753, 25758, 25944 - Judgement of the Crusader / Light / Wisdom / Justice (refresh, from the paladin's swing proc 25942 / 25752 /
+// 25757 / 25945): casts the paladin's judgement of that kind on the swing's target again while it is on it. The proc aura on the paladin
+// lasts 40 seconds like the debuff and was never renewed, so the swings stopped refreshing the judgement 40 seconds after it was cast and
+// it ran out under a paladin still attacking (WoW Forever hotfix 25 Nov 2026, "Judgements on enemies failed to refresh from attacks if they
+// dropped below a 20 second duration"); each refresh renews it with the debuff.
+class classic_spell_pal_judgement_refresh : public SpellScript
 {
     void HandleDummy(SpellEffIndex /*effIndex*/)
     {
@@ -532,19 +548,23 @@ class classic_spell_pal_judgement_of_the_crusader_refresh : public SpellScript
         if (!target)
             return;
 
+        uint32 const refreshSpell = GetSpellInfo()->Id;
         for (auto const& [auraId, aurApp] : target->GetAppliedAuras())
         {
-            if (!IsCrusaderJudgement(auraId) || aurApp->GetBase()->GetCasterGUID() != caster->GetGUID())
+            ClassicJudgementRefresh const* refresh = GetJudgementRefresh(auraId);
+            if (!refresh || refresh->RefreshSpell != refreshSpell || aurApp->GetBase()->GetCasterGUID() != caster->GetGUID())
                 continue;
 
             caster->CastSpell(target, auraId, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
+            if (Aura* procAura = caster->GetAura(refresh->ProcAura, caster->GetGUID()))
+                procAura->RefreshDuration();
             break;
         }
     }
 
     void Register() override
     {
-        OnEffectHitTarget += SpellEffectFn(classic_spell_pal_judgement_of_the_crusader_refresh::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+        OnEffectHitTarget += SpellEffectFn(classic_spell_pal_judgement_refresh::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
     }
 };
 
@@ -2934,7 +2954,7 @@ void AddSC_classic_spell_scripts()
     RegisterSpellScript(classic_spell_hun_taming_rod);
     RegisterSpellScript(classic_spell_hun_tame_beast_channel);
     RegisterSpellScript(classic_spell_pal_holy_shock);
-    RegisterSpellScript(classic_spell_pal_judgement_of_the_crusader_refresh);
+    RegisterSpellScript(classic_spell_pal_judgement_refresh);
     RegisterSpellScript(classic_spell_pal_seal_of_righteousness);
     RegisterSpellScript(classic_spell_pal_judgement);
     RegisterSpellScript(classic_spell_pal_judgement_of_command);

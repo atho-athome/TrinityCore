@@ -1510,8 +1510,14 @@ class classic_spell_pal_oath_of_light_heal : public SpellScript
 // $1328551d." (its cooldown part is a spell modifier in the client data). With a shield on, a Holy Strike that lands deals the
 // Holy Shield damage of the active Holy Shield as a block would, gives the Shield Specialization mana at its chance, and puts up
 // the spell block 1328551 (SPELL_AURA_ALLOW_BLOCKING_SPELLS). The charges and the proc cooldowns are left alone.
+//
+// Sacred Arbiter (1311087, Forever talent): "Increases the damage of your Holy Strike ability by $m1% and causes it to refresh all
+// Judgement effects on the target." The damage is the talent's spell modifier; the client data has nothing for the refresh. A Holy
+// Strike that lands renews every judgement debuff of the paladin on the target, and the paladin's swing refresh proc auras with
+// them (classic_spell_pal_judgement_refresh), so the swings keep refreshing them afterwards.
 class classic_spell_pal_holy_strike : public SpellScript
 {
+    static constexpr uint32 SPELL_PAL_SACRED_ARBITER        = 1311087;
     static constexpr uint32 SPELL_PAL_SHIELDSWORN           = 1328544;
     static constexpr uint32 SPELL_PAL_SHIELDSWORN_SPELL_BLOCK = 1328551;
     static constexpr uint32 SPELL_PAL_SHIELD_SPECIALIZATION = 20150;
@@ -1533,6 +1539,33 @@ class classic_spell_pal_holy_strike : public SpellScript
         int32 const weaponPct = spellEffectInfo.CalcValue(caster);
         flatMod += holy - CalculatePct(holy, weaponPct);
         flatMod += int32(caster->SpellBaseDamageBonusDone(SPELL_SCHOOL_MASK_HOLY) * holyEffect.BonusCoefficient);
+    }
+
+    void HandleSacredArbiter(SpellEffIndex /*effIndex*/)
+    {
+        Unit* caster = GetCaster();
+        Unit* target = GetHitUnit();
+        if (!target || !caster->HasAura(SPELL_PAL_SACRED_ARBITER))
+            return;
+
+        bool refreshed = false;
+        for (auto const& [auraId, aurApp] : target->GetAppliedAuras())
+        {
+            Aura* aura = aurApp->GetBase();
+            if (aura->GetCasterGUID() != caster->GetGUID() || aura->GetSpellInfo()->GetSpellSpecific() != SPELL_SPECIFIC_JUDGEMENT)
+                continue;
+
+            aura->RefreshDuration();
+            refreshed = true;
+        }
+
+        if (!refreshed)
+            return;
+
+        // the swing refresh procs of the Crusader, Light, Wisdom and Justice judgements
+        for (uint32 procAura : { 25942u, 25752u, 25757u, 25945u })
+            if (Aura* aura = caster->GetAura(procAura, caster->GetGUID()))
+                aura->RefreshDuration();
     }
 
     void HandleShieldsworn(SpellEffIndex /*effIndex*/)
@@ -1581,6 +1614,7 @@ class classic_spell_pal_holy_strike : public SpellScript
     {
         CalcDamage += SpellCalcDamageFn(classic_spell_pal_holy_strike::HandleCalcDamage);
         OnEffectHitTarget += SpellEffectFn(classic_spell_pal_holy_strike::HandleShieldsworn, EFFECT_1, SPELL_EFFECT_WEAPON_PERCENT_DAMAGE);
+        OnEffectHitTarget += SpellEffectFn(classic_spell_pal_holy_strike::HandleSacredArbiter, EFFECT_1, SPELL_EFFECT_WEAPON_PERCENT_DAMAGE);
     }
 };
 
