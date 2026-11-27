@@ -2,10 +2,12 @@
 
 Built on [TrinityCore](https://github.com/TrinityCore/TrinityCore). ForeverCore is our own core now, made for the WoW Forever client, the same way other cores use TrinityCore as their base.
 
-### [Download latest launcher](https://github.com/Karrz1/Karrz-playerbots-wow-forever/releases/latest/download/WoWForeverLauncher.exe)
+### [Download the TrinityLauncher (ForeverCore-Launcher-1.0.0-portable.exe)](https://github.com/atho-athome/TrinityCore/releases/download/launcher-v1.0.0/ForeverCore-Launcher-1.0.0-portable.exe)
 
-Built ForeverCore yourself, or joining a friend? Put `WoWForeverLauncher.exe` in any folder, start it, pick join and
-enter the server's address. Send the same link to friends who want to join.
+Prefer an installer? Take the [setup .exe](https://github.com/atho-athome/TrinityCore/releases/download/launcher-v1.0.0/ForeverCore-Launcher-1.0.0-setup.exe).
+
+Built ForeverCore yourself, or joining a friend? Download the newest TrinityLauncher from the link above, put it in any
+folder, start it, pick join and enter the server's address. Send the same link to friends who want to join.
 
 A server for the **WoW Forever client (Classic 1.60.1, build 71139)**, based on TrinityCore. Older supported builds (70888, 70790 and the rest in `repack/client-builds.txt`) keep working.
 
@@ -74,7 +76,7 @@ All `Rate.*` settings are 1, and the auction house bot is off.
 On Linux (Ubuntu/Debian, tested on 24.04) one script does everything: `trinity-cli`.
 
 ```
-git clone -b forever https://github.com/Karrz1/TrinityCore.git ForeverCore
+git clone -b forever https://github.com/atho-athome/TrinityCore.git ForeverCore
 cd ForeverCore
 ./trinity-cli deps        # compiler, libraries, MySQL, screen (apt, asks for sudo)
 ./trinity-cli setup       # build, databases, configs, login certificate
@@ -139,7 +141,7 @@ You need a C++20 compiler, CMake 3.24+, MySQL 8, Boost 1.78+ and OpenSSL 3 (Trin
 [install guide](https://trinitycore.info/install)), then:
 
 ```
-git clone -b forever https://github.com/Karrz1/TrinityCore.git ForeverCore
+git clone -b forever https://github.com/atho-athome/TrinityCore.git ForeverCore
 cmake -S ForeverCore -B build -DSERVERS=1 -DSCRIPTS=static -DTOOLS=1
 cmake --build build --config RelWithDebInfo
 ```
