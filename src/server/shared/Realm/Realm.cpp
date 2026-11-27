@@ -103,7 +103,18 @@ boost::asio::ip::address Realm::GetAddressForClient(boost::asio::ip::address con
     // Only when the world server is on this machine, though: with the auth server on one PC and the world server on another,
     // 127.0.0.1 pointed the game at a PC with no world server, so then the realmlist address/localAddress are used as normal.
     if (clientAddr.is_loopback() && IsWorldServerOnThisMachine())
+    {
+        // A player in the launcher's WireGuard tunnel (forevercore-gateway) arrives from 127.77.a.b with a >= 100, an address of its own.
+        // The launcher listens on that same address on the player's PC and carries the world connection through the tunnel, so the
+        // game is sent back there instead of to its own 127.0.0.1
+        if (clientAddr.is_v4())
+        {
+            auto bytes = clientAddr.to_v4().to_bytes();
+            if (bytes[0] == 127 && bytes[1] == 77 && bytes[2] >= 100)
+                return clientAddr;
+        }
         return boost::asio::ip::address_v4::loopback();
+    }
 
     if (auto addressIndex = Trinity::Net::SelectAddressForClient(clientAddr, Addresses))
         return Addresses[*addressIndex];

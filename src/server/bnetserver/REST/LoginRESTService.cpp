@@ -179,6 +179,16 @@ bool LoginRESTService::StartNetwork(Trinity::Asio::IoContext& ioContext, std::st
         return HandleLauncherTransfers(std::move(session), context, LauncherTransfers::Action::Cancel);
     });
 
+    // Forever launcher session check: which account a launcher token belongs to. The launcher's WireGuard gateway asks this before it
+    // lets a launcher in, so only signed-in players get a tunnel
+    RegisterHandler(boost::beast::http::verb::get, "/bnetserver/launcher/session/"sv, [this](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
+    {
+        return HandleLauncherCall(std::move(session), context, [](uint32 accountId, std::string_view)
+        {
+            return LauncherFriends::Reply{ .Status = 200, .Body = Trinity::StringFormat(R"({{"account":{}}})", accountId) };
+        });
+    });
+
     // Forever launcher announcements (LauncherAnnouncements.h): public, no launcher token
     RegisterHandler(boost::beast::http::verb::get, "/bnetserver/launcher/announcements/"sv, [](std::shared_ptr<LoginHttpSession> session, HttpRequestContext& context)
     {
