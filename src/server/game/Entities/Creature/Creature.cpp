@@ -1674,20 +1674,22 @@ void Creature::UpdateLevelDependantStats()
         ClassicCreatureClassLevelStats const* classicBase = classicStats ? sObjectMgr->GetCreatureClassicClassLevelStats(level, cInfo->unit_class) : nullptr;
         if (classicBase)
         {
-            // Classic.ForeverCreatureHealth: the curve fit to sniffed official Forever creatures instead of the VMaNGOS one
-            uint32 const baseHealth = sWorld->getBoolConfig(CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH) && classicBase->HealthForever
-                ? classicBase->HealthForever : classicBase->Health;
-            // Classic.CreatureHealth.*: Forever gave higher level creatures more health (Blizzard notes of 2 November 2026, no numbers):
-            // nothing at RaiseFromLevel and below, then a straight rise to RaiseAt60Pct more at level 60. Raids only with .Raids = 1.
+            // Both health raises below are one Blizzard change (notes of 2 November 2026: higher level creatures got more health).
+            // Raids get it only with Classic.CreatureHealth.Raids = 1.
+            Map const* map = FindMap();
+            bool const raiseHere = !map || !map->IsRaid() || sWorld->getBoolConfig(CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS);
+            // Classic.ForeverCreatureHealth: the curve of the live client ExpectedStat table (same numbers for every class). It matches
+            // reports from official Forever (forever-bugs #347: King Bangalash 43 elite "over 7k" = 2231 * 3.25 = 7251; Highborne
+            // Lichling 46-47 mage 3.2k = 2495..2587 * 1.25 = 3119..3234) and already holds the raise, so RaiseAt60Pct is not added on top.
+            bool const foreverCurve = raiseHere && sWorld->getBoolConfig(CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH) && classicBase->HealthForever;
+            uint32 const baseHealth = foreverCurve ? classicBase->HealthForever : classicBase->Health;
+            // Classic.CreatureHealth.*: without the Forever curve, an estimate of the same raise (no numbers published): nothing at
+            // RaiseFromLevel and below, then a straight rise to RaiseAt60Pct more at level 60.
             float highLevelMod = 1.0f;
             uint32 const raiseFrom = sWorld->getIntConfig(CONFIG_CLASSIC_CREATURE_HEALTH_RAISE_FROM_LEVEL);
             uint32 const raiseAt60 = sWorld->getIntConfig(CONFIG_CLASSIC_CREATURE_HEALTH_RAISE_AT_60_PCT);
-            if (raiseAt60 && level > raiseFrom && raiseFrom < 60)
-            {
-                Map const* map = FindMap();
-                if (!map || !map->IsRaid() || sWorld->getBoolConfig(CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS))
-                    highLevelMod += float(raiseAt60) / 100.0f * float(std::min<uint32>(level, 60) - raiseFrom) / float(60 - raiseFrom);
-            }
+            if (!foreverCurve && raiseHere && raiseAt60 && level > raiseFrom && raiseFrom < 60)
+                highLevelMod += float(raiseAt60) / 100.0f * float(std::min<uint32>(level, 60) - raiseFrom) / float(60 - raiseFrom);
             uint32 health = std::max(1u, uint32(std::round(GetHealthMod(classification) * baseHealth * classicStats->HealthMultiplier * highLevelMod)));
             SetCreateHealth(health);
             SetMaxHealth(health);

@@ -86,6 +86,7 @@ namespace Trinity::Rules
         // * (1 + 0.05 * diff, at most 4); lower mobs give (ZD + mob - player) / ZD of the player's base.
         // Classic.ForeverKillXp: lower mobs give it of the LOWER MOB's own base instead. The Azeroth project (Sakhwoow/WoWForever,
         // GPL-2) reports that 97 of 146 official Forever sniffed kills match this and 57 the vanilla one; the kills are not published.
+        // forever-bugs #138 matches it exactly (player 10, mob 5, rested: 40 = 2 * 70 * 2/7, vanilla 54) and Blizzard called it intended.
         float const playerBase = pl_level * 5.0f + 45.0f;
         float const lowerMobBase = sWorld->getBoolConfig(CONFIG_CLASSIC_FOREVER_KILL_XP) ? mob_level * 5.0f + 45.0f : playerBase;
         if (mob_level >= pl_level)
