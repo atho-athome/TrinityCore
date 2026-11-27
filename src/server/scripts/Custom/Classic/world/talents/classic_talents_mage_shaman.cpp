@@ -1026,9 +1026,10 @@ class classic_spell_sha_lightning_overload : public AuraScript
     }
 };
 
-// 408498 - Maelstrom Weapon: "When you deal damage with a melee attack, you have a chance to reduce the cast time and Mana cost of
-// your next Lightning Bolt spell by 20%. Stacks up to 5 times. Lasts 30 sec." Effect 1 is the chance per melee hit, effect 2 the
-// stack count that shows "Maelstrom Ready!" (408501). With 1291078 Lightning Bolt hits can also add a stack (its amount = chance).
+// 408498 - Maelstrom Weapon: "When you deal damage with a melee attack, you have a ${($mws*$s2/60)*100}% chance (based on weapon
+// speed) to reduce the cast time and Mana cost of your next Lightning Bolt spell by $m1%. Stacks up to $s3 times." Effect 1 is
+// procs per minute (2), effect 2 the stack count that shows "Maelstrom Ready!" (408501). With 1291078 (Totem of the Maelstrom,
+// 1.60.1.71139) Lightning Bolt hits can also add a stack: "with a $s1% reduced chance" (50), from the main hand weapon speed.
 // 408505 and 408501 are used by the next Lightning Bolt (spell_proc).
 class classic_spell_sha_maelstrom_weapon : public AuraScript
 {
@@ -1059,10 +1060,16 @@ class classic_spell_sha_maelstrom_weapon : public AuraScript
         PreventDefaultAction();
 
         Unit* shaman = GetTarget();
-        SpellEffectValue chance = GetAura()->GetEffect(EFFECT_1)->GetAmount();
-        if (!(eventInfo.GetTypeMask() & PROC_FLAG_DEAL_MELEE_SWING) && !(eventInfo.GetTypeMask() & PROC_FLAG_DEAL_MELEE_ABILITY))
-            if (AuraEffect const* lightningBolt = shaman->GetAuraEffect(SPELL_SHAMAN_LIGHTNING_BOLT_MAELSTROM, EFFECT_0))
-                chance = lightningBolt->GetAmount();
+        bool const melee = (eventInfo.GetTypeMask() & (PROC_FLAG_DEAL_MELEE_SWING | PROC_FLAG_DEAL_MELEE_ABILITY)) != 0;
+        WeaponAttackType const attType = melee ? eventInfo.GetDamageInfo()->GetAttackType() : BASE_ATTACK;
+        float chance = shaman->GetPPMProcChance(shaman->GetBaseAttackTime(attType), float(GetAura()->GetEffect(EFFECT_1)->GetAmount()), GetSpellInfo());
+        if (!melee)
+        {
+            AuraEffect const* lightningBolt = shaman->GetAuraEffect(SPELL_SHAMAN_LIGHTNING_BOLT_MAELSTROM, EFFECT_0);
+            if (!lightningBolt)
+                return;
+            chance *= std::max(0.0f, 100.0f - float(lightningBolt->GetAmount())) / 100.0f;
+        }
 
         if (!roll_chance(chance))
             return;
