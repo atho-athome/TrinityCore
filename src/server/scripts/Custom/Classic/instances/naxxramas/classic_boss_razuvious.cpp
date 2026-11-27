@@ -24,6 +24,7 @@
 #include "Map.h"
 #include "MotionMaster.h"
 #include "ScriptedCreature.h"
+#include "SpellInfo.h"
 #include "TemporarySummon.h"
 #include "classic_naxxramas.h"
 #include "classic_script_text.h"
@@ -50,6 +51,11 @@ enum ClassicNaxxRazuviousData : uint32
     SPELL_RAZ_UNBALANCING_STRIKE = 26613,
     SPELL_RAZ_DISRUPTING_SHOUT   = 29107,
     SPELL_RAZ_HOPELESS           = 29125,
+
+    // Death Knight Understudy: Taunt 29060 and Shield Wall 29061 sit in creature_template_spell and reach the
+    // possess bar of a mind controlling priest. Mind Exhaustion makes the understudy immune to charm effects
+    // (aura 77 MECHANIC_IMMUNITY, MiscValue 1 = MECHANIC_CHARM) for 60s after any control ends.
+    SPELL_RAZ_MIND_EXHAUSTION    = 29051,
 
     NPC_RAZ_DK_UNDERSTUDY        = 16803,
     NPC_RAZ_COMBAT_DUMMY         = 16211
@@ -102,6 +108,16 @@ struct classic_deathknight_understudy_ai : public ScriptedAI
         me->CallForHelp(30.0f);
     }
 
+    // VMaNGOS Aura::HandleModPossess (core, not the script): an understudy casts Mind Exhaustion on itself when a
+    // possess ends. TC hands the restored AI OnCharmed(true) with the charm already gone and LastCharmerGUID still set.
+    void OnCharmed(bool isNew) override
+    {
+        if (isNew && !me->IsCharmed() && !me->LastCharmerGUID.IsEmpty() && me->IsAlive())
+            DoCastSelf(SPELL_RAZ_MIND_EXHAUSTION, true);
+
+        ScriptedAI::OnCharmed(isNew);
+    }
+
     void UpdateAI(uint32 diff) override
     {
         if (runAttack)
@@ -130,10 +146,12 @@ struct classic_boss_razuvious : public ScriptedAI
 
     EventMap rpEvents;
     ObjectGuid rpBuddy;
+    bool shoutEmotePending = false;
 
     void Reset() override
     {
         events.Reset();
+        shoutEmotePending = false;
     }
 
     // VMaNGOS spawns the understudies from the AI constructor
@@ -212,6 +230,17 @@ struct classic_boss_razuvious : public ScriptedAI
         DoCastSelf(SPELL_RAZ_HOPELESS, true);
         if (m_pInstance)
             m_pInstance->SetData(TYPE_RAZUVIOUS, DONE);
+    }
+
+    // Classic (1.11/1.12) encounter notes: Razuvious emotes the shout only when someone is struck. VMaNGOS emotes on
+    // every cast.
+    void SpellHitTarget(WorldObject* target, SpellInfo const* spellInfo) override
+    {
+        if (spellInfo->Id != SPELL_RAZ_DISRUPTING_SHOUT || !shoutEmotePending || !target)
+            return;
+
+        shoutEmotePending = false;
+        ClassicScriptText(EMOTE_RAZ_SHOUT, me);
     }
 
     void JustEngagedWith(Unit* /*who*/) override
@@ -335,8 +364,12 @@ struct classic_boss_razuvious : public ScriptedAI
                     events.Repeat(30s);
                     break;
                 case EVENT_RAZ_DISRUPTING_SHOUT:
-                    DoCastVictim(SPELL_RAZ_DISRUPTING_SHOUT);
-                    ClassicScriptText(EMOTE_RAZ_SHOUT, me);
+                    // 45 yd area around the caster (client: TargetA 22 / TargetB 15, radius index 11). The emote
+                    // comes from SpellHitTarget, only when the shout struck someone; the instant cast hits inside
+                    // DoCastAOE, so the flag is armed before it.
+                    shoutEmotePending = true;
+                    DoCastAOE(SPELL_RAZ_DISRUPTING_SHOUT);
+                    shoutEmotePending = false;
                     events.Repeat(25s);
                     break;
                 case EVENT_RAZ_COMMAND:

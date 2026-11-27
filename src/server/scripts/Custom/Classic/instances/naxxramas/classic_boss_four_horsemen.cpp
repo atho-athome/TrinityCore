@@ -44,6 +44,13 @@ enum ClassicNaxxFourHorsemenData : uint32
     SPELL_4HM_MARK               = 28836,
     SPELL_4HM_SUMMON_PLAYER      = 25104,
 
+    // Classic (1.11/1.12) encounter: marks every 12s after the first at 20s; after 100 marks (20 minutes) the
+    // horsemen cast their marks without a cooldown. The enrage is not in VMaNGOS; the client marks have no cooldown
+    // of their own, so the script interval is what gets shortened.
+    MARK_COUNT_ENRAGE            = 100,
+    MARK_INTERVAL_MS             = 12000,
+    MARK_INTERVAL_ENRAGE_MS      = 1000,
+
     // Lady Blaumeux
     SAY_BLAU_AGGRO           = 13010,
     SAY_BLAU_TAUNT1          = 13014,
@@ -131,6 +138,7 @@ struct classic_boss_four_horsemen_shared : public ScriptedAI
     bool m_bShieldWall1 = true;
     bool m_bShieldWall2 = true;
     uint32 m_uiMarkTimer = 20000;
+    uint32 m_uiMarkCount = 0;
     uint32 m_uiShieldWallTimer = 0;
     uint32 const m_uiMarkId;
     uint32 const m_uiGhostId;
@@ -248,6 +256,7 @@ struct classic_boss_four_horsemen_shared : public ScriptedAI
         m_bShieldWall2 = true;
         m_uiShieldWallTimer = 0;
         m_uiMarkTimer = 20000;
+        m_uiMarkCount = 0;
         killSayCooldown = 0;
 
         if (m_bIsSpirit)
@@ -334,14 +343,19 @@ struct classic_boss_four_horsemen_shared : public ScriptedAI
 
     void SpellHitTarget(WorldObject* target, SpellInfo const* spellInfo) override
     {
-        // TODO: find if hitten by mark target are the only ones to drop 50% aggro
         if (spellInfo->Id == m_uiMarkId && target)
         {
             Unit* pTarget = target->ToUnit();
             if (!pTarget)
                 return;
 
-            Aura* holder = pTarget->GetAura(m_uiMarkId);
+            // Classic encounter: every mark hit halves the struck player's threat on this horseman. VMaNGOS halved
+            // the whole threat list on each cast (its TODO asked whether only marked targets should drop).
+            if (me->GetThreatManager().IsThreatenedBy(pTarget))
+                me->GetThreatManager().ModifyThreatByPercent(pTarget, -50);
+
+            // own mark only: a spirit's mark is a separate aura from the dead horseman's (other caster)
+            Aura* holder = pTarget->GetAura(m_uiMarkId, me->GetGUID());
             if (!holder || holder->GetStackAmount() <= 1)
                 return;
 
@@ -408,13 +422,8 @@ struct classic_boss_four_horsemen_shared : public ScriptedAI
         {
             if (DoCastSelf(m_uiMarkId) == SPELL_CAST_OK)
             {
-                m_uiMarkTimer = 12000;
-                //todo: this behavior should get some more confirmation
-                for (ThreatReference* ref : me->GetThreatManager().GetModifiableThreatList())
-                {
-                    if (ref->GetThreat())
-                        ref->ModifyThreatByPercent(-50);
-                }
+                ++m_uiMarkCount;
+                m_uiMarkTimer = m_uiMarkCount >= MARK_COUNT_ENRAGE ? MARK_INTERVAL_ENRAGE_MS : MARK_INTERVAL_MS;
             }
         }
         else
@@ -433,7 +442,10 @@ struct classic_boss_lady_blaumeux : public classic_boss_four_horsemen_shared
         {
             if (Creature* pC = GetHorseman(NPC_BLAUMEUX))
                 if (classic_boss_four_horsemen_shared* ai = dynamic_cast<classic_boss_four_horsemen_shared*>(pC->AI()))
+                {
                     m_uiMarkTimer = ai->m_uiMarkTimer;
+                    m_uiMarkCount = ai->m_uiMarkCount;
+                }
         }
     }
 
@@ -532,7 +544,10 @@ struct classic_boss_highlord_mograine : public classic_boss_four_horsemen_shared
         {
             if (Creature* pC = GetHorseman(NPC_MOGRAINE))
                 if (classic_boss_four_horsemen_shared* ai = dynamic_cast<classic_boss_four_horsemen_shared*>(pC->AI()))
+                {
                     m_uiMarkTimer = ai->m_uiMarkTimer;
+                    m_uiMarkCount = ai->m_uiMarkCount;
+                }
         }
 
         if (m_bIsSpirit)
@@ -624,7 +639,10 @@ struct classic_boss_thane_korthazz : public classic_boss_four_horsemen_shared
         {
             if (Creature* pC = GetHorseman(NPC_THANE))
                 if (classic_boss_four_horsemen_shared* ai = dynamic_cast<classic_boss_four_horsemen_shared*>(pC->AI()))
+                {
                     m_uiMarkTimer = ai->m_uiMarkTimer;
+                    m_uiMarkCount = ai->m_uiMarkCount;
+                }
         }
     }
 
@@ -716,7 +734,10 @@ struct classic_boss_sir_zeliek : public classic_boss_four_horsemen_shared
         {
             if (Creature* pC = GetHorseman(NPC_ZELIEK))
                 if (classic_boss_four_horsemen_shared* ai = dynamic_cast<classic_boss_four_horsemen_shared*>(pC->AI()))
+                {
                     m_uiMarkTimer = ai->m_uiMarkTimer;
+                    m_uiMarkCount = ai->m_uiMarkCount;
+                }
         }
     }
 
