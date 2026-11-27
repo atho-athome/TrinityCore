@@ -746,9 +746,8 @@ void WorldSession::LogoutPlayer(bool save)
         //! Call script hook before deletion
         sScriptMgr->OnPlayerLogout(_player);
 
-        // Battle.net friends see us go offline (Classic only, like OnLogin)
-        if (ClassicOpcodes::IsClassicClient())
-            BattlenetPresence::OnLogout(this);
+        // Battle.net friends see us go offline
+        BattlenetPresence::OnLogout(this);
 
         TC_METRIC_EVENT("player_events", "Logout", _player->GetName());
 

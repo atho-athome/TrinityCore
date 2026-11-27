@@ -1938,9 +1938,8 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
     sScriptMgr->OnPlayerLogin(pCurrChar, firstLogin);
 
     // Battle.net presence: the client takes the account's BattleTag from it (Social window, Battle.net friends); online friends are told
-    // (Classic only: the retail client gets no Battle.net presence from the world server, as upstream)
-    if (ClassicOpcodes::IsClassicClient())
-        BattlenetPresence::OnLogin(this);
+    // (the retail client gets none, as upstream; OnLogin only updates the launcher presence for it)
+    BattlenetPresence::OnLogin(this);
 
     // Battle.net account with an authenticator (support site account page): "account secured", +4 backpack slots and no
     // "attach an Authenticator" prompts. Removing it takes the slots away again (items in them are mailed).

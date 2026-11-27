@@ -20,6 +20,7 @@
 #include "BattlenetRpcErrorCodes.h"
 #include "CharacterCache.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
@@ -981,6 +982,13 @@ void BattlenetPresence::OnLogin(WorldSession* session)
     if (!player)
         return;
 
+    // the retail client gets no Battle.net presence from the world server (upstream); the launcher still sees us online
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        WriteLauncherPresence(session, player);
+        return;
+    }
+
     // An account without a BattleTag has no name in its friends' lists (Whisper opened "Tell :" with no target, the Social window
     // showed a bare "#"). Until the player picks one with .battletag, it takes the first name of the character it enters the world
     // with. Bots are left alone.
@@ -1053,13 +1061,16 @@ BattlenetPresence::BattleTagResult BattlenetPresence::SetBattleTag(WorldSession*
 void BattlenetPresence::OnLogout(WorldSession* session)
 {
     uint32 const accountId = session->GetBattlenetAccountId();
-    AccountInfo account = GetAccount(accountId).value_or(AccountInfo{ accountId, "" });
-    uint64 const now = NowUs();
-    NotifyFriends(accountId, [&](bgs::protocol::presence::v2::PresenceStateUpdatedNotification& notification)
+    if (ClassicOpcodes::IsClassicClient())
     {
-        FillAccountState(notification.add_states(), account, nullptr, false, now);
-        FillGameAccountState(notification.add_states(), account, session, nullptr, now);
-    });
+        AccountInfo account = GetAccount(accountId).value_or(AccountInfo{ accountId, "" });
+        uint64 const now = NowUs();
+        NotifyFriends(accountId, [&](bgs::protocol::presence::v2::PresenceStateUpdatedNotification& notification)
+        {
+            FillAccountState(notification.add_states(), account, nullptr, false, now);
+            FillGameAccountState(notification.add_states(), account, session, nullptr, now);
+        });
+    }
 
     if (accountId && !session->IsBot())
         LoginDatabase.PExecute("DELETE FROM battlenet_presence WHERE account_id = {} AND realm_id = {}", accountId, sRealmList->GetCurrentRealmId().Realm);
