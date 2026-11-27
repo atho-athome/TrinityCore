@@ -487,8 +487,33 @@ struct classic_go_fire_of_akumai : public GameObjectAI
     }
 };
 
+/*######
+## go_blackfathom_blessing: Altar of the Deeps (103016), Shrine of Gelihast (103015)
+######*/
+
+// Both buttons give Blessing of Blackfathom (8733) through their linked trap 94039. VMaNGOS (and 3.3.5 TC) fire a
+// button's linked trap in GameObject::Use; this core only toggles the button, so the blessing never landed.
+// Forever hotfix 2026-11-25: "the Altar of the Deeps can be used again after 3 seconds and properly gives the
+// Blessing of Blackfathom" (the 3 s are the template autoClose, sql/custom/world 2026_11_27_17). Only the Forever
+// world DB assigns this script.
+struct classic_go_blackfathom_blessing : public GameObjectAI
+{
+    classic_go_blackfathom_blessing(GameObject* go) : GameObjectAI(go) { }
+
+    bool OnGossipHello(Player* player) override
+    {
+        if (me->getLootState() != GO_READY)     // still pressed (autoClose not over yet)
+            return true;
+
+        me->UseDoorOrButton(0, false, player);
+        me->TriggeringLinkedGameObject(me->GetGOInfo()->button.linkedTrap, player);
+        return true;
+    }
+};
+
 void AddSC_classic_instance_blackfathom_deeps()
 {
     new classic_instance_blackfathom_deeps();
     RegisterGameObjectAI(classic_go_fire_of_akumai);
+    RegisterGameObjectAI(classic_go_blackfathom_blessing);
 }

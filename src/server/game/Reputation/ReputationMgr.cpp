@@ -27,6 +27,7 @@
 #include "ProgressionRules.h"
 #include "ReputationPackets.h"
 #include "Ruleset.h"
+#include "SpellDataRules.h"
 #include "ScriptMgr.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -678,6 +679,8 @@ bool ReputationMgr::SetOneFactionReputation(FactionEntry const* factionEntry, in
 
         _player->UpdateCriteria(CriteriaType::TotalFactionsEncountered, factionEntry->ID);
         _player->UpdateCriteria(CriteriaType::ReputationGained,         factionEntry->ID);
+        if (sRuleset.SpellData().ClassicSpellData())    // Classic 1.60 PvP Legacy challenges (CriteriaHandler: ReputationAmountGained)
+            _player->UpdateCriteria(CriteriaType::ReputationAmountGained, factionEntry->ID);
         _player->UpdateCriteria(CriteriaType::TotalExaltedFactions,     factionEntry->ID);
         _player->UpdateCriteria(CriteriaType::TotalReveredFactions,     factionEntry->ID);
         _player->UpdateCriteria(CriteriaType::TotalHonoredFactions,     factionEntry->ID);

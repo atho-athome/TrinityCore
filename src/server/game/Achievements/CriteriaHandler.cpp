@@ -44,9 +44,11 @@
 #include "RBAC.h"
 #include "RealmList.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "Scenario.h"
 #include "ScriptMgr.h"
 #include "SpellAuras.h"
+#include "SpellDataRules.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "World.h"
@@ -715,6 +717,19 @@ void CriteriaHandler::UpdateCriteria(Criteria const* criteria, uint64 miscValue1
                 SetCriteriaProgress(criteria, reputation, referencePlayer);
             break;
         }
+        case CriteriaType::ReputationAmountGained:
+        {
+            // Classic 1.60: the PvP Legacy challenges (Masters of Alterac Valley, Arathi Basin, Warsong Gulch, Darkspear Isles 62046-62049,
+            // hardcore 64026-64029) ask for 42000 of this type with the battleground factions, Exalted counted from Neutral. The retail type
+            // is NYI, so they never completed (Forever hotfix 2026-11-25: "PvP Legacy achievements give credit after reaching Exalted").
+            // These factions start at Neutral 0, so the standing is the amount gained; it also credits characters that were Exalted already.
+            if (!sRuleset.SpellData().ClassicSpellData())
+                break;
+            int32 reputation = referencePlayer->GetReputationMgr().GetReputation(sFactionStore.LookupEntry(criteria->Entry->Asset.FactionID));
+            if (reputation > 0)
+                SetCriteriaProgress(criteria, reputation, referencePlayer);
+            break;
+        }
         case CriteriaType::TotalExaltedFactions:
             SetCriteriaProgress(criteria, referencePlayer->GetReputationMgr().GetExaltedFactionCount(), referencePlayer);
             break;
@@ -1264,6 +1279,7 @@ bool CriteriaHandler::IsCompletedCriteria(Criteria const* criteria, uint64 requi
         case CriteriaType::ReachRenownLevel:
         case CriteriaType::BankTabPurchased:
         case CriteriaType::LearnTaxiNode:
+        case CriteriaType::ReputationAmountGained:  // Classic 1.60 only (UpdateCriteria sets no progress in retail)
             return progress->Counter >= requiredAmount;
         case CriteriaType::EarnAchievement:
         case CriteriaType::CompleteQuest:
@@ -1598,6 +1614,7 @@ bool CriteriaHandler::RequirementsSatisfied(Criteria const* criteria, uint64 mis
             break;
         }
         case CriteriaType::ReputationGained:
+        case CriteriaType::ReputationAmountGained:
             if (miscValue1 && miscValue1 != uint32(criteria->Entry->Asset.FactionID))
                 return false;
             break;
@@ -5013,6 +5030,7 @@ std::span<CriteriaType const> CriteriaMgr::GetRetroactivelyUpdateableCriteriaTyp
         CriteriaType::BankSlotsPurchased,
         CriteriaType::ReputationGained,
         CriteriaType::TotalExaltedFactions,
+        CriteriaType::ReputationAmountGained,   // only Classic 1.60 sets progress (see UpdateCriteria)
         //CriteriaType::CompleteQuestsInSort,  /*NYI*/
         CriteriaType::LearnSpellFromSkillLine,
         CriteriaType::MostMoneyOwned,

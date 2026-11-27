@@ -4384,6 +4384,30 @@ void SpellMgr::LoadSpellInfoCorrections()
             spellInfo->AttributesEx3 |= SPELL_ATTR3_ALWAYS_HIT;
             spellInfo->AttributesCu |= SPELL_ATTR0_CU_IGNORE_ARMOR;
         });
+
+        // Forever hotfixes 2026-11-25 (foreverdb.net/article/wow-forever-hotfixes-november-25-2026):
+        // Chained Essence of Eranikus (item 10455): its cloud (1300240, 140 nature every 2 s) carries SPELL_ATTR0_NO_IMMUNITIES in the 71139
+        // client data, so it hit through Divine Shield, Ice Block and immunity auras. "No longer passes through immunities."
+        ApplySpellFix({ 1300240 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->Attributes &= ~SPELL_ATTR0_NO_IMMUNITIES;
+        });
+
+        // Blackhand's Breadth (item 13965): the on-use mark (1318944, +5% crit against the target, shadow, magic defense) rolled the
+        // binary spell resist. "Its effect can no longer be resisted."
+        ApplySpellFix({ 1318944 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->AttributesEx3 |= SPELL_ATTR3_ALWAYS_HIT;
+        });
+
+        // Night Watchman's Torch (item 280612, spell 1309410): "works again while mounted, while casting etc." The client aura text is
+        // "this effect ends when you enter combat", but its aura interrupt flags also have Action (any cast, a mount cast too), and the
+        // spell lacks ALLOW_WHILE_MOUNTED, so it could not be lit on a mount. Keep only the combat (and swimming) interrupts.
+        ApplySpellFix({ 1309410 }, [](SpellInfo* spellInfo)
+        {
+            spellInfo->AuraInterruptFlags &= ~SpellAuraInterruptFlags::Action;
+            spellInfo->Attributes |= SPELL_ATTR0_ALLOW_WHILE_MOUNTED;
+        });
     }
 
     // specific code for cases with no trigger spell provided in field
