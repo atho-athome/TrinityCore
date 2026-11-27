@@ -50,6 +50,7 @@
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
+#include "TemporarySummon.h"
 #include "ThreatManager.h"
 #include "Unit.h"
 #include "World.h"
@@ -2903,9 +2904,32 @@ protected:
     }
 };
 
+// 16598 Will of Shahram, 16601 Fist of Shahram (Blackblade of Shahram 12592): Shahram 10718 is summoned by 16602 with SummonProperties
+// 5121 (Control 1, no title), so the core makes a plain TempSummon without an owner and TARGET_UNIT_MASTER (27) finds nobody: the
+// buffs went nowhere. The hotfix 2025-11-25 says the haste buff is for the wielder only, so the target is the summoner (the wielder)
+// and nobody else. Bound by spell_script_names in sql/custom/world (Forever only).
+class classic_spell_item_shahram_master_target : public SpellScript
+{
+    void SelectWielder(WorldObject*& target)
+    {
+        if (target)
+            return;
+
+        if (TempSummon const* shahram = GetCaster()->ToTempSummon())
+            if (Unit* wielder = shahram->GetSummonerUnit())
+                if (wielder->IsInWorld() && wielder->IsAlive() && wielder->IsInMap(shahram))
+                    target = wielder;
+    }
+
+    void Register() override
+    {
+        OnObjectTargetSelect += SpellObjectTargetSelectFn(classic_spell_item_shahram_master_target::SelectWielder, EFFECT_0, TARGET_UNIT_MASTER);
+    }
+};
 
 void AddSC_classic_spell_scripts()
 {
+    RegisterSpellScript(classic_spell_item_shahram_master_target);
     RegisterSpellScript(classic_spell_sha_windfury_weapon);
     RegisterSpellScript(classic_spell_proc_chance_from_effect);
     RegisterSpellScript(classic_spell_warr_gore_drinker);

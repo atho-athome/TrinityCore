@@ -17,6 +17,7 @@
 
 #include "SpellInfo.h"
 #include "Battleground.h"
+#include "ClassicLegacyPerks.h"
 #include "Containers.h"
 #include "Corpse.h"
 #include "DB2Stores.h"
@@ -4450,7 +4451,9 @@ Optional<SpellPowerCost> SpellInfo::CalcPowerCost(SpellPowerEntry const* power, 
         return {};
 
     // Classic 1.60 Legacy perk The Quick and the Dead 1225500: helpful spells and abilities cost no resources after being resurrected
-    if (Player const* player = unitCaster->ToPlayer(); player && sRuleset.SpellData().ClassicSpellData() && IsPositive() && player->HasClassicFreeHelpfulSpells())
+    // (hotfix 2025-11-25: Shadowform, Moonkin Form, Travel Form and Trueshot Aura too, which the positivity test does not take)
+    if (Player const* player = unitCaster->ToPlayer(); player && sRuleset.SpellData().ClassicSpellData()
+        && (IsPositive() || ClassicLegacyPerks::IsQuickAndTheDeadExtraFreeSpell(Id)) && player->HasClassicFreeHelpfulSpells())
         return {};
 
     // Spell drain all exist power on cast (Only paladin lay of Hands)

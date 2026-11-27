@@ -26,6 +26,7 @@
 #include "SharedDefines.h"
 #include "SpellMgr.h"
 #include "World.h"
+#include <algorithm>
 #include <cmath>
 
 namespace Trinity::Rules
@@ -276,10 +277,14 @@ namespace Trinity::Rules
         return IsWeaponSkill(skillLine) || skillLine == SKILL_LOCKPICKING || skillLine == SKILL_BEAST_TRAINING;
     }
 
-    // amounts are percent changes of the loss (Classic Legacy talent Reinforce 1225497: -20 per rank = less loss)
+    // Classic 1.60 Legacy talent Reinforce 1225497 ("You take 20% less durability loss when you die") is the only aura 338 in the
+    // 71139 client. Its rank points come from TraitDefinition 141628 (the one TraitNodeEntry 136865 links), curve 97574:
+    // +8/+16/+24/+32/+40 per rank, and positive points are LESS loss (hotfix 2025-11-25: 8/16/24/32/40%). The old unlinked
+    // definition 135523 had -8..-40. Multiplying by the multiplier (1 + points/100) made the talent raise the loss.
     double ForeverProgressionRules::DurabilityLossPct(double percent, float auraMultiplier) const
     {
-        percent *= auraMultiplier;
+        double reduction = double(auraMultiplier) - 1.0;   // points / 100 (only Reinforce carries aura 338)
+        percent *= std::clamp(1.0 - reduction, 0.0, 2.0);
         return percent;
     }
 

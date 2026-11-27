@@ -22,6 +22,24 @@ namespace ClassicLegacyPerks
         }
     }
 
+    // The Quick and the Dead 1225500 (hotfix 2025-11-25): these spells are not "helpful" by the core's positivity test (Shadowform
+    // and Moonkin Form carry a negative damage-taken/threat part, Travel Form and Trueshot Aura a shapeshift/area part) but cost
+    // nothing during the perk too. All ranks of the 71139 client.
+    constexpr bool IsQuickAndTheDeadExtraFreeSpell(uint32_t spellId)
+    {
+        switch (spellId)
+        {
+            case 15473:                                 // Shadowform
+            case 24858:                                 // Moonkin Form
+            case 783:                                   // Travel Form
+            case 19506: case 20905: case 20906:         // Trueshot Aura ranks 1-3
+            case 1299346: case 1299348:                 // Trueshot Aura (Classic 1.60 low level ranks)
+                return true;
+            default:
+                return false;
+        }
+    }
+
     constexpr uint32_t CONQUERING_HERO              = 1225506;  // effect 0: duration percent
     constexpr uint32_t SECOND_CHANCE                = 1225508;
     constexpr uint32_t SECOND_CHANCE_USED           = 1262777;  // death persistent, infinite: the boss buffs already survived a death

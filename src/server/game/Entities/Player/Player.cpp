@@ -4981,7 +4981,7 @@ void Player::DurabilityLoss(Item* item, double percent)
     if (!pMaxDurability)
         return;
 
-    // Classic 1.60: amounts are percent changes of the loss (Reinforce 1225497); retail divides by them (ProgressionRules::DurabilityLossPct)
+    // Classic 1.60: positive amounts are percent less loss (Reinforce 1225497, 8% per rank); retail divides by them (ProgressionRules::DurabilityLossPct)
     percent = sRuleset.Progression().DurabilityLossPct(percent, GetTotalAuraMultiplier(SPELL_AURA_MOD_DURABILITY_LOSS));
 
     uint32 pDurabilityLoss = uint32(pMaxDurability*percent);
