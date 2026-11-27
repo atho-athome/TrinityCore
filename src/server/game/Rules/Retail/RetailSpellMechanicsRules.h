@@ -29,6 +29,7 @@ namespace Trinity::Rules
         bool AutoShotHasWindup() const override;
         bool InFlightAutoRepeatShotLands() const override;
         bool PushbackHasHitLimit() const override;
+        float PushbackReduction(Unit const* caster, float modifiedBase) const override;
         bool GlobalCooldownScalesWithHaste() const override;
         bool CorruptedMindFizzlesHeals() const override;
         bool EnforcesCombatResurrectionLimit() const override;

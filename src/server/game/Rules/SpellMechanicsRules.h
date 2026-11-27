@@ -21,6 +21,7 @@
 #include "Define.h"
 
 class SpellInfo;
+class Unit;
 struct SpellPowerCost;
 
 namespace Trinity::Rules
@@ -43,6 +44,10 @@ namespace Trinity::Rules
         virtual bool InFlightAutoRepeatShotLands() const = 0;
         /// true: only the first two damaging hits push back a cast or channel; false: every hit does
         virtual bool PushbackHasHitLimit() const = 0;
+        /// percent by which a damaging hit's pushback of a cast (Spell::Delayed) or channel (Spell::DelayedChannel) shrinks; 100 or more:
+        /// no pushback. modifiedBase is 100 after the caster's SpellModOp::ResistPushback mods were applied to it; the caster's
+        /// SPELL_AURA_REDUCE_PUSHBACK auras are added here. May roll random numbers.
+        virtual float PushbackReduction(Unit const* caster, float modifiedBase) const = 0;
         /// true: spell haste and SPELL_AURA_MOD_GLOBAL_COOLDOWN_BY_HASTE_REGEN shorten the global cooldown
         virtual bool GlobalCooldownScalesWithHaste() const = 0;
         /// true: SPELL_AURA_OVERRIDE_CLASS_SCRIPTS misc value 4327 (Loatheb's Corrupted Mind) makes the caster's healing spells fizzle

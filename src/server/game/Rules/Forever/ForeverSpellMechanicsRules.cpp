@@ -18,6 +18,8 @@
 #include "ForeverSpellMechanicsRules.h"
 #include "Random.h"
 #include "SharedDefines.h"
+#include "SpellAuraDefines.h"
+#include "SpellAuraEffects.h"
 #include "SpellInfo.h"
 #include "Unit.h"
 #include "Util.h"
@@ -41,6 +43,35 @@ namespace Trinity::Rules
         // Classic 1.60 (vanilla, wowsims/forever): every damaging hit pushes the cast back 500 ms, with no cap on the number of hits (the
         // two-hit cap is a Wrath rule); the cast never goes back past its full cast time
         return false;
+    }
+
+    float ForeverSpellMechanicsRules::PushbackReduction(Unit const* caster, float modifiedBase) const
+    {
+        // Classic 1.60 (vanilla, as VMaNGOS/CMaNGOS Spell::Delayed and Spell::DelayedChannel): SpellModOp::ResistPushback and
+        // SPELL_AURA_REDUCE_PUSHBACK are a chance that the hit costs no cast time at all, otherwise the full pushback applies. The
+        // 71139 deDE tooltips say so for every talent with the mod (Brennende Seele, Verbesserte Kanalisierung, Zwielichtfokus,
+        // Heilfokus, Naturfokus, Teufelskonzentration, Intensität, Spiritueller Fokus, Auge des Sturmes, Mond und Sterne: "Chance
+        // von $s%, keine Zauberzeit ... zu verlieren", for channels too) and for Aura der Konzentration ("Chance ... ignorieren").
+        // Only Erdschild says "... durch erlittenen Schaden um $s2% verringert": it stays a reduction of the delay. Eisige Adern also
+        // says "verringert", but at 100 % a chance and a reduction are the same.
+        auto isReduction = [](AuraEffect const* aurEff)
+        {
+            switch (aurEff->GetId())
+            {
+                case 974:                                   // Earth Shield
+                case 408514:                                // Earth Shield (rune)
+                    return true;
+                default:
+                    return false;
+            }
+        };
+
+        float chance = modifiedBase - 100.0f + caster->GetTotalAuraModifier(SPELL_AURA_REDUCE_PUSHBACK,
+            [&](AuraEffect const* aurEff) { return !isReduction(aurEff); });
+        if (chance > 0.0f && roll_chance(chance))
+            return 100.0f;
+
+        return caster->GetTotalAuraModifier(SPELL_AURA_REDUCE_PUSHBACK, isReduction);
     }
 
     bool ForeverSpellMechanicsRules::GlobalCooldownScalesWithHaste() const

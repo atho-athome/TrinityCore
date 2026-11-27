@@ -8490,7 +8490,8 @@ void Spell::Delayed() // only called in DealDamage()
     float delayReduce = 100.0f;                             // must be initialized to 100 for percent modifiers
     if (Player* player = unitCaster->GetSpellModOwner())
         player->ApplySpellMod(m_spellInfo, SpellModOp::ResistPushback, delayReduce, this);
-    delayReduce += unitCaster->GetTotalAuraModifier(SPELL_AURA_REDUCE_PUSHBACK) - 100.0f;
+    // SpellMechanicsRules::PushbackReduction (Classic 1.60: the mods and most auras are a chance to lose no time at all)
+    delayReduce = sRuleset.SpellMechanics().PushbackReduction(unitCaster, delayReduce);
     if (delayReduce >= 100)
         return;
 
@@ -8533,7 +8534,8 @@ void Spell::DelayedChannel()
     float delayReduce = 100.0f;                                 // must be initialized to 100 for percent modifiers
     if (Player* player = unitCaster->GetSpellModOwner())
         player->ApplySpellMod(m_spellInfo, SpellModOp::ResistPushback, delayReduce, this);
-    delayReduce += unitCaster->GetTotalAuraModifier(SPELL_AURA_REDUCE_PUSHBACK) - 100.0f;
+    // SpellMechanicsRules::PushbackReduction (Classic 1.60: the mods and most auras are a chance to lose no time at all)
+    delayReduce = sRuleset.SpellMechanics().PushbackReduction(unitCaster, delayReduce);
     if (delayReduce >= 100)
         return;
 

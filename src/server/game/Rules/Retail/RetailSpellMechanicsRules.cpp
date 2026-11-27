@@ -17,7 +17,9 @@
 
 #include "RetailSpellMechanicsRules.h"
 #include "Random.h"
+#include "SpellAuraDefines.h"
 #include "SpellInfo.h"
+#include "Unit.h"
 #include <cmath>
 
 namespace Trinity::Rules
@@ -35,6 +37,12 @@ namespace Trinity::Rules
     bool RetailSpellMechanicsRules::PushbackHasHitLimit() const
     {
         return true;                                        // Spells may only be delayed twice
+    }
+
+    float RetailSpellMechanicsRules::PushbackReduction(Unit const* caster, float modifiedBase) const
+    {
+        // a fixed reduction: the mods and auras add up and take that percent off the delay
+        return modifiedBase + (caster->GetTotalAuraModifier(SPELL_AURA_REDUCE_PUSHBACK) - 100.0f);
     }
 
     bool RetailSpellMechanicsRules::GlobalCooldownScalesWithHaste() const
