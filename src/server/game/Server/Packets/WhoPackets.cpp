@@ -16,6 +16,7 @@
  */
 
 #include "WhoPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::Who
@@ -51,7 +52,8 @@ ByteBuffer& operator>>(ByteBuffer& data, WhoRequestServerInfo& serverInfo)
     data >> serverInfo.FactionGroup;
     data >> serverInfo.Locale;
     data >> serverInfo.RequesterVirtualRealmAddress;
-    data.read_skip(5 * sizeof(uint32) + sizeof(uint8));
+    if (ClassicOpcodes::IsClassicClient())
+        data.read_skip(5 * sizeof(uint32) + sizeof(uint8));
 
     return data;
 }
@@ -99,8 +101,58 @@ static void ReadWhoRequest(ByteBuffer& data, WhoRequest& request, Array<int32, 6
         data >> *request.ServerInfo;
 }
 
+// Retail (upstream) layout: up to 4 words, areas (4 bit count, up to 10) before the request
+static constexpr std::size_t RetailMaxWhoWords = 4;
+static constexpr std::size_t RetailMaxWhoAreas = 10;
+
+static void ReadWhoRequestRetail(ByteBuffer& data, WhoRequest& request)
+{
+    data >> request.MinLevel;
+    data >> request.MaxLevel;
+    for (int32& rawValue : request.RaceFilter.RawValue)
+        data >> rawValue;
+    data >> request.ClassFilter;
+    data >> SizedString::BitsSize<6>(request.Name);
+    data >> SizedString::BitsSize<9>(request.VirtualRealmName);
+    data >> SizedString::BitsSize<7>(request.Guild);
+    data >> SizedString::BitsSize<9>(request.GuildVirtualRealmName);
+    data >> BitsSize<3>(request.Words);
+    if (request.Words.size() > RetailMaxWhoWords)
+        OnInvalidArraySize(request.Words.size(), RetailMaxWhoWords);
+    data >> Bits<1>(request.ShowEnemies);
+    data >> Bits<1>(request.ShowArenaPlayers);
+    data >> Bits<1>(request.ExactName);
+    data >> OptionalInit(request.ServerInfo);
+
+    data >> SizedString::Data(request.Name);
+    data >> SizedString::Data(request.VirtualRealmName);
+    data >> SizedString::Data(request.Guild);
+    data >> SizedString::Data(request.GuildVirtualRealmName);
+
+    for (size_t i = 0; i < request.Words.size(); ++i)
+        data >> request.Words[i];
+
+    if (request.ServerInfo)
+        data >> *request.ServerInfo;
+}
+
 void WhoRequestPkt::Read()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket >> BitsSize<4>(Areas);
+        if (Areas.size() > RetailMaxWhoAreas)
+            OnInvalidArraySize(Areas.size(), RetailMaxWhoAreas);
+        _worldPacket >> Bits<1>(IsAddon);
+        ReadWhoRequestRetail(_worldPacket, Request);
+        _worldPacket >> Token;
+        _worldPacket >> Origin;
+
+        for (size_t i = 0; i < Areas.size(); ++i)
+            _worldPacket >> Areas[i];
+        return;
+    }
+
     ReadWhoRequest(_worldPacket, Request, Areas);
     _worldPacket >> Token;
     _worldPacket >> Origin;
@@ -115,6 +167,17 @@ ByteBuffer& operator<<(ByteBuffer& data, WhoEntry const& entry)
     data << entry.GuildGUID;
     data << uint32(entry.GuildVirtualRealmAddress);
     data << int32(entry.AreaID);
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        data << SizedString::BitsSize<7>(entry.GuildName);
+        data << Bits<1>(entry.IsGM);
+        data.FlushBits();
+
+        data << SizedString::Data(entry.GuildName);
+
+        return data;
+    }
+
     data << int32(0);
     data << int32(0);
     for (uint8 i = 0; i < 4; ++i)
@@ -133,7 +196,13 @@ ByteBuffer& operator<<(ByteBuffer& data, WhoEntry const& entry)
 
 ByteBuffer& operator<<(ByteBuffer& data, WhoResponse const& response)
 {
-    data << Size<uint32>(response.Entries);     // Classic 1.60: uint32 count
+    if (ClassicOpcodes::IsClassicClient())
+        data << Size<uint32>(response.Entries);     // Classic 1.60: uint32 count
+    else
+    {
+        data << BitsSize<6>(response.Entries);
+        data.FlushBits();
+    }
 
     for (WhoEntry const& whoEntry : response.Entries)
         data << whoEntry;

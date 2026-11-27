@@ -25,6 +25,7 @@
 #include "BattlenetPackets.h"
 #include "CharacterPackets.h"
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "ClientConfigPackets.h"
 #include "CombatLogWatch.h"
 #include "Containers.h"
@@ -745,8 +746,9 @@ void WorldSession::LogoutPlayer(bool save)
         //! Call script hook before deletion
         sScriptMgr->OnPlayerLogout(_player);
 
-        // Battle.net friends see us go offline
-        BattlenetPresence::OnLogout(this);
+        // Battle.net friends see us go offline (Classic only, like OnLogin)
+        if (ClassicOpcodes::IsClassicClient())
+            BattlenetPresence::OnLogout(this);
 
         TC_METRIC_EVENT("player_events", "Logout", _player->GetName());
 
@@ -1306,7 +1308,7 @@ void WorldSession::HandleUnregisterAllAddonPrefixesOpcode(WorldPackets::Chat::Ch
 void WorldSession::HandleAddonRegisteredPrefixesOpcode(WorldPackets::Chat::ChatRegisterAddonPrefixes& packet)
 {
     // This is always sent after CMSG_CHAT_UNREGISTER_ALL_ADDON_PREFIXES
-    bool const announceCombatNameplates = GetClientBuild() >= 70532 && GetPlayer() &&
+    bool const announceCombatNameplates = ClassicOpcodes::IsClassicClient() && GetClientBuild() >= 70532 && GetPlayer() &&
         !advstd::ranges::contains(_registeredAddonPrefixes, Player::CombatNameplatePrefix) &&
         advstd::ranges::contains(packet.Prefixes, Player::CombatNameplatePrefix);
     _registeredAddonPrefixes.insert(_registeredAddonPrefixes.end(), packet.Prefixes.begin(), packet.Prefixes.end());
@@ -1572,11 +1574,13 @@ void WorldSession::InitializeSessionCallback(LoginDatabaseQueryHolder const& hol
 
     WorldPackets::Battlenet::ConnectionStatus bnetConnected;
     bnetConnected.State = 1;
-    bnetConnected.SuppressNotification = false;     // Classic 1.60: as the official server (0x40), the client then uses its Battle.net friends
+    if (ClassicOpcodes::IsClassicClient())
+        bnetConnected.SuppressNotification = false; // Classic 1.60: as the official server (0x40), the client then uses its Battle.net friends
     SendPacket(bnetConnected.Write());
 
     // Classic 1.60: the official server then sends, unasked (token 0, object 0), the friends v2 and block list Subscribe results; only
     // after these does the client ask for its friends and invitations (sniff 70235: method 0x40000001, block list data 0A 00 = empty list)
+    if (ClassicOpcodes::IsClassicClient())
     {
         WorldPackets::Battlenet::Response friendsSubscribed;
         friendsSubscribed.BnetStatus = ERROR_OK;

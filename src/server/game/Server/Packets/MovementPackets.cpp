@@ -16,6 +16,7 @@
  */
 
 #include "MovementPackets.h"
+#include "ClassicOpcodes.h"
 #include "MoveSpline.h"
 #include "MoveSplineFlag.h"
 #include "MovementTypedefs.h"
@@ -625,9 +626,10 @@ void MonsterMove::InitializeSplineData(::Movement::MoveSpline const& moveSpline)
     // The Classic client divides by the length of every segment of the path it rebuilds (start, points, end) and crashes on a
     // zero one (FLT_DIVIDE_BY_ZERO, seen at Thorium Point: two intermediate points of a compressed path quantized onto the same
     // quarter-yard node). Points that would sit closer than MinClientSegment to the previous node are left out of the packet;
-    // the last point is always kept.
+    // the last point is always kept. The retail client gets every point, as upstream sends them.
     constexpr float MinClientSegment = 0.1f;
-    auto const tooClose = [](G3D::Vector3 const& a, G3D::Vector3 const& b) { return (a - b).squaredLength() < MinClientSegment * MinClientSegment; };
+    bool const classic = ClassicOpcodes::IsClassicClient();
+    auto const tooClose = [classic](G3D::Vector3 const& a, G3D::Vector3 const& b) { return classic && (a - b).squaredLength() < MinClientSegment * MinClientSegment; };
 
     if (splineFlags.UncompressedPath)
     {

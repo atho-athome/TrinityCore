@@ -16,6 +16,7 @@
  */
 
 #include "MiscPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 #include "Player.h"
 #include "Weather.h"
@@ -326,7 +327,10 @@ void ResurrectResponse::Read()
 
 WorldPacket const* Weather::Write()
 {
-    _worldPacket << uint32(GetClientWeatherId(WeatherID));
+    if (ClassicOpcodes::IsClassicClient())
+        _worldPacket << uint32(GetClientWeatherId(WeatherID));  // Classic 1.60: the legacy weather rows draw nothing
+    else
+        _worldPacket << uint32(WeatherID);
     _worldPacket << float(Intensity);
     _worldPacket << Bits<1>(Abrupt);
     _worldPacket.FlushBits();

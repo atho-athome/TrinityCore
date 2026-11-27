@@ -22,6 +22,7 @@
 #include "StringFormatFwd.h"
 #include <array>
 #include <memory>
+#include <optional>
 
 enum ConnectionType : int8
 {
@@ -2692,6 +2693,7 @@ private:
 
     std::array<std::unique_ptr<ClientOpcodeHandler>, NUM_CMSG_OPCODES> _internalTableClient;
     std::array<std::unique_ptr<ServerOpcodeHandler>, NUM_SMSG_OPCODES> _internalTableServer;
+    std::optional<bool> _initializedForClassicClient; // protocol the table was built for, unset before the first Initialize()
 
     friend fmt::formatter<FormattedOpcodeName<OpcodeClient>, char, void>;
     friend fmt::formatter<FormattedOpcodeName<OpcodeServer>, char, void>;

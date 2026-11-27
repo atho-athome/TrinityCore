@@ -23,6 +23,7 @@
 #include "LFGMgr.h"
 #include "LFGPackets.h"
 #include "Log.h"
+#include "ClassicOpcodes.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -147,6 +148,7 @@ void WorldSession::SendLfgPlayerLockInfo()
 
     // Classic 1.60 has no Dungeon Finder: send the lists empty. Once the Forever LFGDungeons rows got their TypeID (calendar
     // hotfix 2026_10_01_01) the retail-format dungeon/lock entries crashed the client's LFG code at login.
+    if (ClassicOpcodes::IsClassicClient())
     {
         WorldPackets::LFG::LfgPlayerInfo emptyInfo;
         SendPacket(emptyInfo.Write());
@@ -219,6 +221,7 @@ void WorldSession::SendLfgPartyLockInfo()
         return;
 
     // Classic 1.60 has no Dungeon Finder: no lock entries (see SendLfgPlayerLockInfo)
+    if (ClassicOpcodes::IsClassicClient())
     {
         WorldPackets::LFG::LfgPartyInfo emptyInfo;
         SendPacket(emptyInfo.Write());

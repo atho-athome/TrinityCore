@@ -21,6 +21,7 @@
 #include "ChannelMgr.h"
 #include "Chat.h"
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "CreatureAI.h"
 #include "DB2Stores.h"
@@ -36,8 +37,10 @@
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
+#include "SpellDataRules.h"
 #include "Util.h"
 #include "World.h"
 #include <algorithm>
@@ -303,8 +306,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             else
             {
                 // the unit menu hands over "Name " (name + empty surname): trim it, or the lookup says "No player named"
-                while (!target.empty() && (target.back() == ' ' || target.back() == '\t'))
-                    target.pop_back();
+                if (ClassicOpcodes::IsClassicClient())
+                    while (!target.empty() && (target.back() == ' ' || target.back() == '\t'))
+                        target.pop_back();
                 ExtendedPlayerName extName = ExtractExtendedPlayerName(target);
 
                 if (!normalizePlayerName(extName.Name))
@@ -568,7 +572,8 @@ void WorldSession::HandleChatAddonMessage(ChatMsg type, std::string prefix, std:
 
     sender->UpdateSpeakTime(Player::ChatFloodThrottle::ADDON);
 
-    if (prefix == Player::CombatNameplatePrefix)
+    // Classic client only (retail: upstream, the prefix is an ordinary addon message)
+    if (ClassicOpcodes::IsClassicClient() && prefix == Player::CombatNameplatePrefix)
     {
         // This protocol is local to the sender, including when a grouped
         // Classic client uses its group distribution instead of a self whisper.
@@ -828,8 +833,9 @@ void WorldSession::HandleTextEmoteOpcode(WorldPackets::Chat::CTextEmote& packet)
     switch (emote)
     {
         case EMOTE_STATE_SIT:
-            // the sit emote sits the player down (the client may send it without a stand state change, see UpdateCampfireRest)
-            if (_player->GetStandState() == UNIT_STAND_STATE_STAND && !_player->IsMounted() && !_player->IsInCombat())
+            // the sit emote sits the player down (the client may send it without a stand state change, see UpdateCampfireRest);
+            // upstream leaves the stand state alone (Classic 1.60 camp rest)
+            if (sRuleset.SpellData().ClassicSpellData() && _player->GetStandState() == UNIT_STAND_STATE_STAND && !_player->IsMounted() && !_player->IsInCombat())
             {
                 _player->SetStandState(UNIT_STAND_STATE_SIT);
                 UpdateCampfireRest(UNIT_STAND_STATE_SIT);

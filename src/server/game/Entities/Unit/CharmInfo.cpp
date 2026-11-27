@@ -16,8 +16,11 @@
  */
 
 #include "CharmInfo.h"
+#include "ClassicOpcodes.h"
 #include "Creature.h"
+#include "CreatureRules.h"
 #include "Map.h"
+#include "Ruleset.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "StringConvert.h"
@@ -44,6 +47,15 @@ void CharmInfo::RestoreState()
 {
     if (Creature* creature = _unit->ToCreature())
         creature->SetReactState(_oldReactState);
+}
+
+bool CharmInfo::HasStayCommand() const
+{
+    // forever: Move To holds the pet at its new spot like Stay; upstream: only Stay
+    if (!sRuleset.Creatures().PetMoveToActsAsStay())
+        return _CommandState == COMMAND_STAY;
+
+    return IsPetStayCommand(_CommandState);
 }
 
 void CharmInfo::InitPetActionBar()
@@ -242,6 +254,9 @@ void CharmInfo::SetPetNumber(uint32 petnumber, bool statwindow)
         _unit->SetPetNumberForClient(_petnumber);
     else
         _unit->SetPetNumberForClient(0);
+
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
 
     // Classic 1.60: official sends UnitData CreatureFamily on every pet that has a PetNumber (hunter pets, 18 of 18 in the
     // 11-18 sniff) and 0 on wild creatures. The client reads it to find the pet's family skill line, where the Beast Training

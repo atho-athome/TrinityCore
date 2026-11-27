@@ -42,6 +42,7 @@
 #include "Chat.h"
 #include "ChatCommand.h"
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "Config.h"
 #include "Containers.h"
 #include "ConversationDataStore.h"
@@ -91,6 +92,7 @@
 #include "QuestMgr.h"
 #include "QuestPools.h"
 #include "RealmList.h"
+#include "Ruleset.h"
 #include "ScenarioMgr.h"
 #include "ScriptMgr.h"
 #include "ScriptReloadMgr.h"
@@ -115,6 +117,7 @@
 #include "WorldStateMgr.h"
 #include "WorldTickStats.h"
 #include <zlib.h>
+#include <fmt/ranges.h>
 #include <filesystem>
 #include <thread>
 
@@ -579,6 +582,11 @@ static void StoreConfigValue(T& oldValue, std::type_identity_t<T> value, ConfigO
         return;
     }
     oldValue = value;
+}
+
+std::vector<World::GameRule> const& World::GetGameRules() const
+{
+    return ClassicOpcodes::IsClassicClient() ? _gameRules : _retailGameRules;
 }
 
 /// Initialize config values
@@ -1324,6 +1332,13 @@ void World::LoadConfigSettings(bool reload)
     // PremadeGroupFinderStyle (93) = 2 is in the list above: the client loads its "Vanilla style" group finder
     // (Blizzard_GroupFinder_VanillaStyle) for it
 
+    // retail client: upstream's rules (the ruleset, and with it the client protocol, is picked after this, see GetGameRules)
+    _retailGameRules =
+    {
+        { .Rule = ::GameRule::TransmogEnabled, .Value = true },
+        { .Rule = ::GameRule::HousingEnabled, .Value = true }
+    };
+
     DeathRecap::LoadConfig();
 
     if (reload)
@@ -1374,6 +1389,18 @@ bool World::SetInitialWorldSettings()
 
     ///- Initialize config settings
     LoadConfigSettings();
+
+    ///- Pick the game rules variant before any game data is loaded (not reloadable: the formulas must not change while maps run)
+    {
+        std::string const rulesetName = sConfigMgr->GetStringDefault("Game.Ruleset", std::string(Trinity::Rules::ForeverRulesetName));
+        if (!Trinity::Rules::SelectRuleset(rulesetName))
+        {
+            TC_LOG_ERROR("server.loading", "Game.Ruleset: unknown ruleset '{}' (known: {}), using '{}'.", rulesetName,
+                fmt::join(Trinity::Rules::GetRulesetNames(), ", "), Trinity::Rules::ForeverRulesetName);
+            Trinity::Rules::SelectRuleset(Trinity::Rules::ForeverRulesetName);
+        }
+        TC_LOG_INFO("server.loading", "Game rules: {}", sRuleset.GetName());
+    }
 
     ///- Initialize Allowed Security Level
     LoadDBAllowedSecurityLevel();

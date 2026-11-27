@@ -30,10 +30,13 @@
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellHistory.h"
+#include "SpellDataRules.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "SpellScript.h"
@@ -1874,7 +1877,7 @@ bool Aura::CanStackWith(Aura const* existingAura) const
         }
         return true;
     };
-    if (looksLikeRank())
+    if (sRuleset.SpellMechanics().UnchainedRanksDoNotStack() && looksLikeRank())
         return false;
 
     return true;
@@ -1920,8 +1923,8 @@ void Aura::PrepareProcToTrigger(AuraApplication* aurApp, ProcEventInfo& eventInf
 
 void Aura::PrepareProcChargeDrop(SpellProcEntry const* procEntry, ProcEventInfo const& eventInfo)
 {
-    // Failed attempts may burn a charge; unrelated event types must not.
-    if (GetSpellInfo()->HasAttribute(SPELL_ATTR15_UNK13) && !(eventInfo.GetTypeMask() & procEntry->ProcFlags))
+    // Classic 1.60 data: failed attempts may burn a charge; unrelated event types must not.
+    if (sRuleset.SpellData().ClassicSpellData() && GetSpellInfo()->HasAttribute(SPELL_ATTR15_UNK13) && !(eventInfo.GetTypeMask() & procEntry->ProcFlags))
         return;
 
     // take one charge, aura expiration will be handled in Aura::TriggerProcOnEvent (if needed)
@@ -2111,7 +2114,8 @@ float Aura::CalcProcChance(SpellProcEntry const& procEntry, ProcEventInfo& event
         // Stave 1300435 at 1.5 a minute: 3.8% on an instant or a 1.5 s Wrath, 6 to 9% on Starfire (359 procs from 10 druids; wowsims/forever,
         // MIT, docs/evidence EV-0115).
         SpellInfo const* procSpellInfo = eventInfo.GetSpellInfo();
-        bool const castTimePriced = procEntry.ProcsPerMinute != 0 && procSpellInfo
+        // (SpellMechanicsRules::PPMOnSpellsUsesCastTime)
+        bool const castTimePriced = sRuleset.SpellMechanics().PPMOnSpellsUsesCastTime() && procEntry.ProcsPerMinute != 0 && procSpellInfo
             && procSpellInfo->DmgClass != SPELL_DAMAGE_CLASS_MELEE && procSpellInfo->DmgClass != SPELL_DAMAGE_CLASS_RANGED;
         if (castTimePriced)
         {
@@ -2129,8 +2133,9 @@ float Aura::CalcProcChance(SpellProcEntry const& procEntry, ProcEventInfo& event
         {
             // Classic 1.60 (WoW Forever): a hit taken prices the rate on the attacker's swing interval, not the wearer's weapon (Argent
             // Defender, 0.5 a minute on the attacker's speed; wowsims/forever, MIT, docs/evidence EV-0126)
+            // (SpellMechanicsRules::PPMOnHitTakenUsesAttackerSpeed)
             Unit const* speedUnit = caster;
-            if (Unit* actor = eventInfo.GetActor())
+            if (Unit* actor = eventInfo.GetActor(); actor && sRuleset.SpellMechanics().PPMOnHitTakenUsesAttackerSpeed())
                 if (actor != caster && eventInfo.GetActionTarget() == caster)
                     speedUnit = actor;
             uint32 WeaponSpeed = speedUnit->GetBaseAttackTime(eventInfo.GetDamageInfo()->GetAttackType());
@@ -2140,7 +2145,8 @@ float Aura::CalcProcChance(SpellProcEntry const& procEntry, ProcEventInfo& event
         // which had no damage to read a weapon from and so a chance of 0. A melee ability (Bash) rolls on the main-hand (paw) speed, a spell
         // (Faerie Fire) on its cast time, an instant at 1.5 s. Omen of Clarity: Faerie Fire 23 of 365, Bash 2 of 22 (wowsims/forever, MIT,
         // docs/evidence EV-0020).
-        else if (procEntry.ProcsPerMinute != 0 && (procEntry.SpellTypeMask & PROC_SPELL_TYPE_NO_DMG_HEAL))
+        // (SpellMechanicsRules::PPMOnNonDamageSpells)
+        else if (sRuleset.SpellMechanics().PPMOnNonDamageSpells() && procEntry.ProcsPerMinute != 0 && (procEntry.SpellTypeMask & PROC_SPELL_TYPE_NO_DMG_HEAL))
         {
             if (SpellInfo const* procSpell = eventInfo.GetSpellInfo())
             {

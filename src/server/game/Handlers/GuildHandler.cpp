@@ -21,6 +21,7 @@
 #include "StringFormat.h"
 #include "DatabaseEnv.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "Config.h"
 #include "GameTime.h"
 #include "GossipDef.h"
@@ -825,6 +826,11 @@ namespace
 
 void WorldSession::HandleClubFinderProbe(WorldPackets::Null& packet)
 {
+    // Classic client only: the retail handler table leaves the club finder opcodes unhandled (upstream), and the replies below use
+    // Classic layouts
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
+
     WorldPacket const* raw = packet.GetRawPacket();
     std::string const hex = Trinity::Impl::ByteArrayToHexStr(raw->data(), std::min<size_t>(raw->size(), 256));
     TC_LOG_INFO("network.opcode", "ClubFinder: {} size {} data {} from {}", GetOpcodeNameForLogging(packet.GetOpcode()), raw->size(), hex, GetPlayerInfo());
@@ -1318,6 +1324,11 @@ uint32 GroupFinderListings::CategoryOf(Player const* leader)
 
 void WorldSession::HandleLfgListProbe(WorldPackets::Null& packet)
 {
+    // Classic client only: the retail handler table leaves the LFG list opcodes unhandled (upstream), and the replies below use
+    // Classic layouts
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
+
     WorldPacket const* raw = packet.GetRawPacket();
     std::string const hex = Trinity::Impl::ByteArrayToHexStr(raw->data(), std::min<size_t>(raw->size(), 256));
     TC_LOG_INFO("network.opcode", "GroupFinder: {} size {} data {} from {}", GetOpcodeNameForLogging(packet.GetOpcode()), raw->size(), hex, GetPlayerInfo());

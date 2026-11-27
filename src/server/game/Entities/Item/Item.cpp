@@ -20,6 +20,7 @@
 #include "AzeriteEmpoweredItem.h"
 #include "AzeriteItem.h"
 #include "Bag.h"
+#include "ClassicOpcodes.h"
 #include "ClientBuildInfo.h"
 #include "CollectionMgr.h"
 #include "Common.h"
@@ -31,6 +32,7 @@
 #include "ItemBonusMgr.h"
 #include "ItemEnchantmentMgr.h"
 #include "ItemPackets.h"
+#include "ItemRules.h"
 #include "Log.h"
 #include "Loot.h"
 #include "LootItemStorage.h"
@@ -41,6 +43,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "RealmList.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
@@ -259,7 +262,8 @@ bool ItemCanGoIntoBag(ItemTemplate const* pProto, ItemTemplate const* pBagProto)
             // a leatherworking container) holds family 0x2000000, which is on every leather, hide and scale and on the
             // skinning tools, while the old leatherworking bit 0x8 is only on a few of them. So when the bag names its
             // families, the item has to share one of them (the herb, mining, enchanting and soul bags name the same bit as below).
-            if (pBagProto->GetSubClass() != ITEM_SUBCLASS_CONTAINER && pBagProto->GetSubClass() != ITEM_SUBCLASS_REAGENT_CONTAINER
+            if (sRuleset.Items().BagFamilyFromBag()
+                && pBagProto->GetSubClass() != ITEM_SUBCLASS_CONTAINER && pBagProto->GetSubClass() != ITEM_SUBCLASS_REAGENT_CONTAINER
                 && pBagProto->GetBagFamily())
                 return (pProto->GetBagFamily() & pBagProto->GetBagFamily()) != 0;
 
@@ -627,7 +631,8 @@ void Item::UpdateDuration(Player* owner, uint32 diff)
 static uint32 GetSpellChargesSlotForEffect(BonusData const& bonusData, uint32 effectIndex)
 {
     static constexpr uint32 MaxSpellChargesSlot = UF::size<decltype(UF::ItemData::SpellCharges)>();
-    if (effectIndex >= MaxSpellChargesSlot)
+    // the retail client reads an effect's charges from its effect index (upstream)
+    if (effectIndex >= MaxSpellChargesSlot || !ClassicOpcodes::IsClassicClient())
         return effectIndex;
 
     uint32 const count = std::min<uint32>(uint32(bonusData.EffectCount), MaxSpellChargesSlot);
@@ -1572,7 +1577,9 @@ bool Item::IsFitToSpellRequirements(SpellInfo const* spellInfo) const
 {
     ItemTemplate const* proto = GetTemplate();
 
-    bool isEnchantSpell = spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM) || spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY) || spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2) || spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_PRISMATIC);
+    bool isEnchantSpell = spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM) || spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY)
+        || (spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2) && !IsClassicSpellEffectDisabled(SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2))
+        || spellInfo->HasEffect(SPELL_EFFECT_ENCHANT_ITEM_PRISMATIC);
     if (spellInfo->EquippedItemClass != -1)                 // -1 == any item class
     {
         if (isEnchantSpell && proto->HasFlag(ITEM_FLAG3_CAN_STORE_ENCHANTS))
@@ -2353,11 +2360,9 @@ uint32 Item::GetSellPrice(Player const* owner, bool forVendor /*= false*/) const
     return price;
 }
 
-uint32 Item::GetSellPrice(ItemTemplate const* proto, uint32 /*quality*/, uint32 /*itemLevel*/)
+uint32 Item::GetSellPrice(ItemTemplate const* proto, uint32 quality, uint32 itemLevel)
 {
-    // Classic: always the item's own sell price, the one its tooltip shows. 919 client items have no gold-cost override flag
-    // and got the retail item level formula instead (a different price, or money for items the game marks as unsellable)
-    return proto->GetSellPrice();
+    return sRuleset.Items().SellPrice(proto, quality, itemLevel);
 }
 
 // Classic 1.60 (WoW Forever): a weapon flagged REDUCED_CASTER_DPS (ItemSparse Flags[3] 0x100, 165 caster weapons) or carrying a random
@@ -2368,36 +2373,6 @@ uint32 Item::GetSellPrice(ItemTemplate const* proto, uint32 /*quality*/, uint32 
 float Item::GetClassicWeaponDPS(Player const* owner) const
 {
     return GetTemplate()->GetClassicDPS(GetItemLevel(owner), _bonusData.ClassicReducedCasterDps);
-}
-
-// Classic 1.60 (WoW Forever): the equipped damage range, the table DPS spread by the item's damage variance plus the item's
-// QualityModifier per second (a negative one on Benediction and three AQ20 weapons), the low end rounded down, the high end to nearest,
-// a negative end made 1 (wowsims/forever, MIT, tools/database/dbc/item_damage.go WeaponDamage, EV-0097). Retail left QualityModifier out.
-void Item::GetClassicWeaponDamage(Player const* owner, float& minDamage, float& maxDamage) const
-{
-    minDamage = maxDamage = 0.0f;
-    ItemTemplate const* proto = GetTemplate();
-    // a classic_item_damage row is already the in-game range (caster share and QualityModifier included)
-    if (proto->ClassicMinDamage > 0.0f && proto->GetDelay())
-    {
-        proto->GetDamage(GetItemLevel(owner), minDamage, maxDamage);
-        return;
-    }
-
-    float const dps = GetClassicWeaponDPS(owner);
-    if (dps <= 0.0f)
-        return;
-
-    float const speed = proto->GetDelay() * 0.001f;
-    float const qualityModifier = proto->GetQualityModifier() * speed;
-    float low = dps * speed * (1.0f - proto->GetDmgVariance() * 0.5f) + qualityModifier;
-    float high = dps * speed * (1.0f + proto->GetDmgVariance() * 0.5f) + qualityModifier;
-    if (low < 0.0f)
-        low = 1.0f;
-    if (high < 0.0f)
-        high = 1.0f;
-    minDamage = std::floor(low);
-    maxDamage = std::floor(high + 0.5f);
 }
 
 uint32 Item::GetItemLevel(Player const* owner) const
@@ -2553,7 +2528,7 @@ Optional<uint32> Item::GetDisenchantLootId() const
 // its own disenchant_loot_template entry, keyed by its item id, when it has one; without one it keeps the ItemDisenchantLoot table.
 bool Item::HasOwnDisenchantLoot(ItemTemplate const* itemTemplate)
 {
-    return itemTemplate->HasFlag(ITEM_FLAG2_DISENCHANT_TO_LOOT_TABLE) && LootTemplates_Disenchant.HaveLootFor(itemTemplate->GetId());
+    return sRuleset.Items().DisenchantToOwnLootTable() && itemTemplate->HasFlag(ITEM_FLAG2_DISENCHANT_TO_LOOT_TABLE) && LootTemplates_Disenchant.HaveLootFor(itemTemplate->GetId());
 }
 
 Optional<uint16> Item::GetDisenchantSkillRequired() const

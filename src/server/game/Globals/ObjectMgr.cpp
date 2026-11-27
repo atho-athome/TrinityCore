@@ -60,8 +60,10 @@
 #include "Random.h"
 #include "RealmList.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "ScriptReloadMgr.h"
+#include "SpellDataRules.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
@@ -637,6 +639,12 @@ void ObjectMgr::LoadCreatureClassicLevels()
 
     _creatureClassicLevelStore.clear();
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic creature levels, the ruleset uses no Classic spell data");
+        return;
+    }
+
     //                                               0      1          2
     QueryResult result = WorldDatabase.Query("SELECT entry, level_min, level_max FROM creature_classic_level");
     if (!result)
@@ -732,6 +740,12 @@ void ObjectMgr::LoadCreatureClassicSpawnLevels()
 
     _creatureClassicSpawnLevelStore.clear();
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic creature spawn levels, the ruleset uses no Classic spell data");
+        return;
+    }
+
     //                                               0     1          2
     QueryResult result = WorldDatabase.Query("SELECT guid, level_min, level_max FROM creature_classic_level_spawn");
     if (!result)
@@ -777,6 +791,12 @@ void ObjectMgr::LoadCreatureClassicMelee()
     uint32 oldMSTime = getMSTime();
 
     _creatureClassicMeleeStore.clear();
+
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic creature melee rows, the ruleset uses no Classic spell data");
+        return;
+    }
 
     //                                               0      1         2         3          4
     QueryResult result = WorldDatabase.Query("SELECT entry, dmg_min, dmg_max, attack_ms, ranged_attack_ms FROM creature_classic_melee");
@@ -825,6 +845,12 @@ void ObjectMgr::LoadItemClassicBlock()
     uint32 oldMSTime = getMSTime();
 
     _itemClassicBlockStore.clear();
+
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic shield block values, the ruleset uses no Classic spell data");
+        return;
+    }
 
     //                                               0      1
     QueryResult result = WorldDatabase.Query("SELECT entry, block FROM item_classic_block");
@@ -3811,6 +3837,12 @@ void ObjectMgr::LoadClassicItemDurability()
     uint32 oldMSTime = getMSTime();
     uint32 count = 0;
 
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic item durabilities, the ruleset uses no Classic spell data");
+        return;
+    }
+
     QueryResult result = WorldDatabase.Query("SELECT entry, max_durability FROM classic_item_durability");
     if (!result)
     {
@@ -3838,6 +3870,12 @@ void ObjectMgr::LoadClassicItemDamage()
 {
     uint32 oldMSTime = getMSTime();
     uint32 count = 0;
+
+    if (!sRuleset.SpellData().ClassicSpellData())
+    {
+        TC_LOG_INFO("server.loading", ">> Skipped Classic weapon damages, the ruleset uses no Classic spell data");
+        return;
+    }
 
     //                                               0      1           2
     QueryResult result = WorldDatabase.Query("SELECT entry, min_damage, max_damage FROM classic_item_damage");
@@ -5874,8 +5912,8 @@ void ObjectMgr::LoadQuests()
         if (Quest const* quest = GetQuestTemplate(paragonReputation->QuestID))
             const_cast<Quest*>(quest)->SetSpecialFlag(QUEST_SPECIAL_FLAGS_REPEATABLE);
 
-    // Classic 1.60: quest levels for the quest log
-    if (QueryResult result = WorldDatabase.Query("SELECT ID, LevelType, QuestLevel FROM quest_template_classic_level"))
+    // Classic 1.60: quest levels for the quest log (retail: no classic quest data, upstream quest levels, money and level ranges)
+    if (QueryResult result = sRuleset.SpellData().ClassicSpellData() ? WorldDatabase.Query("SELECT ID, LevelType, QuestLevel FROM quest_template_classic_level") : QueryResult())
     {
         uint32 count = 0;
         do
@@ -5891,7 +5929,7 @@ void ObjectMgr::LoadQuests()
     }
 
     // Classic 1.60: vanilla quest money (VMaNGOS RewOrReqMoney / RewMoneyMaxLevel) for quests not taken from a Forever sniff
-    if (QueryResult result = WorldDatabase.Query("SELECT ID, RewardMoney, RewardMoneyMaxLevel FROM quest_classic_money"))
+    if (QueryResult result = sRuleset.SpellData().ClassicSpellData() ? WorldDatabase.Query("SELECT ID, RewardMoney, RewardMoneyMaxLevel FROM quest_classic_money") : QueryResult())
     {
         uint32 count = 0;
         do
@@ -5907,7 +5945,7 @@ void ObjectMgr::LoadQuests()
     }
 
     // Classic 1.60: level range in which a quest is offered (vanilla data and the Forever quests)
-    if (QueryResult result = WorldDatabase.Query("SELECT ID, MinLevel, MaxLevel FROM quest_classic_level"))
+    if (QueryResult result = sRuleset.SpellData().ClassicSpellData() ? WorldDatabase.Query("SELECT ID, MinLevel, MaxLevel FROM quest_classic_level") : QueryResult())
     {
         uint32 count = 0;
         do

@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "Bag.h"
+#include "ClassicOpcodes.h"
 #include "BattlePetMgr.h"
 #include "CollectionMgr.h"
 #include <algorithm>
@@ -33,6 +34,11 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "World.h"
+
+// WorldPackets::Item::InventorySlotFromClient/ToClient (ItemPacketsCommon.cpp) hardcode the fork slot layout
+static_assert(INVENTORY_SLOT_BAG_0 == 255);
+static_assert(BANK_SLOT_BAG_END == 72, "update the retail slot translation in ItemPacketsCommon.cpp");
+static_assert(PLAYER_SLOT_END == 108, "update the retail slot translation in ItemPacketsCommon.cpp");
 
 void WorldSession::HandleSplitItemOpcode(WorldPackets::Item::SplitItem& splitItem)
 {
@@ -630,7 +636,8 @@ void WorldSession::HandleListInventoryOpcode(WorldPackets::NPC::Hello& packet)
     // Fix: on the initial click, send NIOR only and mark the interaction.
     // The client event handler sets PIM+48, opens MerchantFrame, which then
     // sends another CMSG_LIST_INVENTORY to fetch the actual vendor data.
-    if (!GetPlayer()->PlayerTalkClass->GetInteractionData().IsInteractingWith(packet.Unit, PlayerInteractionType::Vendor))
+    // Retail: upstream sends the vendor list directly.
+    if (ClassicOpcodes::IsClassicClient() && !GetPlayer()->PlayerTalkClass->GetInteractionData().IsInteractingWith(packet.Unit, PlayerInteractionType::Vendor))
     {
         GetPlayer()->PlayerTalkClass->GetInteractionData().StartInteraction(packet.Unit, PlayerInteractionType::Vendor);
 
@@ -1610,7 +1617,8 @@ void WorldSession::HandleSortAccountBankBags(WorldPackets::Item::SortAccountBank
 void WorldSession::HandleSortBags(WorldPackets::Item::SortBags& /*sortBags*/)
 {
     // the client only asks for the clean up, the slots are moved on the server and the client follows the item updates
-    if (_player->IsAlive())
+    // (Classic only: retail keeps upstream's placeholder that only finishes the clean up)
+    if (ClassicOpcodes::IsClassicClient() && _player->IsAlive())
     {
         BagSorter sorter(_player);
         sorter.Sort();

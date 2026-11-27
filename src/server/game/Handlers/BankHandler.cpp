@@ -18,6 +18,7 @@
 #include "WorldSession.h"
 #include "BankPackets.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GossipDef.h"
@@ -26,6 +27,9 @@
 #include "Log.h"
 #include "NPCPackets.h"
 #include "Player.h"
+#include "ProgressionRules.h"
+#include "Ruleset.h"
+#include "SpellDataRules.h"
 
 bool WorldSession::CanUseBank(ObjectGuid bankerGUID) const
 {
@@ -39,7 +43,7 @@ bool WorldSession::CanUseBank(ObjectGuid bankerGUID) const
     {
         Creature* creature = GetPlayer()->GetNPCIfCanInteractWith(bankerGUID, UNIT_NPC_FLAG_BANKER, UNIT_NPC_FLAG_2_NONE);
         // Classic 1.60 Legacy perk Personal Banking 1225493: the bank opened through an innkeeper (Player::OnGossipSelect)
-        if (!creature && GetPlayer()->HasAura(1225493))
+        if (!creature && sRuleset.SpellData().ClassicSpellData() && GetPlayer()->HasAura(1225493))
             creature = GetPlayer()->GetNPCIfCanInteractWith(bankerGUID, UNIT_NPC_FLAG_INNKEEPER, UNIT_NPC_FLAG_2_NONE);
         if (!creature)
             return false;
@@ -89,6 +93,7 @@ void WorldSession::HandleBankerActivateOpcode(WorldPackets::Bank::BankerActivate
 
 void WorldSession::HandleAutoBankItemOpcode(WorldPackets::Bank::AutoBankItem& packet)
 {
+    WorldPackets::Item::InventoryPosFromClient(packet.Bag, packet.Slot);
     TC_LOG_DEBUG("network", "STORAGE: receive bag = {}, slot = {}", packet.Bag, packet.Slot);
 
     if (!CanUseBank())
@@ -125,6 +130,7 @@ void WorldSession::HandleAutoBankItemOpcode(WorldPackets::Bank::AutoBankItem& pa
 
 void WorldSession::HandleAutoStoreBankItemOpcode(WorldPackets::Bank::AutoStoreBankItem& packet)
 {
+    WorldPackets::Item::InventoryPosFromClient(packet.Bag, packet.Slot);
     TC_LOG_DEBUG("network", "STORAGE: receive bag = {}, slot = {}", packet.Bag, packet.Slot);
 
     if (!CanUseBank())
@@ -223,8 +229,16 @@ void WorldSession::HandleBuyBankTab(WorldPackets::Bank::BuyBankTab const& buyBan
 
     // Classic 1.60 (official sniff 70170): only the first character tab comes with the tab bag (the bank's own slots); every later
     // purchase unlocks a bank bag slot for one of the player's bags (8 of them, slots 64..71).
-    bool classicBagSlotOnly = buyBankTab.BankType == BankType::Character && slot > 0;
-    if (buyBankTab.BankType == BankType::Character && inventorySlot >= BANK_SLOT_BAG_END)
+    bool const bagSlotTabs = ClassicOpcodes::IsClassicClient() && sRuleset.Progression().BankTabsAfterFirstUnlockBagSlots();
+    bool classicBagSlotOnly = bagSlotTabs && buyBankTab.BankType == BankType::Character && slot > 0;
+    if (bagSlotTabs && buyBankTab.BankType == BankType::Character && inventorySlot >= BANK_SLOT_BAG_END)
+    {
+        _player->SendEquipError(EQUIP_ERR_BANK_FULL);
+        return;
+    }
+
+    // Retail: the client knows 6 character bank bag slots (63..68); the fork's extra slots 69..71 are Classic only
+    if (!ClassicOpcodes::IsClassicClient() && buyBankTab.BankType == BankType::Character && inventorySlot >= BANK_SLOT_BAG_END - 3)
     {
         _player->SendEquipError(EQUIP_ERR_BANK_FULL);
         return;

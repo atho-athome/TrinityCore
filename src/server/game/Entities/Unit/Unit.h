@@ -809,7 +809,8 @@ class TC_GAME_API Unit : public WorldObject
         void SetResistance(SpellSchools school, int32 val) { SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::Resistances, school), val); }
         void SetBonusResistanceMod(SpellSchools school, int32 val) { SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::BonusResistanceMods, school), val); }
         static float CalculateAverageResistReduction(WorldObject const* caster, SpellSchoolMask schoolMask, Unit const* victim, SpellInfo const* spellInfo = nullptr);
-        // Classic 1.60: the average resist before it is floored at 0; Spell Piercing past the target's resistance makes it negative
+        // the ruleset's average resist (ResistRules::SignedAverageResist) before it is floored at 0; in forever Spell Piercing past the
+        // target's resistance makes it negative
         static float CalculateSignedAverageResist(WorldObject const* caster, SpellSchoolMask schoolMask, Unit const* victim, SpellInfo const* spellInfo = nullptr);
 
         uint64 GetHealth()    const { return m_unitData->Health; }
@@ -1135,8 +1136,6 @@ class TC_GAME_API Unit : public WorldObject
         void SendHealSpellLog(HealInfo& healInfo, bool critical = false);
         int32 HealBySpell(HealInfo& healInfo, bool critical = false);
         void SendEnergizeSpellLog(Unit* victim, uint32 spellId, int32 damage, int32 overEnergize, Powers powerType);
-        // Classic 1.60: true when the power a spell gives threatens with the threat modifiers (druid Enrage)
-        static bool ClassicRageThreatTakesModifiers(SpellInfo const* spellInfo);
         void EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damage, Powers powerType);
 
         Aura* AddAura(uint32 spellId, Unit* target);
@@ -1756,7 +1755,6 @@ class TC_GAME_API Unit : public WorldObject
         static uint32 CalcArmorReducedDamage(Unit const* attacker, Unit* victim, uint32 damage, SpellInfo const* spellInfo, WeaponAttackType attackType = MAX_ATTACK, uint8 attackerLevel = 0);
         static uint32 CalcSpellResistedDamage(Unit const* attacker, Unit* victim, uint32 damage, SpellSchoolMask schoolMask, SpellInfo const* spellInfo, bool periodicTick = false,
             ClassicResistRoll resistRoll = ClassicResistRoll::Spell);
-        static float ClassicTickResistShare(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll = ClassicResistRoll::Spell);
         static uint32 CalcSpellPiercingBonusDamage(Unit const* attacker, Unit* victim, uint32 damage, SpellSchoolMask schoolMask, SpellInfo const* spellInfo, bool periodicTick = false,
             ClassicResistRoll resistRoll = ClassicResistRoll::Spell);
         static void CalcAbsorbResist(DamageInfo& damageInfo, Spell* spell = nullptr, ClassicResistRoll resistRoll = ClassicResistRoll::Spell);
@@ -1861,9 +1859,7 @@ class TC_GAME_API Unit : public WorldObject
         float GetHoverOffset() const { return HasUnitMovementFlag(MOVEMENTFLAG_HOVER) ? *m_unitData->HoverHeight : 0.0f; }
 
         int32 RewardRage(uint32 baseRage);
-        // Classic 1.60 (vanilla) combat: rage from damage, weapon / defense skill of the attack table, blocked amount
-        int32 RewardClassicRage(float damage, bool attacker);   // damage stays fractional (Dual Wield Specialization bonus on small hits)
-        int32 GetClassicWeaponSkill(WeaponAttackType attType, Unit const* victim) const;
+        // Classic 1.60 (vanilla) combat: defense skill of the attack table, blocked amount
         int32 GetClassicDefenseSkill(Unit const* attacker) const;
         virtual uint32 GetClassicShieldBlockValue() const { return GetLevel() / 2 + uint32(std::max(0.0f, GetStat(STAT_STRENGTH)) / 20.0f); }
 

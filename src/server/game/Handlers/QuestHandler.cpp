@@ -34,11 +34,13 @@
 #include "Player.h"
 #include "PlayerChoice.h"
 #include "PoolMgr.h"
+#include "ProgressionRules.h"
 #include "QuestDef.h"
 #include "QuestMgr.h"
 #include "QuestPackets.h"
 #include "QuestPools.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "World.h"
 
@@ -79,7 +81,8 @@ void WorldSession::HandleQuestgiverHelloOpcode(WorldPackets::Quest::QuestGiverHe
     creature->SetHomePosition(creature->GetPosition());
 
     // Classic 1.60: "talk to" objectives are credited when the creature is talked to (see HandleGossipHelloOpcode)
-    _player->TalkedToCreature(creature->GetEntry(), creature->GetGUID());
+    if (sRuleset.Progression().GossipHelloCreditsTalkTo())
+        _player->TalkedToCreature(creature->GetEntry(), creature->GetGUID());
 
     _player->PlayerTalkClass->ClearMenus();
     if (creature->AI()->OnGossipHello(_player))
@@ -829,9 +832,11 @@ void WorldSession::HandleUiMapQuestLinesRequest(WorldPackets::Quest::UiMapQuestL
     // and with no Classic level their ContentTuning lets any level take them, so a level 16 character saw dozens of "!"
     // on the Eastern Plaguelands map (Discord 2026-11-07). Only quests with Classic level data (vanilla and Forever quests)
     // are offered on the map.
-    auto isClassicQuest = [](Quest const* quest)
+    // (UiMapListsOnlyClassicQuests; without it every quest counts as "classic" here and the lists are the full data)
+    bool const onlyClassicQuests = sRuleset.Progression().UiMapListsOnlyClassicQuests();
+    auto isClassicQuest = [onlyClassicQuests](Quest const* quest)
     {
-        return quest->GetClassicMinLevel() > 0 || quest->GetClassicQuestLevel() > 0;
+        return !onlyClassicQuests || quest->GetClassicMinLevel() > 0 || quest->GetClassicQuestLevel() > 0;
     };
 
     if (std::vector<uint32> const* questLines = sObjectMgr->GetUiMapQuestLinesList(uiMap->ID))

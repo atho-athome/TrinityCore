@@ -113,7 +113,8 @@ namespace Battlenet
 
         uint32 GetAddress() const { return (Region << 24) | (Site << 16) | uint16(Realm); }
         std::string GetAddressString() const;
-        std::string GetSubRegionAddress() const;
+        // classicClient: Classic (1.60+) "super realm" clients use the full realm address ("70-1-70"), retail ones "region-site-0"
+        std::string GetSubRegionAddress(bool classicClient) const;
     };
 }
 

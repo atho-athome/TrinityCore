@@ -122,6 +122,7 @@ namespace WorldPackets
         public:
             static std::size_t constexpr NumActionButtons = 360;
             static std::size_t constexpr ClassicNumActionButtons = 360;
+            static std::size_t constexpr RetailNumActionButtons = 180;  // upstream's MAX_ACTION_BUTTONS
 
             explicit UpdateActionButtons() : ServerPacket(SMSG_UPDATE_ACTION_BUTTONS, ClassicNumActionButtons * 8 + 1) { }
 

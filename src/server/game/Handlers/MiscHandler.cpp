@@ -24,6 +24,7 @@
 #include "CellImpl.h"
 #include "CharacterPackets.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "CinematicMgr.h"
 #include "ClientConfigPackets.h"
 #include "Common.h"
@@ -51,8 +52,11 @@
 #include "OutdoorPvP.h"
 #include "Player.h"
 #include "RestMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
+#include "SpellDataRules.h"
+#include "SpellMechanicsRules.h"
 #include "SpellPackets.h"
 #include "WhoListStorage.h"
 #include "WhoPackets.h"
@@ -439,6 +443,10 @@ void WorldSession::UpdateCampfireRest(uint8 standState)
     static constexpr uint32 SPELL_FOCUS_CAMPFIRE = 4;
     static constexpr float CAMPFIRE_RANGE = 15.0f;
 
+    // the camp rest is Classic 1.60 data (spell 1289723); upstream has no camp rest
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;
+
     switch (standState)
     {
         case UNIT_STAND_STATE_SIT:
@@ -520,7 +528,7 @@ void WorldSession::HandleResurrectResponse(WorldPackets::Misc::ResurrectResponse
     {
         if (InstanceScript* instance = ressPlayer->GetInstanceScript())
         {
-            if (sWorld->getBoolConfig(CONFIG_INSTANCE_COMBAT_RES_LIMIT) && instance->IsEncounterInProgress())
+            if (sRuleset.SpellMechanics().EnforcesCombatResurrectionLimit() && instance->IsEncounterInProgress())
             {
                 if (!instance->GetCombatResurrectionCharges())
                     return;
@@ -844,6 +852,10 @@ void WorldSession::HandleSetActionButtonOpcode(WorldPackets::Spells::SetActionBu
 
     // Classic 1.60.1.70009 has 360 action buttons, the server stores MAX_ACTION_BUTTONS
     if (packet.Index >= MAX_ACTION_BUTTONS)
+        return;
+
+    // retail keeps upstream's 180 buttons; slots above that are never sent back to it
+    if (!ClassicOpcodes::IsClassicClient() && packet.Index >= WorldPackets::Spells::UpdateActionButtons::RetailNumActionButtons)
         return;
 
     if (!packet.Action)

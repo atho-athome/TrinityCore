@@ -20,16 +20,19 @@
 #include "AuctionHouseMgr.h"
 #include "AuctionHousePackets.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "Creature.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "GossipDef.h"
 #include "Item.h"
+#include "ItemRules.h"
 #include "Language.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "Util.h"
 #include "World.h"
 #include <sstream>
@@ -366,6 +369,12 @@ void WorldSession::HandleAuctionPlaceBid(WorldPackets::AuctionHouse::AuctionPlac
         return;
     }
 
+    // auction house does not deal with copper (Classic 1.60: it does, ItemRules::AuctionPricesInWholeSilver)
+    if (sRuleset.Items().AuctionPricesInWholeSilver() && placeBid.BidAmount % SILVER)
+    {
+        SendAuctionCommandResult(placeBid.AuctionID, AuctionCommand::PlaceBid, AuctionResult::BidIncrement, throttle.DelayUntilNext);
+        return;
+    }
 
     // remove fake death
     if (GetPlayer()->HasUnitState(UNIT_STATE_DIED))
@@ -374,7 +383,8 @@ void WorldSession::HandleAuctionPlaceBid(WorldPackets::AuctionHouse::AuctionPlac
     AuctionHouseObject* auctionHouse = sAuctionMgr->GetAuctionsMap(creature->GetFaction());
 
     AuctionPosting* auction = auctionHouse->GetAuction(placeBid.AuctionID);
-    if (!auction)
+    // Retail: commodities are bought through the commodity quote flow only (upstream)
+    if (!auction || (!ClassicOpcodes::IsClassicClient() && auction->IsCommodity()))
     {
         SendAuctionCommandResult(placeBid.AuctionID, AuctionCommand::PlaceBid, AuctionResult::ItemNotFound, throttle.DelayUntilNext);
         return;
@@ -620,6 +630,12 @@ void WorldSession::HandleAuctionSellCommodity(WorldPackets::AuctionHouse::Auctio
         return;
     }
 
+    // auction house does not deal with copper (Classic 1.60: it does, ItemRules::AuctionPricesInWholeSilver)
+    if (sRuleset.Items().AuctionPricesInWholeSilver() && sellCommodity.UnitPrice % SILVER)
+    {
+        SendAuctionCommandResult(0, AuctionCommand::SellItem, AuctionResult::DatabaseError, throttle.DelayUntilNext);
+        return;
+    }
 
     Creature* creature = GetPlayer()->GetNPCIfCanInteractWith(sellCommodity.Auctioneer, UNIT_NPC_FLAG_AUCTIONEER, UNIT_NPC_FLAG_2_NONE);
     if (!creature)
@@ -636,15 +652,11 @@ void WorldSession::HandleAuctionSellCommodity(WorldPackets::AuctionHouse::Auctio
         return;
     }
 
-    switch (sellCommodity.RunTime)
+    // retail: 12, 24 or 48 hours; Classic 1.60: 2, 8 or 24 hours
+    if (!sRuleset.Items().IsValidAuctionRunTime(sellCommodity.RunTime))
     {
-        case 1 * MIN_AUCTION_TIME / MINUTE:     // Classic 1.60: 2, 8 and 24 hours
-        case 4 * MIN_AUCTION_TIME / MINUTE:
-        case 12 * MIN_AUCTION_TIME / MINUTE:
-            break;
-        default:
-            SendAuctionCommandResult(0, AuctionCommand::SellItem, AuctionResult::AuctionHouseBusy, throttle.DelayUntilNext);
-            return;
+        SendAuctionCommandResult(0, AuctionCommand::SellItem, AuctionResult::AuctionHouseBusy, throttle.DelayUntilNext);
+        return;
     }
 
     if (GetPlayer()->HasUnitState(UNIT_STATE_DIED))
@@ -838,6 +850,12 @@ void WorldSession::HandleAuctionSellItem(WorldPackets::AuctionHouse::AuctionSell
         return;
     }
 
+    // auction house does not deal with copper (Classic 1.60: it does, ItemRules::AuctionPricesInWholeSilver)
+    if (sRuleset.Items().AuctionPricesInWholeSilver() && (sellItem.MinBid % SILVER || sellItem.BuyoutPrice % SILVER))
+    {
+        SendAuctionCommandResult(0, AuctionCommand::SellItem, AuctionResult::DatabaseError, throttle.DelayUntilNext);
+        return;
+    }
 
     Creature* creature = GetPlayer()->GetNPCIfCanInteractWith(sellItem.Auctioneer, UNIT_NPC_FLAG_AUCTIONEER, UNIT_NPC_FLAG_2_NONE);
     if (!creature)
@@ -854,15 +872,11 @@ void WorldSession::HandleAuctionSellItem(WorldPackets::AuctionHouse::AuctionSell
         return;
     }
 
-    switch (sellItem.RunTime)
+    // retail: 12, 24 or 48 hours; Classic 1.60: 2, 8 or 24 hours
+    if (!sRuleset.Items().IsValidAuctionRunTime(sellItem.RunTime))
     {
-        case 1 * MIN_AUCTION_TIME / MINUTE:     // Classic 1.60: 2, 8 and 24 hours
-        case 4 * MIN_AUCTION_TIME / MINUTE:
-        case 12 * MIN_AUCTION_TIME / MINUTE:
-            break;
-        default:
-            SendAuctionCommandResult(0, AuctionCommand::SellItem, AuctionResult::AuctionHouseBusy, throttle.DelayUntilNext);
-            return;
+        SendAuctionCommandResult(0, AuctionCommand::SellItem, AuctionResult::AuctionHouseBusy, throttle.DelayUntilNext);
+        return;
     }
 
     if (GetPlayer()->HasUnitState(UNIT_STATE_DIED))

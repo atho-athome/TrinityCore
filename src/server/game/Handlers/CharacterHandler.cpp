@@ -29,6 +29,7 @@
 #include "CharacterCache.h"
 #include "CharacterPackets.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "Config.h"
 #include "DB2Stores.h"
@@ -58,10 +59,12 @@
 #include "Pet.h"
 #include "Player.h"
 #include "PlayerDump.h"
+#include "ProgressionRules.h"
 #include "QueryHolder.h"
 #include "QueryPackets.h"
 #include "RealmList.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SocialMgr.h"
 #include "StringConvert.h"
@@ -517,6 +520,16 @@ void WorldSession::HandleCharEnum(CharacterDatabaseQueryHolder const& holder)
         });
     }
 
+    // retail: the characters as realm entries and no further character select packets (upstream)
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        SendPacket(charEnum.Write());
+
+        if (!charEnum.IsDeletedCharacters)
+            _collectionMgr->SendWarbandSceneCollectionData();
+        return;
+    }
+
     // Classic 1.60: the official server sends every character as a regionwide entry (Realmless set, no realm entries; sniff 70235,
     // 2026-10-06). Only that entry has money; the character select tooltip shows it with the two primary professions.
     std::vector<WorldPackets::Character::EnumCharactersResult::CharacterInfo> realmCharacters;
@@ -790,6 +803,10 @@ bool WorldSession::MeetsChrCustomizationReq(ChrCustomizationReqEntry const* req,
 // client shows. A choice the race, class or anything else rules out is left for the appearance check to refuse.
 uint32 WorldSession::NormalizeDependentChoices(Races race, Classes playerClass, UF::ChrCustomizationChoice* customizations, std::size_t count) const
 {
+    // retail checks the choices as sent, like upstream
+    if (!ClassicOpcodes::IsClassicClient())
+        return 0;
+
     Trinity::IteratorPair<UF::ChrCustomizationChoice const*> const selected(customizations, customizations + count);
     auto meetsReq = [&](uint32 reqId, bool checkDependentChoices)
     {
@@ -1455,7 +1472,8 @@ void WorldSession::HandlePlayerLoginOpcode(WorldPackets::Character::PlayerLogin&
     }
 
     // Classic 1.60: the official realm sends the glue feature status again as the login starts (70959 login sniffs, 18 and 19 Nov 2026)
-    SendFeatureSystemStatusGlueScreen();
+    if (ClassicOpcodes::IsClassicClient())
+        SendFeatureSystemStatusGlueScreen();
 
     SendConnectToInstance(WorldPackets::Auth::ConnectToSerial::WorldAttempt1);
 }
@@ -1520,8 +1538,9 @@ void WorldSession::HandleLoadScreenOpcode(WorldPackets::Character::LoadingScreen
         // Classic 1.60 (client 70291): "Played in the WoW: Forever Beta", earned at login on the official beta (sniff 70291), gives
         // 16 Legacy Points (TraitCurrencySource 38875). Given after the loading screen so the client shows it and the points at once.
         static constexpr uint32 AchievementForeverBeta = 64283;
-        if (AchievementEntry const* foreverBeta = sAchievementStore.LookupEntry(AchievementForeverBeta))
-            _player->CompletedAchievement(foreverBeta);
+        if (sRuleset.Progression().HasLegacySystem())
+            if (AchievementEntry const* foreverBeta = sAchievementStore.LookupEntry(AchievementForeverBeta))
+                _player->CompletedAchievement(foreverBeta);
     }
 }
 
@@ -1554,7 +1573,8 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
     // Classic 1.60: the in-world feature status (with the game rules) goes out before SMSG_LOGIN_VERIFY_WORLD, as on the official
     // realm (70959 login sniffs, 18 and 19 Nov 2026). The client's micro menu reads the rules once, when the game UI loads; with the
     // status sent after LOGIN_VERIFY_WORLD some players got the Housing and Adventure Guide buttons anyway (bot repo issue #18).
-    SendFeatureSystemStatus();
+    if (ClassicOpcodes::IsClassicClient())
+        SendFeatureSystemStatus();
 
     SendAccountDataTimes(ObjectGuid::Empty, GLOBAL_CACHE_MASK);
     SendTutorialsData();
@@ -1573,8 +1593,23 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
     LoadAccountData(holder.GetPreparedResult(PLAYER_LOGIN_QUERY_LOAD_ACCOUNT_DATA), PER_CHARACTER_CACHE_MASK);
     SendAccountDataTimes(playerGuid, ALL_ACCOUNT_DATA_CACHE_MASK);
 
-    // MOTD: sent once the client's loading screen is gone (HandleLoadScreenOpcode); sent here, during the login, the client dropped it
-    _motdPending = true;
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        // MOTD: sent once the client's loading screen is gone (HandleLoadScreenOpcode); sent here, during the login, the client dropped it
+        _motdPending = true;
+    }
+    else
+    {
+        // retail: feature status and MOTD at this point of the login (upstream)
+        SendFeatureSystemStatus();
+
+        // Send MOTD
+        {
+            WorldPackets::System::MOTD motd;
+            motd.Text = &sWorld->GetMotd();
+            SendPacket(motd.Write());
+        }
+    }
 
     SendSetTimeZoneInformation();
 
@@ -1696,7 +1731,6 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
 
     // Classic 1.60: characters start without bank tabs, the first one (BankTab.db2 character tab 0) is bought for 0 at the banker like
     // on the official beta (sniff 70170: "Tab 1" created by the purchase). Granting it at login is not needed.
-    // pCurrChar->GrantClassicFreeBankTab();
 
     CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_CHAR_ONLINE);
     stmt->setUInt64(0, pCurrChar->GetGUID().GetCounter());
@@ -1765,7 +1799,11 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
     }
 
     // Load pet if any (if player not alive and in taxi flight or another then pet will remember as temporary unsummoned)
-    pCurrChar->DelayPetResummon(4000);
+    // Classic 1.60: a pet created while the client is still on its loading screen froze it, so the summon waits 4 s
+    if (ClassicOpcodes::IsClassicClient())
+        pCurrChar->DelayPetResummon(4000);
+    else
+        pCurrChar->ResummonPetTemporaryUnSummonedIfAny();
     pCurrChar->ResummonBattlePetTemporaryUnSummonedIfAny();
 
     // Set FFA PvP for non GM in non-rest mode
@@ -1900,10 +1938,13 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
     sScriptMgr->OnPlayerLogin(pCurrChar, firstLogin);
 
     // Battle.net presence: the client takes the account's BattleTag from it (Social window, Battle.net friends); online friends are told
-    BattlenetPresence::OnLogin(this);
+    // (Classic only: the retail client gets no Battle.net presence from the world server, as upstream)
+    if (ClassicOpcodes::IsClassicClient())
+        BattlenetPresence::OnLogin(this);
 
     // Battle.net account with an authenticator (support site account page): "account secured", +4 backpack slots and no
     // "attach an Authenticator" prompts. Removing it takes the slots away again (items in them are mailed).
+    if (sRuleset.Progression().AccountSecuredGivesBagSlots())
     {
         bool secured = sWorld->getBoolConfig(CONFIG_CLASSIC_SECURED_BAG_SLOTS_FOR_ALL);
         if (!secured)
@@ -1932,11 +1973,16 @@ void WorldSession::SendFeatureSystemStatus()
     features.CfgRealmRecID = sRealmList->GetCurrentRealmId().Realm;
     features.CommercePricePollTimeSeconds = 300;
     features.VoiceEnabled = false;
-    features.BpayStoreAvailable = true;             // Classic 1.60: custom shop2 catalog shop (classic_re/shop_server.py)
-    features.CommerceServerEnabled = true;
 
-    // Classic 1.60: the realm's season. Content set 137 = Cfg_SuperDistrict 2 "Normal" (bnetserver Realm.CfgContentSetID).
-    features.ContentSetID = int32(sRealmList->GetCurrentRealmContentSet());
+    bool const classic = ClassicOpcodes::IsClassicClient();
+    if (classic)
+    {
+        features.BpayStoreAvailable = true;             // Classic 1.60: custom shop2 catalog shop (classic_re/shop_server.py)
+        features.CommerceServerEnabled = true;
+
+        // Classic 1.60: the realm's season. Content set 137 = Cfg_SuperDistrict 2 "Normal" (bnetserver Realm.CfgContentSetID).
+        features.ContentSetID = int32(sRealmList->GetCurrentRealmContentSet());
+    }
 
     // Enable guilds only.
     // This is required to restore old guild channel behavior for GMs.
@@ -1946,17 +1992,20 @@ void WorldSession::SendFeatureSystemStatus()
     features.CharacterCommunitiesEnabled = false;
     features.ClubPresenceAllowSubscribeAll = true;
     features.ClubPresenceUnsubscribeDelay = 60000;
-    features.ClubFinderEnabled = sConfigMgr->GetBoolDefault("Classic.GuildFinder", false);   // Classic 1.60: Guild Finder (work in progress)
-    // Classic 1.60: the client starts its clubs (guild in Guild & Communities, C_Club.IsEnabled) from bit 16 of this message's
-    // flags (struct +0xF9, applied at rva 0x24C1B43 in 70058 -> club startup 0x2BFB8E0), which is RedeemForBalanceAvailable in
-    // the retail field order; the retail CommunitiesEnabled bit lands two bits later in Classic.
-    features.RedeemForBalanceAvailable = true;
-    // Same two-bit shift for Club Finder: C_ClubFinder.IsEnabled() reads the bit the retail order calls QuestSessionEnabled
-    features.QuestSessionEnabled = features.ClubFinderEnabled;
-    // and for the group finder: Classic LfdEnabled / LfrEnabled are the bits the retail order calls PlayerIdentityOptionsEnabled /
-    // IsPlayerContentTrackingEnabled (C_LFGInfo.CanPlayerUseGroupFinder() was false: the Group Finder window never opened)
-    features.PlayerIdentityOptionsEnabled = true;
-    features.IsPlayerContentTrackingEnabled = true;
+    if (classic)
+    {
+        features.ClubFinderEnabled = sConfigMgr->GetBoolDefault("Classic.GuildFinder", false);   // Classic 1.60: Guild Finder (work in progress)
+        // Classic 1.60: the client starts its clubs (guild in Guild & Communities, C_Club.IsEnabled) from bit 16 of this message's
+        // flags (struct +0xF9, applied at rva 0x24C1B43 in 70058 -> club startup 0x2BFB8E0), which is RedeemForBalanceAvailable in
+        // the retail field order; the retail CommunitiesEnabled bit lands two bits later in Classic.
+        features.RedeemForBalanceAvailable = true;
+        // Same two-bit shift for Club Finder: C_ClubFinder.IsEnabled() reads the bit the retail order calls QuestSessionEnabled
+        features.QuestSessionEnabled = features.ClubFinderEnabled;
+        // and for the group finder: Classic LfdEnabled / LfrEnabled are the bits the retail order calls PlayerIdentityOptionsEnabled /
+        // IsPlayerContentTrackingEnabled (C_LFGInfo.CanPlayerUseGroupFinder() was false: the Group Finder window never opened)
+        features.PlayerIdentityOptionsEnabled = true;
+        features.IsPlayerContentTrackingEnabled = true;
+    }
 
     features.EuropaTicketSystemStatus.emplace();
     features.EuropaTicketSystemStatus->ThrottleState.MaxTries = 10;
@@ -2000,7 +2049,7 @@ void WorldSession::SendFeatureSystemStatus()
 
     // Classic 1.60: every flag as the official server sends it (sniffs 70205 and 70235 are identical). Field names follow the
     // retail order, which is not the Classic meaning of each bit. Classic.OfficialFeatureFlags = 0 goes back to the values above.
-    if (sConfigMgr->GetBoolDefault("Classic.OfficialFeatureFlags", true))
+    if (classic && sConfigMgr->GetBoolDefault("Classic.OfficialFeatureFlags", true))
     {
         features.VoiceEnabled = true;
         features.BpayStoreAvailable = true;
@@ -2270,7 +2319,7 @@ void WorldSession::HandleSetPlayerDeclinedNames(WorldPackets::Character::SetPlay
 
     // A realm without declined names (DeclinedNames = 0 and not a Russian RealmZone) never saves or shows them, so there is nothing
     // to check: an error answer here left the ruRU client stuck in the declension dialog with no way to finish the character.
-    if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
+    if (ClassicOpcodes::IsClassicClient() && !sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED))
     {
         SendSetPlayerDeclinedNamesResult(DECLINED_NAMES_RESULT_SUCCESS, packet.Player);
         return;
@@ -3319,7 +3368,13 @@ void WorldSession::HandleRandomizeCharNameOpcode(WorldPackets::Character::Genera
     // it does (name and surname from NameGen for the selected race and sex) when the server reports no name. A server name
     // would leave the surname empty.
     WorldPackets::Character::GenerateRandomCharacterNameResult result;
-    result.Success = false;
+    if (ClassicOpcodes::IsClassicClient())
+        result.Success = false;
+    else
+    {
+        result.Success = true;
+        result.Name = sDB2Manager.GetNameGenEntry(packet.Race, packet.Sex);
+    }
 
     SendPacket(result.Write());
 }

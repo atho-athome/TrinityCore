@@ -127,6 +127,14 @@ namespace WorldPackets
 
         ByteBuffer& operator>>(ByteBuffer& data, InvUpdate& invUpdate);
 
+        // Inventory slot numbers on the wire. The fork has three more bank bag slots (69..71) than upstream, so every
+        // PlayerSlots value from 69 on is upstream's + 3. The Classic client uses the fork's numbers; the retail client uses
+        // upstream's, translated here (slots 69..71 do not exist for it). A slot inside a bag (bag != INVENTORY_SLOT_BAG_0)
+        // is never translated, the bag's own slot is.
+        uint8 InventorySlotFromClient(uint8 slot);
+        uint8 InventorySlotToClient(uint8 slot);
+        void InventoryPosFromClient(uint8& bag, uint8& slot);
+
         ByteBuffer& operator<<(ByteBuffer& data, UiEventToast const& uiEventToast);
     }
 }

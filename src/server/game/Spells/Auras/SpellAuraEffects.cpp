@@ -16,7 +16,6 @@
  */
 
 #include "SpellAuraEffects.h"
-#include "ClassicRounding.h"
 #include "Battlefield.h"
 #include "BattlefieldMgr.h"
 #include "Battleground.h"
@@ -39,11 +38,16 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellHistory.h"
+#include "SpellDataRules.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
+#include "SpellRules.h"
 #include "SpellScript.h"
+#include "StatRules.h"
 #include "ThreatManager.h"
 #include "Unit.h"
 #include "Util.h"
@@ -627,7 +631,7 @@ NonDefaultConstructible<pAuraEffectHandler> AuraEffectHandler[TOTAL_AURAS]=
     &AuraEffect::HandleNULL,                                      //554
     &AuraEffect::HandleNULL,                                      //555
     &AuraEffect::HandleNULL,                                      //556
-    &AuraEffect::HandleModRangedHasteNoRegen,                     //557 Classic 1.60: ranged ammo haste (quivers and ammo pouches 14824 / 29418, VMaNGOS HandleRangedAmmoHaste); upstream renamed the old HandleAuraModRangedHaste, NoRegen is its exact behavior
+    &AuraEffect::HandleClassicRangedAmmoHaste,                    //557 Classic 1.60: ranged ammo haste (quivers and ammo pouches 14824 / 29418, VMaNGOS HandleRangedAmmoHaste); upstream renamed the old HandleAuraModRangedHaste, NoRegen is its exact behavior
     &AuraEffect::HandleNULL,                                      //558
     &AuraEffect::HandleNULL,                                      //559
     &AuraEffect::HandleNULL,                                      //560
@@ -896,7 +900,10 @@ Optional<SpellEffectValue> AuraEffect::CalculateEstimatedAmount(Unit const* cast
     switch (spellEffectInfo.ApplyAuraName)
     {
         case SPELL_AURA_PERIODIC_DAMAGE:
-            // with its fraction: the client shows a 5.97 tick as 6, and the ticks deal that on average (_periodicDamageRemainder)
+            // SpellRules::KeepsFractions: with its fraction: the client shows a 5.97 tick as 6, and the ticks deal that on average
+            // (_periodicDamageRemainder)
+            if (!sRuleset.Spells().KeepsFractions())
+                return caster->SpellDamageBonusDone(target, spellInfo, amount, DOT, spellEffectInfo, stackAmountForBonuses, nullptr, aurEff);
             return caster->SpellDamageBonusDoneExact(target, spellInfo, float(amount), DOT, spellEffectInfo, stackAmountForBonuses, nullptr, aurEff);
         case SPELL_AURA_PERIODIC_LEECH:
             return caster->SpellDamageBonusDone(target, spellInfo, amount, DOT, spellEffectInfo, stackAmountForBonuses, nullptr, aurEff);
@@ -1316,7 +1323,7 @@ void AuraEffect::Update(uint32 diff, Unit* caster)
 float AuraEffect::GetCritChanceFor(Unit const* caster, Unit const* target) const
 {
     // a tick that cannot crit must not gain a chance from the target's side either (SpellCritChanceTaken adds those)
-    if (!GetBase()->CanPeriodicTickCrit())
+    if (sRuleset.SpellMechanics().UncrittableTicksIgnoreCritTaken() && !GetBase()->CanPeriodicTickCrit())
         return 0.0f;
 
     return target->SpellCritChanceTaken(caster, nullptr, this, GetSpellInfo()->GetSchoolMask(), CalcPeriodicCritChance(caster), GetSpellInfo()->GetAttackType());
@@ -1486,7 +1493,8 @@ bool AuraEffect::CheckEffectProc(AuraApplication* aurApp, ProcEventInfo& eventIn
 
                     // Classic 1.60 (vanilla, VMaNGOS HandleProcTriggerSpell): no extra attack proc at all while the extra attacks of another one
                     // are pending or running (Windfury cannot start Sword Specialization or Hand of Justice and the reverse), except Reckoning
-                    if (lastExtraAttackSpell && triggerSpellId != 20178)
+                    // (SpellMechanicsRules::ExtraAttackProcsBlockEachOther)
+                    if (sRuleset.SpellMechanics().ExtraAttackProcsBlockEachOther() && lastExtraAttackSpell && triggerSpellId != 20178)
                         return false;
                 }
             }
@@ -1572,7 +1580,7 @@ void AuraEffect::HandleShapeshiftBoosts(Unit* target, bool apply) const
             spellId4 = 106899;
             break;
         case FORM_MOONKIN_FORM:
-            spellId = 24905; // Moonkin Form (Passive): armor from items, as the form tooltip says
+            spellId = sRuleset.SpellMechanics().MoonkinFormPassiveSpell();
             break;
         case FORM_FLIGHT_FORM:
             spellId = 33948;
@@ -4810,6 +4818,15 @@ void AuraEffect::HandleModRangedHasteNoRegen(AuraApplication const* aurApp, uint
     target->ApplyAttackTimePercentMod(RANGED_ATTACK, float(GetAmount()), apply);
 }
 
+void AuraEffect::HandleClassicRangedAmmoHaste(AuraApplication const* aurApp, uint8 mode, bool apply) const
+{
+    // aura 557 is only the ranged ammo haste in the Classic 1.60 data; upstream does not handle it
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;
+
+    HandleModRangedHasteNoRegen(aurApp, mode, apply);
+}
+
 void AuraEffect::HandleModMeleeRangedHasteNoRegen(AuraApplication const* aurApp, uint8 mode, bool apply) const
 {
     if (!(mode & (AURA_EFFECT_HANDLE_CHANGE_AMOUNT_MASK | AURA_EFFECT_HANDLE_STAT)))
@@ -4910,6 +4927,10 @@ void AuraEffect::HandleAuraModAttackPowerPercent(AuraApplication const* aurApp, 
 void AuraEffect::HandleModAttackPowerOfStatPercent(AuraApplication const* aurApp, uint8 mode, bool /*apply*/) const
 {
     if (!(mode & (AURA_EFFECT_HANDLE_CHANGE_AMOUNT_MASK | AURA_EFFECT_HANDLE_STAT)))
+        return;
+
+    // upstream: HandleNULL
+    if (!sRuleset.Stats().AttackPowerFromStatAuras())
         return;
 
     Unit* target = aurApp->GetTarget();
@@ -5397,7 +5418,8 @@ void AuraEffect::HandleChannelDeathItem(AuraApplication const* aurApp, uint8 mod
 
     // Warlocks: only one soul shard when Shadowburn and Drain Soul were both on the target (vMaNGOS, GPL-2.0, Aura::HandleChannelDeathItem);
     // the other aura is still present while the first one is removed, so the second removal grants it
-    if (GetSpellInfo()->SpellFamilyName == SPELLFAMILY_WARLOCK && target->HasAuraTypeWithCaster(SPELL_AURA_CHANNEL_DEATH_ITEM, plCaster->GetGUID()))
+    if (sRuleset.SpellData().ClassicSpellData() && GetSpellInfo()->SpellFamilyName == SPELLFAMILY_WARLOCK
+        && target->HasAuraTypeWithCaster(SPELL_AURA_CHANNEL_DEATH_ITEM, plCaster->GetGUID()))
         return;
 
     // Soul Shard
@@ -5833,7 +5855,7 @@ void AuraEffect::HandlePeriodicTriggerSpellAuraTick(Unit* target, Unit* caster) 
             // Missiles 5143 -> 7268 with TARGET_UNIT_TARGET_ENEMY, older data had the channel target): aim it at the channel's
             // target, otherwise every missile is cast at the caster, fails and ends the channel after the first tick
             Unit* triggerTarget = target;
-            if (target == caster && m_spellInfo->IsChanneled() && triggeredSpellInfo->NeedsExplicitUnitTarget())
+            if (sRuleset.SpellData().ClassicSpellData() && target == caster && m_spellInfo->IsChanneled() && triggeredSpellInfo->NeedsExplicitUnitTarget())
                 if (Spell const* channel = caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
                     if (channel->GetSpellInfo()->Id == m_spellInfo->Id)
                         if (Unit* channelTarget = channel->m_targets.GetUnitTarget())
@@ -5907,16 +5929,28 @@ void AuraEffect::HandlePeriodicDamageAurasTick(Unit* target, Unit* caster) const
     {
         case SPELL_AURA_PERIODIC_DAMAGE:
         {
-            // The amount keeps its fraction (unless a script set a value) and so does the caster's bonus; the whole points are dealt
-            // now and the rest is carried to the next tick.
-            float exact = damage == damageBeforeHook ? float(std::max(GetAmount(), SpellEffectValue(0))) : float(damage);
-            if (caster)
-                exact = caster->SpellDamageBonusDoneExact(target, GetSpellInfo(), exact, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
-            // Classic 1.60: "Deals $s2 times as much damage to Aquatic enemies" (Rot; spell_versus_bonus, ClassicVersusBonus.h)
-            exact *= sSpellMgr->GetClassicVersusFactor(GetId(), ClassicVersusBonus::Kind::Damage, target);
-            exact += _periodicDamageRemainder;
-            damage = uint32(std::max(exact, 0.0f));
-            _periodicDamageRemainder = std::max(exact, 0.0f) - float(damage);
+            if (sRuleset.Spells().KeepsFractions())
+            {
+                // The amount keeps its fraction (unless a script set a value) and so does the caster's bonus; the whole points are dealt
+                // now and the rest is carried to the next tick.
+                float exact = damage == damageBeforeHook ? float(std::max(GetAmount(), SpellEffectValue(0))) : float(damage);
+                if (caster)
+                    exact = caster->SpellDamageBonusDoneExact(target, GetSpellInfo(), exact, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
+                // Classic 1.60: "Deals $s2 times as much damage to Aquatic enemies" (Rot; spell_versus_bonus, ClassicVersusBonus.h)
+                exact *= sSpellMgr->GetClassicVersusFactor(GetId(), ClassicVersusBonus::Kind::Damage, target);
+                exact += _periodicDamageRemainder;
+                damage = uint32(std::max(exact, 0.0f));
+                _periodicDamageRemainder = std::max(exact, 0.0f) - float(damage);
+            }
+            else
+            {
+                if (caster)
+                    damage = caster->SpellDamageBonusDone(target, GetSpellInfo(), damage, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
+                // spell_versus_bonus data (1 without a row)
+                float const versus = sSpellMgr->GetClassicVersusFactor(GetId(), ClassicVersusBonus::Kind::Damage, target);
+                if (versus != 1.0f)
+                    damage = uint32(damage * versus);
+            }
             damage = target->SpellDamageBonusTaken(caster, GetSpellInfo(), damage, DOT);
 
             if (GetSpellInfo()->SpellFamilyName == SPELLFAMILY_GENERIC)
@@ -6035,7 +6069,7 @@ void AuraEffect::HandlePeriodicHealthLeechAuraTick(Unit* target, Unit* caster) c
     uint32 stackAmountForBonuses = !GetSpellEffectInfo().EffectAttributes.HasFlag(SpellEffectAttributes::SuppressPointsStacking) ? GetBase()->GetStackAmount() : 1;
 
     // ignore negative values (can be result apply spellmods to aura damage
-    uint32 damage = ClassicRounding::RoundByFraction(GetAmount(), rand_norm());   // Classic 1.60: each tick rounds by its fraction (EV-0095)
+    uint32 damage = sRuleset.Spells().RoundAmount(GetAmount());   // SpellRules: by its fraction (forever) or truncated (retail)
 
     if (caster)
         damage = caster->SpellDamageBonusDone(target, GetSpellInfo(), damage, DOT, GetSpellEffectInfo(), stackAmountForBonuses, nullptr, this);
@@ -6163,7 +6197,7 @@ void AuraEffect::HandlePeriodicHealAurasTick(Unit* target, Unit* caster) const
     uint32 stackAmountForBonuses = !GetSpellEffectInfo().EffectAttributes.HasFlag(SpellEffectAttributes::SuppressPointsStacking) ? GetBase()->GetStackAmount() : 1;
 
     // ignore negative values (can be result apply spellmods to aura damage
-    uint32 damage = ClassicRounding::RoundByFraction(GetAmount(), rand_norm());   // Classic 1.60: each tick rounds by its fraction (EV-0095)
+    uint32 damage = sRuleset.Spells().RoundAmount(GetAmount());   // SpellRules: by its fraction (forever) or truncated (retail)
 
     if (GetAuraType() == SPELL_AURA_OBS_MOD_HEALTH)
         damage = uint32(target->CountPctFromMaxHealth(damage));
@@ -6329,7 +6363,7 @@ void AuraEffect::HandlePeriodicEnergizeAuraTick(Unit* target, Unit* caster) cons
     target->SendPeriodicAuraLog(&pInfo);
 
     if (caster)
-        target->GetThreatManager().ForwardThreatForAssistingMe(caster, float(gain)*0.5f, GetSpellInfo(), !Unit::ClassicRageThreatTakesModifiers(GetSpellInfo()));
+        target->GetThreatManager().ForwardThreatForAssistingMe(caster, float(gain)*0.5f, GetSpellInfo(), !sRuleset.SpellMechanics().PowerGainThreatTakesModifiers(GetSpellInfo()));
 }
 
 void AuraEffect::HandlePeriodicPowerBurnAuraTick(Unit* target, Unit* caster) const

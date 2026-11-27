@@ -25,6 +25,7 @@
 #include "ClosedDoorShape.h"
 #include "ChatPackets.h"
 #include "Conversation.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "DynamicTree.h"
@@ -52,6 +53,8 @@
 #include "Pet.h"
 #include "PhasingHandler.h"
 #include "PoolMgr.h"
+#include "ProgressionRules.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellAuras.h"
 #include "TerrainMgr.h"
@@ -2218,7 +2221,7 @@ bool Map::CheckRespawn(RespawnInfo* info)
                 alreadyExists = true;
                 break;
             }
-            if (!alreadyExists && corpseStillThere)
+            if (!alreadyExists && corpseStillThere && sRuleset.Creatures().RespawnWaitsForCorpse())
             {
                 info->respawnTime = GameTime::GetGameTime() + 1; // look again next second
                 return false;
@@ -2267,7 +2270,7 @@ void Map::Respawn(RespawnInfo* info, CharacterDatabaseTransaction dbTrans)
     // goes now. CheckRespawn holds a spawn back while its corpse still lies there (one body per spawn), which made .respawn on a
     // dead boss wait until the body decayed (DoctorSun, 2026-11-20) and held back the scripted revives the same way. This runs
     // before the due check below: a respawn that is already due, and only waiting for the corpse, is let through as well.
-    if (info->type == SPAWN_TYPE_CREATURE)
+    if (info->type == SPAWN_TYPE_CREATURE && sRuleset.Creatures().RespawnWaitsForCorpse())
         for (auto const& pair : Trinity::Containers::MapEqualRange(GetCreatureBySpawnIdStore(), info->spawnId))
             if (pair.second->getDeathState() == CORPSE && !pair.second->IsSummon() && !pair.second->IsDestroyedObject())
                 pair.second->RemoveCorpse(false, true);
@@ -3159,8 +3162,8 @@ TransferAbortParams InstanceMap::CannotEnter(Player* player)
 
     // cannot enter while an encounter is in progress (unless this is a relog, in which case it is permitted); a companion bot is let in:
     // its owner calls it to the fight (otherwise the whole companion group stays outside "encounter in progress" while the owner is inside)
-    // Classic 1.60: only raids, as before upstream 4d6cf62d84 extended it to dungeons
-    if (!player->IsLoading() && !player->GetSession()->IsBot() && (IsRaid() || !ClassicOpcodes::IsClassicClient()) && GetInstanceScript() && GetInstanceScript()->IsEncounterInProgress())
+    // Classic 1.60: only raids, as before upstream 4d6cf62d84 extended it to dungeons (EncounterBlocksDungeonEntry)
+    if (!player->IsLoading() && !player->GetSession()->IsBot() && (IsRaid() || sRuleset.Progression().EncounterBlocksDungeonEntry()) && GetInstanceScript() && GetInstanceScript()->IsEncounterInProgress())
         return TRANSFER_ABORT_ZONE_IN_COMBAT;
 
     if (i_instanceLock)
@@ -3510,7 +3513,8 @@ void InstanceMap::UpdateInstanceLock(UpdateBossStateSaveDataEvent const& updateS
             }
 
             // the Classic raid info panel only refreshes from SMSG_INSTANCE_INFO
-            player->SendRaidInfo();
+            if (ClassicOpcodes::IsClassicClient())
+                player->SendRaidInfo();
         }
 
         CharacterDatabase.CommitTransaction(trans);

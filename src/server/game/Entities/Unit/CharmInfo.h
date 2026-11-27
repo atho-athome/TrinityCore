@@ -96,7 +96,7 @@ struct TC_GAME_API CharmInfo
         void SetCommandState(CommandStates st) { _CommandState = st; }
         CommandStates GetCommandState() const { return _CommandState; }
         bool HasCommandState(CommandStates state) const { return (_CommandState == state); }
-        bool HasStayCommand() const { return IsPetStayCommand(_CommandState); }
+        bool HasStayCommand() const;                        // CreatureRules::PetMoveToActsAsStay
 
         void InitPossessCreateSpells();
         void InitCharmCreateSpells();

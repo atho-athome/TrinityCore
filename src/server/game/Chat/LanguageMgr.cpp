@@ -16,6 +16,7 @@
  */
 
 #include "LanguageMgr.h"
+#include "ClassicOpcodes.h"
 #include "DB2Stores.h"
 #include "Log.h"
 #include "MapUtils.h"
@@ -59,8 +60,13 @@ void LanguageMgr::LoadLanguages()
         // nobody could understand it (CanUnderstandLanguage needs the skill). The official realm gives such a line 0/0 to everyone
         // (Thalassian 137 for a Dwarf, 70938 login sniffs). It stays a valid language (IsLanguageExist, creature texts) with no
         // entry here, so the chat check refuses it as not learned.
+        // Retail (upstream): such a language is registered without a skill.
         if (spellsRange.begin() == spellsRange.end())
+        {
+            if (!ClassicOpcodes::IsClassicClient())
+                _langsMap.emplace(langEntry->ID, LanguageDesc());
             continue;
+        }
 
         std::vector<LanguageDesc> langsWithSkill;
         for (LanguagesMap::value_type const& spellItr : spellsRange)

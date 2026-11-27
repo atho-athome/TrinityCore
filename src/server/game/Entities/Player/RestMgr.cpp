@@ -20,6 +20,8 @@
 #include "Log.h"
 #include "Player.h"
 #include "Random.h"
+#include "Ruleset.h"
+#include "SpellDataRules.h"
 #include "World.h"
 #include "WorldSession.h"
 
@@ -57,7 +59,7 @@ void RestMgr::SetRestBonus(RestTypes restType, float restBonus)
 
     float rest_bonus_max = float(next_level_xp) * 1.5f / 2;
     // Classic 1.60 Legacy perk Well Rested 1225478: the rested experience cap is increased (aura 656, percent)
-    if (restType == REST_TYPE_XP)
+    if (restType == REST_TYPE_XP && sRuleset.SpellData().ClassicSpellData())
         if (int32 capPct = _player->GetTotalAuraModifier(SPELL_AURA_656))
             AddPct(rest_bonus_max, capPct);
 
@@ -169,7 +171,7 @@ float RestMgr::CalcExtraPerSec(RestTypes restType, float bubble) const
         {
             float extra = float(_player->m_activePlayerData->NextLevelXP) / 72000.0f * bubble;
             // Classic 1.60 Legacy perk Well Rested 1225478: rested experience accumulates faster (aura 386, percent)
-            if (int32 ratePct = _player->GetTotalAuraModifier(SPELL_AURA_386))
+            if (int32 ratePct = sRuleset.SpellData().ClassicSpellData() ? _player->GetTotalAuraModifier(SPELL_AURA_386) : 0)
                 AddPct(extra, ratePct);
             return extra;
         }

@@ -17,6 +17,7 @@
 
 #include "CharacterPackets.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "ClubUtils.h"
 #include "DB2Stores.h"
 #include "Field.h"
@@ -132,9 +133,14 @@ EnumCharactersResult::CharacterInfoBasic::CharacterInfoBasic(Field const* fields
     if (fields[17].GetUInt64())
         Flags |= CHARACTER_FLAG_LOCKED_BY_BILLING;
 
-    // Classic 1.60: the ruRU client asks for the declensions of a Cyrillic name at every login until this flag is set; a realm without
-    // declined names has nothing to ask for
-    if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED) || !fields[180].GetStringView().empty())
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        // Classic 1.60: the ruRU client asks for the declensions of a Cyrillic name at every login until this flag is set; a realm without
+        // declined names has nothing to ask for
+        if (!sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED) || !fields[180].GetStringView().empty())
+            Flags |= CHARACTER_FLAG_DECLINED;
+    }
+    else if (sWorld->getBoolConfig(CONFIG_DECLINED_NAMES_USED) && !fields[180].GetStringView().empty())
         Flags |= CHARACTER_FLAG_DECLINED;
 
     if (atLoginFlags & AT_LOGIN_CUSTOMIZE)
@@ -248,9 +254,14 @@ ByteBuffer& operator<<(ByteBuffer& data, EnumCharactersResult::CharacterInfoBasi
     for (EnumCharactersResult::CharacterInfoBasic::VisualItemInfo const& visualItem : charInfo.VisualItems)
         data << visualItem;
 
+    bool const classic = ClassicOpcodes::IsClassicClient();
+
     // Classic 1.60: the client wants a character to be logged in once before a character service while this is below 49
     // (GetServiceCharacterInfo().characterServiceRequiresLogin, 70058 0x2402F4F: "Please log into the game with this character")
-    data << int32(std::max<uint32>(charInfo.SaveVersion, 49));
+    if (classic)
+        data << int32(std::max<uint32>(charInfo.SaveVersion, 49));
+    else
+        data << int32(charInfo.SaveVersion);
     data << charInfo.CreateTime;
     data << charInfo.LastActiveTime;
     data << int32(charInfo.LastLoginVersion);
@@ -262,17 +273,19 @@ ByteBuffer& operator<<(ByteBuffer& data, EnumCharactersResult::CharacterInfoBasi
     data << int32(charInfo.TimerunningSeasonID);
     data << uint32(charInfo.OverrideSelectScreenFileDataID);
     data << uint32(charInfo.RealmQueue);
-    data << int32(sRealmList->GetCurrentRealmSuperDistrict()); // Classic 1.60.1.70009: character's SuperDistrictID (client reader rva 0x7F0669): Cfg_SuperDistrict 1 PvP, 2 Normal, 3 RP,
-                                                // 4 Hardcore; must match the realm entry's superDistrictID (Realm.SuperDistrictID). 137 (content set) did not show the character
+    if (classic)
+        data << int32(sRealmList->GetCurrentRealmSuperDistrict()); // Classic 1.60.1.70009: character's SuperDistrictID (client reader rva 0x7F0669): Cfg_SuperDistrict 1 PvP, 2 Normal, 3 RP,
+                                                    // 4 Hardcore; must match the realm entry's superDistrictID (Realm.SuperDistrictID). 137 (content set) did not show the character
 
     for (ChrCustomizationChoice const& customization : charInfo.Customizations)
         data << customization;
 
     // Classic 1.60.1.70009: Surname (max 48 chars) follows Name; character select shows it after the name ("Name Surname")
-    std::string surname = sCharacterCache->GetCharacterSurnameByGuid(charInfo.Guid);
+    std::string surname = classic ? sCharacterCache->GetCharacterSurnameByGuid(charInfo.Guid) : std::string();
 
     data << SizedString::BitsSize<6>(charInfo.Name);
-    data << SizedString::BitsSize<6>(surname);
+    if (classic)
+        data << SizedString::BitsSize<6>(surname);
     data << Bits<1>(charInfo.FirstLogin);
     data << Bits<1>(charInfo.RealmInfoFound);
     data << Bits<1>(charInfo.IsRealmOffline);
@@ -280,7 +293,8 @@ ByteBuffer& operator<<(ByteBuffer& data, EnumCharactersResult::CharacterInfoBasi
     data.FlushBits();
 
     data << SizedString::Data(charInfo.Name);
-    data << SizedString::Data(surname);
+    if (classic)
+        data << SizedString::Data(surname);
 
     return data;
 }
@@ -471,14 +485,19 @@ void CheckCharacterNameAvailability::Read()
     _worldPacket >> SequenceIndex;
     // Classic 1.60.1.70009: 6 bit name length, 3 unknown bits, 6 bit surname length, then name and surname data
     // (e.g. "gear" + "fd": 10 04 67656172 6664)
+    bool const classic = ClassicOpcodes::IsClassicClient();
     std::string surname;
     _worldPacket >> SizedString::BitsSize<6>(Name);
-    _worldPacket.ReadBits(3);
-    _worldPacket >> SizedString::BitsSize<6>(surname);
-    _worldPacket.ResetBitPos();
+    if (classic)
+    {
+        _worldPacket.ReadBits(3);
+        _worldPacket >> SizedString::BitsSize<6>(surname);
+        _worldPacket.ResetBitPos();
+    }
 
     _worldPacket >> SizedString::Data(Name);
-    _worldPacket >> SizedString::Data(surname);
+    if (classic)
+        _worldPacket >> SizedString::Data(surname);
 }
 
 WorldPacket const* CheckCharacterNameAvailabilityResult::Write()
@@ -495,22 +514,28 @@ void CreateCharacter::Read()
 
     // Classic 1.60.1.70009: 2 unknown bits and a 6 bit surname length after the flags, an unknown int32 (-1) before
     // TimerunningSeasonID and the surname after the name (captured: 08 00 80 | 5f 0b 01 | 12000000 ffffffff 00000000 | "Df" "Df")
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket >> SizedString::BitsSize<6>(CreateInfo->Name);
     _worldPacket >> OptionalInit(CreateInfo->TemplateSet);
     _worldPacket >> Bits<1>(CreateInfo->IsTrialBoost);
     _worldPacket >> Bits<1>(CreateInfo->UseNPE);
     _worldPacket >> Bits<1>(CreateInfo->HardcoreSelfFound);
-    _worldPacket.ReadBits(2);
-    _worldPacket >> SizedString::BitsSize<6>(CreateInfo->Surname);
-    _worldPacket.ResetBitPos();
+    if (classic)
+    {
+        _worldPacket.ReadBits(2);
+        _worldPacket >> SizedString::BitsSize<6>(CreateInfo->Surname);
+        _worldPacket.ResetBitPos();
+    }
     _worldPacket >> CreateInfo->Race;
     _worldPacket >> CreateInfo->Class;
     _worldPacket >> CreateInfo->Sex;
     _worldPacket >> Size<uint32>(CreateInfo->Customizations);
-    _worldPacket.read_skip<int32>();
+    if (classic)
+        _worldPacket.read_skip<int32>();
     _worldPacket >> CreateInfo->TimerunningSeasonID;
     _worldPacket >> SizedString::Data(CreateInfo->Name);
-    _worldPacket >> SizedString::Data(CreateInfo->Surname);
+    if (classic)
+        _worldPacket >> SizedString::Data(CreateInfo->Surname);
     if (CreateInfo->TemplateSet)
         _worldPacket >> *CreateInfo->TemplateSet;
 
@@ -545,29 +570,35 @@ void CharacterRenameRequest::Read()
     RenameInfo = std::make_shared<CharacterRenameInfo>();
 
     // Classic 1.60: 6 bit surname length after the name length, surname after the name (captured: 01e00e180108 | 14 20 | "Hunty" "fd")
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket >> RenameInfo->Guid;
     _worldPacket >> SizedString::BitsSize<6>(RenameInfo->NewName);
-    _worldPacket >> SizedString::BitsSize<6>(RenameInfo->NewSurname);
+    if (classic)
+        _worldPacket >> SizedString::BitsSize<6>(RenameInfo->NewSurname);
 
     _worldPacket >> SizedString::Data(RenameInfo->NewName);
-    _worldPacket >> SizedString::Data(RenameInfo->NewSurname);
+    if (classic)
+        _worldPacket >> SizedString::Data(RenameInfo->NewSurname);
 }
 
 WorldPacket const* CharacterRenameResult::Write()
 {
     // Classic 1.60: 6 bit surname length after the name length, surname after the name (like the request; without it the
     // client shows "rename failed" for a successful rename)
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket << uint32(Result);
     _worldPacket << OptionalInit(Guid);
     _worldPacket << SizedString::BitsSize<6>(Name);
-    _worldPacket << SizedString::BitsSize<6>(Surname);
+    if (classic)
+        _worldPacket << SizedString::BitsSize<6>(Surname);
     _worldPacket.FlushBits();
 
     if (Guid)
         _worldPacket << *Guid;
 
     _worldPacket << SizedString::Data(Name);
-    _worldPacket << SizedString::Data(Surname);
+    if (classic)
+        _worldPacket << SizedString::Data(Surname);
 
     return &_worldPacket;
 }
@@ -584,12 +615,17 @@ void CharCustomize::Read()
 
     // Classic 1.60: 6 bit name length, 3 unknown bits, 6 bit surname length (like CheckCharacterNameAvailability), surname after
     // the name (captured: ... | 14 04 | "Hello" "ff")
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket >> SizedString::BitsSize<6>(CustomizeInfo->CharName);
-    _worldPacket.ReadBits(3);
-    _worldPacket >> SizedString::BitsSize<6>(CustomizeInfo->CharSurname);
-    _worldPacket.ResetBitPos();
+    if (classic)
+    {
+        _worldPacket.ReadBits(3);
+        _worldPacket >> SizedString::BitsSize<6>(CustomizeInfo->CharSurname);
+        _worldPacket.ResetBitPos();
+    }
     _worldPacket >> SizedString::Data(CustomizeInfo->CharName);
-    _worldPacket >> SizedString::Data(CustomizeInfo->CharSurname);
+    if (classic)
+        _worldPacket >> SizedString::Data(CustomizeInfo->CharSurname);
 
     SortCustomizations(CustomizeInfo->Customizations);
 }
@@ -612,12 +648,15 @@ WorldPacket const* CharCustomizeSuccess::Write()
         _worldPacket << customization;
 
     // Classic 1.60: surname length and data after the name, as in SMSG_CHARACTER_RENAME_RESULT (not captured yet)
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket << SizedString::BitsSize<6>(CharName);
-    _worldPacket << SizedString::BitsSize<6>(CharSurname);
+    if (classic)
+        _worldPacket << SizedString::BitsSize<6>(CharSurname);
     _worldPacket.FlushBits();
 
     _worldPacket << SizedString::Data(CharName);
-    _worldPacket << SizedString::Data(CharSurname);
+    if (classic)
+        _worldPacket << SizedString::Data(CharSurname);
 
     return &_worldPacket;
 }
@@ -636,18 +675,23 @@ void CharRaceOrFactionChange::Read()
 
     // Classic 1.60: 3 unknown bits and a 6 bit surname length after the name length, surname after the name
     // (captured: 8a 02 | guid | 01 08 5f | 07000000 | "Hello" "ff" | 7 customizations)
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket >> Bits<1>(RaceOrFactionChangeInfo->FactionChange);
     _worldPacket >> SizedString::BitsSize<6>(RaceOrFactionChangeInfo->Name);
-    _worldPacket.ReadBits(3);
-    _worldPacket >> SizedString::BitsSize<6>(RaceOrFactionChangeInfo->Surname);
-    _worldPacket.ResetBitPos();
+    if (classic)
+    {
+        _worldPacket.ReadBits(3);
+        _worldPacket >> SizedString::BitsSize<6>(RaceOrFactionChangeInfo->Surname);
+        _worldPacket.ResetBitPos();
+    }
     _worldPacket >> RaceOrFactionChangeInfo->Guid;
     _worldPacket >> RaceOrFactionChangeInfo->SexID;
     _worldPacket >> RaceOrFactionChangeInfo->RaceID;
     _worldPacket >> RaceOrFactionChangeInfo->InitialRaceID;
     _worldPacket >> Size<uint32>(RaceOrFactionChangeInfo->Customizations);
     _worldPacket >> SizedString::Data(RaceOrFactionChangeInfo->Name);
-    _worldPacket >> SizedString::Data(RaceOrFactionChangeInfo->Surname);
+    if (classic)
+        _worldPacket >> SizedString::Data(RaceOrFactionChangeInfo->Surname);
     for (ChrCustomizationChoice& customization : RaceOrFactionChangeInfo->Customizations)
         _worldPacket >> customization;
 
@@ -664,14 +708,19 @@ WorldPacket const* CharFactionChangeResult::Write()
     if (Display)
     {
         // Classic 1.60: surname length and data after the name, as in SMSG_CHARACTER_RENAME_RESULT (not captured yet)
+        bool const classic = ClassicOpcodes::IsClassicClient();
         _worldPacket << SizedString::BitsSize<6>(Display->Name);
-        _worldPacket << SizedString::BitsSize<6>(Display->Surname);
-        _worldPacket.FlushBits();
+        if (classic)
+        {
+            _worldPacket << SizedString::BitsSize<6>(Display->Surname);
+            _worldPacket.FlushBits();
+        }
         _worldPacket << uint8(Display->SexID);
         _worldPacket << uint8(Display->RaceID);
         _worldPacket << Size<uint32>(*Display->Customizations);
         _worldPacket << SizedString::Data(Display->Name);
-        _worldPacket << SizedString::Data(Display->Surname);
+        if (classic)
+            _worldPacket << SizedString::Data(Display->Surname);
         for (ChrCustomizationChoice customization : *Display->Customizations)
             _worldPacket << customization;
     }
@@ -927,6 +976,16 @@ WorldPacket const* SetFactionVisible::Write()
 void SetPlayerDeclinedNames::Read()
 {
     _worldPacket >> Player;
+
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        for (uint8 i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
+            _worldPacket >> SizedString::BitsSize<7>(DeclinedNames.name[i]);
+
+        for (uint8 i = 0; i < MAX_DECLINED_NAME_CASES; ++i)
+            _worldPacket >> SizedString::Data(DeclinedNames.name[i]);
+        return;
+    }
 
     try
     {

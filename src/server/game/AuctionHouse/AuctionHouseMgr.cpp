@@ -23,11 +23,13 @@
 #include "Bag.h"
 #include "BattlePetMgr.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "CollectionMgr.h"
 #include "Common.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
+#include "ItemRules.h"
 #include "Language.h"
 #include "Log.h"
 #include "Mail.h"
@@ -35,6 +37,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -454,16 +457,15 @@ static uint64 ApplyAuctionDepositRate(uint64 deposit)
 uint64 AuctionHouseMgr::GetCommodityAuctionDeposit(ItemTemplate const* item, Minutes time, uint32 quantity, uint32 depositRate /*= 5*/)
 {
     uint32 sellPrice = item->GetSellPrice();
-    // Classic 1.60: deposit DepositRate% of the vendor price per 2 hours (AuctionHouse.db2: 5 at the faction houses, 25 at the
-    // neutral goblin house, like vanilla), at least 1 copper, no silver rounding
-    uint64 deposit = uint64(std::max(1.0, std::floor(depositRate / 100.0 * quantity * sellPrice))) * (time.count() / (MIN_AUCTION_TIME / MINUTE));
+    // the deposit per ItemRules::MinAuctionTime is the ruleset's (Classic 1.60: DepositRate% of the vendor price per 2 hours, see ItemRules)
+    uint64 deposit = sRuleset.Items().CommodityAuctionDeposit(sellPrice, quantity, depositRate) * (time.count() / (sRuleset.Items().MinAuctionTime() / MINUTE));
     return ApplyAuctionDepositRate(deposit);
 }
 
 uint64 AuctionHouseMgr::GetItemAuctionDeposit(Player const* player, Item const* item, Minutes time, uint32 depositRate /*= 5*/)
 {
     uint32 sellPrice = item->GetSellPrice(player);
-    uint64 deposit = uint64(std::max(1.0, std::floor(sellPrice * (depositRate / 100.0)))) * (time.count() / (MIN_AUCTION_TIME / MINUTE));
+    uint64 deposit = sRuleset.Items().ItemAuctionDeposit(sellPrice, depositRate) * (time.count() / (sRuleset.Items().MinAuctionTime() / MINUTE));
     return ApplyAuctionDepositRate(deposit);
 }
 
@@ -1473,6 +1475,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
     TimePoint curTime = GameTime::Now();
 
     auto throttleItr = _replicateThrottleMap.find(player->GetGUID());
+    bool const classic = ClassicOpcodes::IsClassicClient();
     if (throttleItr != _replicateThrottleMap.end())
     {
         bool const sameScan = throttleItr->second.Global == global && throttleItr->second.Cursor == cursor && throttleItr->second.Tombstone == tombstone;
@@ -1481,7 +1484,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
         // request that marks it finished, so "restart an unfinished scan at once" let every new request rebuild the whole
         // auction list, item data included, with no cooldown at all; with the auction house bot's thousands of listings that
         // can slow the auction house down for everyone. The cooldown now holds for every new scan.
-        bool const freshScan = !global && !cursor && !tombstone;
+        bool const freshScan = classic && !global && !cursor && !tombstone; // retail: upstream
         if (!sameScan && !freshScan)
             return;
 
@@ -1504,7 +1507,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
         throttleItr->second.Global = sAuctionMgr->GenerateReplicationId();
     }
 
-    if (_itemsByAuctionId.empty())
+    if (_itemsByAuctionId.empty() || (!classic && !count))
         return;
 
     // Classic 1.60: a count of 0 asks for everything at once (the answer was empty before).
@@ -1519,7 +1522,7 @@ void AuctionHouseObject::BuildReplicate(WorldPackets::AuctionHouse::AuctionRepli
         WorldPackets::AuctionHouse::AuctionItem& auctionItem = replicateResponse.Items.emplace_back();
         // Classic 1.60 has no separate commodity scan, so stackable goods (cloth, herbs, potions: most of what the auction
         // house bot sells) carry their item too; without it a scanning add-on could not tell what they were.
-        auction.BuildAuctionItem(&auctionItem, true, true, true, auction.Bidder.IsEmpty());
+        auction.BuildAuctionItem(&auctionItem, classic, true, true, auction.Bidder.IsEmpty());
         if (!--count)
             break;
     }

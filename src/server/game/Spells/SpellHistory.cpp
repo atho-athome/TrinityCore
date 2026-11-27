@@ -26,9 +26,11 @@
 #include "Pet.h"
 #include "PetPackets.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellInfo.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "World.h"
@@ -519,9 +521,12 @@ void SpellHistory::StartCooldown(SpellInfo const* spellInfo, uint32 itemId, Spel
         {
             // the cooldown event of a "cooldown on event" spell (Stealth) still has to end the waiting (on hold) entry, or the spell
             // stays "not ready" until the next login
-            auto itr = _spellCooldowns.find(spellInfo->Id);
-            if (itr != _spellCooldowns.end() && itr->second.OnHold)
-                EraseCooldown(itr);
+            if (sRuleset.SpellMechanics().OnHoldCooldownAlwaysReplaced())
+            {
+                auto itr = _spellCooldowns.find(spellInfo->Id);
+                if (itr != _spellCooldowns.end() && itr->second.OnHold)
+                    EraseCooldown(itr);
+            }
             return;
         }
     }
@@ -582,7 +587,7 @@ void SpellHistory::AddCooldown(uint32 spellId, uint32 itemId, TimePoint cooldown
     // An entry on hold (cooldown on event, e.g. Stealth) is always replaced by the real cooldown when the event comes: its end time is only
     // a placeholder (cast time + base cooldown), so a cooldown shortened by spell mods (Camouflage on Stealth, -2..-6 s) that ends earlier
     // would otherwise leave the spell on hold, "not ready" until the next login.
-    if (cooldownEnd > cooldownEntry.CooldownEnd || categoryEnd > cooldownEntry.CategoryEnd || onHold || cooldownEntry.OnHold)
+    if (cooldownEnd > cooldownEntry.CooldownEnd || categoryEnd > cooldownEntry.CategoryEnd || onHold || (cooldownEntry.OnHold && sRuleset.SpellMechanics().OnHoldCooldownAlwaysReplaced()))
     {
         cooldownEntry.SpellId = spellId;
         cooldownEntry.CooldownEnd = cooldownEnd;

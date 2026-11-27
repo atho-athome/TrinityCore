@@ -44,7 +44,8 @@ WorldPacket const* QueryGuildInfoResponse::Write()
         _worldPacket << uint32(Info->BorderStyle);
         _worldPacket << uint32(Info->BorderColor);
         _worldPacket << uint32(Info->BackgroundColor);
-        _worldPacket << int32(0);   // Classic 1.60 (reader rva 0xA235E0 in 70058): a sixth emblem int32 before the ranks
+        if (ClassicOpcodes::IsClassicClient())
+            _worldPacket << int32(0);   // Classic 1.60 (reader rva 0xA235E0 in 70058): a sixth emblem int32 before the ranks
         for (GuildInfo::GuildInfoRank const& rank : Info->Ranks)
         {
             _worldPacket << uint32(rank.RankID);
@@ -100,16 +101,19 @@ ByteBuffer& operator<<(ByteBuffer& data, GuildRosterMemberData const& rosterMemb
     data << int32(rosterMemberData.TimerunningSeasonID);
 
     // Classic 1.60 (member reader rva 0x8F5C10 in 70058): the surname (9 bit length) follows the name
-    std::string const surname = sCharacterCache->GetCharacterSurnameByGuid(rosterMemberData.Guid);
+    bool const classic = ClassicOpcodes::IsClassicClient();
+    std::string const surname = classic ? sCharacterCache->GetCharacterSurnameByGuid(rosterMemberData.Guid) : std::string();
     data << SizedString::BitsSize<6>(rosterMemberData.Name);
-    data << SizedString::BitsSize<9>(surname);
+    if (classic)
+        data << SizedString::BitsSize<9>(surname);
     data << SizedString::BitsSize<8>(rosterMemberData.Note);
     data << SizedString::BitsSize<8>(rosterMemberData.OfficerNote);
     data << Bits<1>(rosterMemberData.Authenticated);
     data.FlushBits();
 
     data << SizedString::Data(rosterMemberData.Name);
-    data << SizedString::Data(surname);
+    if (classic)
+        data << SizedString::Data(surname);
     data << SizedString::Data(rosterMemberData.Note);
     data << SizedString::Data(rosterMemberData.OfficerNote);
 
@@ -187,8 +191,10 @@ WorldPacket const* GuildInvite::Write()
 {
     // Classic 1.60 (live 70938 sniff 4, 2026-11-15): the inviter's surname (9 bit length) follows the name, like the other guild
     // messages; bits name (6), surname (9), guild (7), old guild (7), and the surname text right after the name text
+    bool const classic = ClassicOpcodes::IsClassicClient();
     _worldPacket << SizedString::BitsSize<6>(InviterName);
-    _worldPacket << SizedString::BitsSize<9>(InviterSurname);
+    if (classic)
+        _worldPacket << SizedString::BitsSize<9>(InviterSurname);
     _worldPacket << SizedString::BitsSize<7>(GuildName);
     _worldPacket << SizedString::BitsSize<7>(OldGuildName);
     _worldPacket.FlushBits();
@@ -206,7 +212,8 @@ WorldPacket const* GuildInvite::Write()
     _worldPacket << int32(AchievementPoints);
 
     _worldPacket << SizedString::Data(InviterName);
-    _worldPacket << SizedString::Data(InviterSurname);
+    if (classic)
+        _worldPacket << SizedString::Data(InviterSurname);
     _worldPacket << SizedString::Data(GuildName);
     _worldPacket << SizedString::Data(OldGuildName);
 
@@ -225,6 +232,20 @@ WorldPacket const* GuildEventStatusChange::Write()
 
 WorldPacket const* GuildEventPresenceChange::Write()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket << Guid;
+        _worldPacket << uint32(VirtualRealmAddress);
+
+        _worldPacket << SizedString::BitsSize<6>(Name);
+        _worldPacket << Bits<1>(LoggedOn);
+        _worldPacket.FlushBits();
+
+        _worldPacket << SizedString::Data(Name);
+
+        return &_worldPacket;
+    }
+
     // Classic 1.60 (client reader rva 0x8F90C0 in 70058): name (6 bit length) and surname (9 bit length), no Mobile bit
     std::string const surname = sCharacterCache->GetCharacterSurnameByGuid(Guid);
     _worldPacket << Guid;
@@ -253,6 +274,19 @@ WorldPacket const* GuildEventMotd::Write()
 
 WorldPacket const* GuildEventPlayerJoined::Write()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket << Guid;
+        _worldPacket << uint32(VirtualRealmAddress);
+
+        _worldPacket << SizedString::BitsSize<6>(Name);
+        _worldPacket.FlushBits();
+
+        _worldPacket << SizedString::Data(Name);
+
+        return &_worldPacket;
+    }
+
     // Classic 1.60 (guild switch case 0x31): name (6 bit length) and surname (9 bit length)
     std::string const surname = sCharacterCache->GetCharacterSurnameByGuid(Guid);
     _worldPacket << Guid;
@@ -302,6 +336,27 @@ WorldPacket const* GuildEventLogQueryResults::Write()
 
 WorldPacket const* GuildEventPlayerLeft::Write()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket << Bits<1>(Removed);
+        _worldPacket << SizedString::BitsSize<6>(LeaverName);
+
+        if (Removed)
+        {
+            _worldPacket << SizedString::BitsSize<6>(RemoverName);
+
+            _worldPacket << RemoverGUID;
+            _worldPacket << uint32(RemoverVirtualRealmAddress);
+            _worldPacket << SizedString::Data(RemoverName);
+        }
+
+        _worldPacket << LeaverGUID;
+        _worldPacket << uint32(LeaverVirtualRealmAddress);
+        _worldPacket << SizedString::Data(LeaverName);
+
+        return &_worldPacket;
+    }
+
     // Classic 1.60 (guild switch case 0x32, 70790 reader rva 0x7239F0): every name is followed by a surname with a 9 bit length,
     // like PLAYER_JOINED. Bits: Removed, leaver name (6), leaver surname (9), [remover name (6), remover surname (9)], flush; then
     // [remover guid, realm, name, surname] and leaver guid, realm, name, surname. Without the surnames the client took the
@@ -378,6 +433,24 @@ void GuildSetRankPermissions::Read()
 
 WorldPacket const* GuildEventNewLeader::Write()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket << Bits<1>(SelfPromoted);
+        _worldPacket << SizedString::BitsSize<6>(OldLeaderName);
+        _worldPacket << SizedString::BitsSize<6>(NewLeaderName);
+        _worldPacket.FlushBits();
+
+        _worldPacket << OldLeaderGUID;
+        _worldPacket << uint32(OldLeaderVirtualRealmAddress);
+        _worldPacket << NewLeaderGUID;
+        _worldPacket << uint32(NewLeaderVirtualRealmAddress);
+
+        _worldPacket << SizedString::Data(OldLeaderName);
+        _worldPacket << SizedString::Data(NewLeaderName);
+
+        return &_worldPacket;
+    }
+
     // Classic 1.60 (guild switch case 0x33, 70790 reader rva 0x723C60): like PLAYER_LEFT, every name is followed by a surname with a
     // 9 bit length. Bits: SelfPromoted, old name (6), old surname (9), new name (6), new surname (9), flush; then both guids and
     // realms, then old name, old surname, new name, new surname. The client keeps the first guid, name and surname together, so the
@@ -704,6 +777,18 @@ WorldPacket const* GuildBankQueryResults::Write()
     return &_worldPacket;
 }
 
+namespace
+{
+// player inventory position of the guild bank packets: no ContainerSlot means the backpack/equipment (INVENTORY_SLOT_BAG_0)
+void PlayerSlotFromClient(Optional<uint8>& containerSlot, uint8& containerItemSlot)
+{
+    if (containerSlot)
+        WorldPackets::Item::InventoryPosFromClient(*containerSlot, containerItemSlot);
+    else
+        containerItemSlot = WorldPackets::Item::InventorySlotFromClient(containerItemSlot);
+}
+}
+
 void AutoGuildBankItem::Read()
 {
     _worldPacket >> Banker;
@@ -714,6 +799,8 @@ void AutoGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void StoreGuildBankItem::Read()
@@ -726,6 +813,8 @@ void StoreGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SwapItemWithGuildBankItem::Read()
@@ -738,6 +827,8 @@ void SwapItemWithGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SwapGuildBankItemWithGuildBankItem::Read()
@@ -769,6 +860,8 @@ void MergeItemWithGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SplitItemToGuildBank::Read()
@@ -782,6 +875,8 @@ void SplitItemToGuildBank::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void MergeGuildBankItemWithItem::Read()
@@ -795,6 +890,8 @@ void MergeGuildBankItemWithItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SplitGuildBankItemToInventory::Read()
@@ -808,6 +905,8 @@ void SplitGuildBankItemToInventory::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void AutoStoreGuildBankItem::Read()

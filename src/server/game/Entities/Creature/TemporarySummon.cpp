@@ -19,6 +19,7 @@
 #include "CellImpl.h"
 #include "CharmInfo.h"
 #include "CreatureAI.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "GameObject.h"
 #include "GameObjectAI.h"
@@ -29,6 +30,7 @@
 #include "ObjectMgr.h"
 #include "Pet.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "SmoothPhasing.h"
 #include "SpellMgr.h"
 #include <boost/container/small_vector.hpp>
@@ -276,7 +278,7 @@ void TempSummon::InitStats(WorldObject* summoner, Milliseconds duration)
             // caster's). A totem template whose content tuning holds it to a low level made a level 1 totem, and a creature's aggro radius
             // grows a yard for every level its target is below it (Creature::GetAttackDistance, up to 45 yd): mobs ran at a shaman's
             // Stoneskin Totem from across the camp (Discord 2026-11-16, "totems with a huge aggro range").
-            if (!classicCasterLevel && IsTotem() && unitSummoner->IsPlayer())
+            if (!classicCasterLevel && IsTotem() && unitSummoner->IsPlayer() && sRuleset.Creatures().PlayerTotemsTakePlayerLevel())
             {
                 level = std::max<uint8>(unitSummoner->GetLevel(), 1);
                 classicCasterLevel = true;

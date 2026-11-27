@@ -16,6 +16,7 @@
  */
 
 #include "ReputationPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::Reputation
@@ -57,6 +58,14 @@ ByteBuffer& operator<<(ByteBuffer& data, WorldPackets::Reputation::FactionStandi
 {
     // Classic 1.60 (official sniff 70205): index, change, new standing, 0 ("(70, 50) 2265", then "(70, 50) 2315"); the client
     // shows the second value as the gain, TC's index/standing/faction made it print the whole standing
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        data << int32(factionStanding.Index);
+        data << int32(factionStanding.Standing);
+        data << int32(factionStanding.FactionID);
+        return data;
+    }
+
     data << int32(factionStanding.Index);
     data << int32(factionStanding.Change);
     data << int32(factionStanding.Standing);

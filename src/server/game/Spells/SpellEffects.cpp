@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "ProgressionRules.h"
 #include "Spell.h"
 #include "AccountMgr.h"
 #include "AreaTrigger.h"
@@ -31,6 +32,7 @@
 #include "Conversation.h"
 #include "Creature.h"
 #include "CreatureAI.h"
+#include "CreatureRules.h"
 #include "CreatureTextMgr.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
@@ -67,17 +69,20 @@
 #include "QuestMgr.h"
 #include "ReputationMgr.h"
 #include "RestMgr.h"
+#include "Ruleset.h"
 #include "SceneObject.h"
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
 #include "SkillExtraItems.h"
 #include "SocialMgr.h"
-#include "ClassicRounding.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellHistory.h"
+#include "SpellDataRules.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
+#include "SpellRules.h"
 #include "TalentPackets.h"
 #include "TemporarySummon.h"
 #include "Totem.h"
@@ -575,7 +580,7 @@ void Spell::EffectSchoolDMG()
             int32 bonus = unitCaster->SpellDamageBonusDone(unitTarget, m_spellInfo, damage, SPELL_DIRECT_DAMAGE, *effectInfo, 1, this);
             // Classic 1.60: "Deals $s2 times as much damage to Plants" (spell_versus_bonus, ClassicVersusBonus.h)
             float const versus = sSpellMgr->GetClassicVersusFactor(m_spellInfo->Id, ClassicVersusBonus::Kind::Damage, unitTarget);
-            damage = ClassicRounding::RoundByFraction(bonus * (1.0 + variance) * versus, rand_norm());
+            damage = sRuleset.Spells().VariedAmount(bonus, variance, versus);
             damage = unitTarget->SpellDamageBonusTaken(unitCaster, m_spellInfo, damage, SPELL_DIRECT_DAMAGE);
         }
 
@@ -1181,7 +1186,7 @@ void Spell::EffectPowerDrain()
     if (unitCaster)
     {
         int32 bonus = unitCaster->SpellDamageBonusDone(unitTarget, m_spellInfo, drainAmount, SPELL_DIRECT_DAMAGE, *effectInfo, 1, this);
-        drainAmount = ClassicRounding::RoundByFraction(bonus * (1.0 + variance), rand_norm());
+        drainAmount = sRuleset.Spells().VariedAmount(bonus, variance);
         drainAmount = unitTarget->SpellDamageBonusTaken(unitCaster, m_spellInfo, drainAmount, SPELL_DIRECT_DAMAGE);
     }
 
@@ -1299,7 +1304,7 @@ void Spell::EffectHeal()
     else
     {
         int32 bonus = unitCaster->SpellHealingBonusDone(unitTarget, m_spellInfo, addhealth, HEAL, *effectInfo, 1, this);
-        addhealth = ClassicRounding::RoundByFraction(bonus * (1.0 + variance), rand_norm());
+        addhealth = sRuleset.Spells().VariedAmount(bonus, variance);
     }
 
     addhealth = unitTarget->SpellHealingBonusTaken(unitCaster, m_spellInfo, addhealth, HEAL);
@@ -1342,7 +1347,7 @@ void Spell::EffectHealMechanical()
     if (unitCaster)
         heal = unitCaster->SpellHealingBonusDone(unitTarget, m_spellInfo, heal, HEAL, *effectInfo, 1, this);
 
-    heal = ClassicRounding::RoundByFraction(heal * (1.0 + variance), rand_norm());
+    heal = sRuleset.Spells().VariedAmount(heal, variance);
     if (unitCaster)
         heal = unitTarget->SpellHealingBonusTaken(unitCaster, m_spellInfo, heal, HEAL);
 
@@ -1363,7 +1368,7 @@ void Spell::EffectHealthLeech()
     if (unitCaster)
         bonus = unitCaster->SpellDamageBonusDone(unitTarget, m_spellInfo, damage, SPELL_DIRECT_DAMAGE, *effectInfo, 1, this);
 
-    damage = ClassicRounding::RoundByFraction(bonus * (1.0 + variance), rand_norm());
+    damage = sRuleset.Spells().VariedAmount(bonus, variance);
 
     if (unitCaster)
         damage = unitTarget->SpellDamageBonusTaken(unitCaster, m_spellInfo, damage, SPELL_DIRECT_DAMAGE);
@@ -1408,7 +1413,7 @@ void Spell::DoCreateItem(uint32 itemId, ItemContext context /*= ItemContext::NON
     uint32 num_to_add = std::clamp<int32>(GetEffectValueAsInt(), 1, pProto->GetMaxStackSize());
 
     // Classic 1.60 Legacy perk Master Chef 1225457: cooking recipes have a chance to create an extra result
-    if (int32 extraChance = player->GetClassicLegacyPerkAmount(1225457, EFFECT_0))
+    if (int32 extraChance = sRuleset.SpellData().ClassicSpellData() ? player->GetClassicLegacyPerkAmount(1225457, EFFECT_0) : 0)
     {
         SkillLineAbilityMapBounds bounds = sSpellMgr->GetSkillLineAbilityMapBounds(m_spellInfo->Id);
         bool cooking = std::any_of(bounds.first, bounds.second, [](auto const& pair) { return pair.second->SkillLine == SKILL_COOKING; });
@@ -1418,7 +1423,7 @@ void Spell::DoCreateItem(uint32 itemId, ItemContext context /*= ItemContext::NON
 
     // Classic 1.60 Legacy perk Meticulous 1225465: "Grants a $s1% chance to gain extra results from First Aid recipes and from Alchemy
     // Elixir, Potion, Draught, and Flask recipes." (draughts are potions in the item data)
-    if (int32 extraChance = player->GetClassicLegacyPerkAmount(1225465, EFFECT_0))
+    if (int32 extraChance = sRuleset.SpellData().ClassicSpellData() ? player->GetClassicLegacyPerkAmount(1225465, EFFECT_0) : 0)
     {
         bool const alchemyConsumable = pProto->GetClass() == ITEM_CLASS_CONSUMABLE && (pProto->GetSubClass() == ITEM_SUBCLASS_POTION
             || pProto->GetSubClass() == ITEM_SUBCLASS_ELIXIR || pProto->GetSubClass() == ITEM_SUBCLASS_FLASK);
@@ -1687,8 +1692,8 @@ void Spell::EffectEnergize()
 
     // Classic 1.60 (game rule 112): combo points belong to one target. The client shows them and allows finishers only while
     // UnitData ClassicComboTarget is the current target (official sniff: set when Sinister Strike awards the first point), and
-    // building points on another target starts over from zero
-    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->IsPlayer())
+    // building points on another target starts over from zero (SpellMechanicsRules::ComboPointsBelongToOneTarget)
+    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->IsPlayer() && sRuleset.SpellMechanics().ComboPointsBelongToOneTarget())
     {
         if (Unit* comboTarget = m_targets.GetUnitTarget(); comboTarget && comboTarget != unitCaster)
         {
@@ -1705,7 +1710,9 @@ void Spell::EffectEnergize()
     // Classic 1.60: a warrior's combo point is the Overpower window. It comes from 1282733 "Overpower" (after a dodge, or the Bloodthrill talent),
     // whose own aura lasts 5 s; the point is cleared when that time is up (Unit::UpdateReactives). The window used to start only on a dodge and
     // last 4 s, so the button went dark a second early, and a Bloodthrill point never went away.
-    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->GetClass() == CLASS_WARRIOR && unitCaster->IsPlayer())
+    // (SpellMechanicsRules::WarriorComboPointIsOverpowerWindow)
+    if (power == POWER_COMBO_POINTS && unitTarget == unitCaster && unitCaster->GetClass() == CLASS_WARRIOR && unitCaster->IsPlayer()
+        && sRuleset.SpellMechanics().WarriorComboPointIsOverpowerWindow())
     {
         int32 const window = m_spellInfo->GetDuration();
         unitCaster->StartReactiveTimer(REACTIVE_OVERPOWER, window > 0 ? uint32(window) : 5000u);
@@ -2415,7 +2422,7 @@ void Spell::EffectPickPocket()
         // Empty pockets (no item rolled and no money: often at low level, where both money rolls can be 0 and the Tirisfal Scarlets'
         // item chances add up to about 28%): an empty loot opens no window on the client, so the rogue saw nothing happen and the next
         // try said "already pickpocketed" (Discord 11-16). Say there is no loot instead; the pockets stay picked until the refill.
-        if (creature->m_loot->isLooted())
+        if (sRuleset.SpellMechanics().EmptyPickPocketSendsLootError() && creature->m_loot->isLooted())
         {
             player->SendLootError(creature->m_loot->GetGUID(), creature->GetGUID(), LOOT_ERROR_NO_LOOT);
             return;
@@ -2524,7 +2531,7 @@ void Spell::EffectLearnSkill()
         // the skill is never granted). Mirror the Player::AddSpell fallback:
         // for a primary profession with no rcInfo, derive the max from the
         // classic apprentice→grand-master tier table and grant the skill.
-        if (IsPrimaryProfessionSkill(skillid))
+        if (sRuleset.Progression().PrimaryProfessionsWithoutRaceClassInfo() && IsPrimaryProfessionSkill(skillid))
         {
             static constexpr uint16 kPrimaryProfessionTierMax[] = { 75, 150, 225, 300, 375, 450 };
             uint16 tierIdx = skillTier >= 1 ? uint16(skillTier - 1) : uint16(0);
@@ -2734,14 +2741,16 @@ void Spell::EffectEnchantItemTmp()
     }
 
     // select enchantment duration (Classic 1.60 poisons and imbues: from the spell, e.g. 1800 s, the enchant has none)
+    // (SpellMechanicsRules::TemporaryEnchantDurationAndChargesFromSpell)
+    bool const fromSpell = sRuleset.SpellMechanics().TemporaryEnchantDurationAndChargesFromSpell();
     uint32 duration = pEnchant->Duration;
-    if (!duration && effectValue > 0)
+    if (fromSpell && !duration && effectValue > 0)
         duration = uint32(effectValue);
 
     // Classic 1.60 rogue poisons: "$m2 charges" (or $m3) is the last dummy effect after this one whose value is not the duration; a charge
     // is used by each application (Player::CastItemCombatSpell). vMaNGOS keeps the same charges in spell_enchant_charges.
     uint32 charges = 0;
-    if (m_spellInfo->SpellFamilyName == SPELLFAMILY_ROGUE)
+    if (fromSpell && m_spellInfo->SpellFamilyName == SPELLFAMILY_ROGUE)
         for (SpellEffectInfo const& spellEffectInfo : m_spellInfo->GetEffects())
             if (spellEffectInfo.EffectIndex > effectInfo->EffectIndex && spellEffectInfo.IsEffect(SPELL_EFFECT_DUMMY))
                 if (int32 const value = int32(spellEffectInfo.CalcValue(m_caster)); value > 0 && uint32(value) != duration)
@@ -2858,7 +2867,9 @@ void Spell::EffectSummonPet()
             //OldSummon->GetMap()->Remove(OldSummon->ToCreature(), false);
 
             float px, py, pz;
-            auto offset = PetFollowPosition::RecallOffset(OldSummon->getPetType(), OldSummon->GetFollowAngle());
+            auto offset = sRuleset.Creatures().HunterPetFollowPosition()
+                ? PetFollowPosition::RecallOffset(OldSummon->getPetType(), OldSummon->GetFollowAngle())
+                : PetFollowPosition::Offset{ 0.0f, 0.0f };
             owner->GetClosePoint(px, py, pz, OldSummon->GetCombatReach(), offset.Distance, offset.Angle);
 
             OldSummon->NearTeleportTo(px, py, pz, OldSummon->GetOrientation());
@@ -3733,7 +3744,8 @@ void Spell::EffectFeedPet()
 
     ExecuteLogEffectDestroyItem(effectInfo->Effect, foodItem->GetEntry());
 
-    // Classic 1.60: food gives hunter pets happiness, the trigger (Feed Pet Effect 1539) adds it every 2 s; vanilla benefit by level
+    // Pet::HasHappiness (CreatureRules::HunterPetHappinessAndLoyalty): food gives hunter pets happiness, the trigger (Feed Pet Effect 1539)
+    // adds it every 2 s; vanilla benefit by level
     if (pet->HasHappiness())
     {
         int32 benefit = Pet::GetFoodBenefit(pet->GetLevel(), foodItem->GetTemplate()->GetBaseItemLevel());
@@ -4109,6 +4121,9 @@ void Spell::EffectSkinning()
 
         // Classic 1.60: many creatures (the Zephras Isle beasts from the sniffs) have no content tuning; they are Classic content
         ContentTuningEntry const* contentTuning = sContentTuningStore.LookupEntry(creature->GetContentTuning());
+        if (!contentTuning && !sRuleset.SpellMechanics().SkinningIgnoresMissingContentTuning())
+            return;
+
         uint32 skinningSkill = player->GetProfessionSkillForExp(skill, contentTuning ? contentTuning->ExpansionID : 0);
         if (!skinningSkill)
             return;
@@ -4712,9 +4727,8 @@ void Spell::EffectTransmitted()
 
             // end time of range when possible catch fish (FISHING_BOBBER_READY_TIME..GetDuration(m_spellInfo))
             // start time == fish-FISHING_BOBBER_READY_TIME (0..GetDuration(m_spellInfo)-FISHING_BOBBER_READY_TIME)
-            // Classic 1.60 (official beta sniff): the fish bites anywhere from a few seconds after the cast to near the end of
-            // the 30 s channel (8-25 s seen), not only at TC's three fixed times (17/23/25 s)
-            int32 lastSec = irand(3, std::max(3, duration / IN_MILLISECONDS - 5));
+            // SpellMechanicsRules::FishingBiteEndSeconds
+            int32 lastSec = sRuleset.SpellMechanics().FishingBiteEndSeconds(duration);
 
             // Duration of the fishing bobber can't be higher than the Fishing channeling duration
             duration = std::min(duration, duration - lastSec*IN_MILLISECONDS + FISHING_BOBBER_READY_TIME*IN_MILLISECONDS);
@@ -4742,7 +4756,8 @@ void Spell::EffectTransmitted()
 
     go->SetOwnerGUID(unitCaster->GetGUID());
 
-    go->SetLevel(unitCaster->GetLevel());           // Classic 1.60: objects placed by players carry the owner's level (official sniff)
+    if (sRuleset.SpellData().GameObjectSpellsUseOwnerLevel())
+        go->SetLevel(unitCaster->GetLevel());       // Classic 1.60: objects placed by players carry the owner's level (official sniff)
     go->SetSpellId(m_spellInfo->Id);
 
     ExecuteLogEffectSummonObject(effectInfo->Effect, go);
@@ -5397,7 +5412,7 @@ void Spell::EffectActivateSpec()
     Player* player = unitTarget->ToPlayer();
 
     // Classic 1.60 dual spec (checked in Spell::CheckCast)
-    if (m_spellInfo->Id == 63644 || m_spellInfo->Id == 63645)
+    if (sRuleset.SpellData().ClassicSpellData() && (m_spellInfo->Id == 63644 || m_spellInfo->Id == 63645))
     {
         player->ActivateClassicSpecGroup(m_spellInfo->Id == 63644);
         return;

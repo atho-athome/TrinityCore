@@ -19,6 +19,7 @@
 #include "AreaTrigger.h"
 #include "ConditionMgr.h"
 #include "Creature.h"
+#include "CreatureRules.h"
 #include "CreatureGroups.h"
 #include "DB2Structure.h"
 #include "GameObject.h"
@@ -28,6 +29,7 @@
 #include "ObjectAccessor.h"
 #include "PetDefines.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellAuras.h"
 #include "Vehicle.h"
@@ -849,7 +851,8 @@ void SmartAI::StopFollow(bool complete)
         return;
 
     // the guid and credit type are read before the reset above: reading the members here found them already cleared
-    Player* player = ObjectAccessor::GetPlayer(*me, followGUID);
+    // upstream reads the cleared members: no player, so no credit
+    Player* player = sRuleset.Creatures().AIScriptFixes() ? ObjectAccessor::GetPlayer(*me, followGUID) : ObjectAccessor::GetPlayer(*me, _followGUID);
     if (player)
     {
         if (!followCreditType)

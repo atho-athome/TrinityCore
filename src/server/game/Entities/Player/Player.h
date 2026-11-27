@@ -1501,7 +1501,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
 
         // Classic 1.60 ammo: the ammo "slot" names the arrows or bullets shot by the ranged weapon; they stay in the bags.
         // Stored in ActivePlayerData::PvpMedals, whose position the Classic client reads as AmmoID.
-        uint32 GetAmmoId() const { return *m_activePlayerData->PvpMedals; }
+        uint32 GetAmmoId() const;                           // Classic ammo item id (ActivePlayerData::PvpMedals), 0 in retail
         bool SetAmmo(uint32 itemId);                        // 0 = none; false if the player can't use that ammo
         void AutoSelectAmmo();                              // keeps a usable ammo set, or picks one from the bags
         void TakeAmmo();                                    // one shot
@@ -1942,6 +1942,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void RegenerateAll();
         void Regenerate(Powers power);
         void InterruptPowerRegen(Powers power);
+        // when mana was last paid for a spell (Classic 1.60 five second rule)
+        TimePoint GetManaSpentTimestamp() const { return m_manaSpentTimestamp; }
         void RegenerateHealth();
         void setRegenTimerCount(uint32 time) {m_regenTimerCount = time;}
         void setWeaponChangeTimer(uint32 time) {m_weaponChangeTimer = time;}
@@ -2250,7 +2252,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void UpdateDefenseSkill();
 
         float GetHealthBonusFromStamina() const;
-        float GetManaBonusFromIntellect() const;
         Stats GetPrimaryStat() const;
 
         bool UpdateStats(Stats stat) override;
@@ -2283,12 +2284,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
 
         void RecalculateRating(CombatRating cr) { ApplyRatingMod(cr, 0, true);}
         void GetDodgeFromAgility(float &diminishing, float &nondiminishing) const;
-        float GetMeleeCritFromAgility() const;
-        float GetSpellCritFromIntellect() const;
-        float OCTRegenMPPerSpirit() const;
-        float OCTRegenHPPerSpirit() const;
-        float GetClassicDefenseSkillBonus() const;
-        float GetClassicBaseCritAndDodge() const;
         float GetRatingMultiplier(CombatRating cr) const;
         float GetRatingBonusValue(CombatRating cr) const;
         float ApplyRatingDiminishing(CombatRating cr, float bonusValue) const;
@@ -2307,6 +2302,8 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         int32 GetClassicSpellHealingDoneBonus() const { return m_classicSpellHealingDone; }
         int32 GetClassicSpellDamageDoneBonus() const { return m_classicSpellDamageDone; }
         uint32 GetClassicShieldBlockValue() const override;
+        // armor of the equipped items (base and ITEM_MOD_EXTRA_ARMOR), part of UNIT_MOD_ARMOR TOTAL_VALUE
+        float GetClassicItemArmor() const { return m_classicItemArmor; }
 
         bool CanApplyResilience() const override { return true; }
 
@@ -2479,7 +2476,6 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         uint64 ApplyClassicLegacyPriceMod(uint64 price, int32 priceType) const;
         void SetClassicFreeHelpfulSpellsUntil(TimePoint until) { _classicFreeHelpfulSpellsUntil = until; }
         bool HasClassicFreeHelpfulSpells() const;
-        void GrantClassicFreeBankTab();
         bool HasSkill(uint32 skill) const;
         void LearnSkillRewardedSpells(uint32 skillId, uint32 skillValue, Races race);
         int32 GetProfessionSlotFor(uint32 skillId) const;

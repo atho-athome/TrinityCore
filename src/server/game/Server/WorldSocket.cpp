@@ -426,7 +426,9 @@ WorldSocket::ReadDataHandlerResult WorldSocket::ReadDataHandler()
             GetRemoteIpAddress(), rawOpcode, rawOpcode, packet.size() - packet.rpos(),
             Trinity::Impl::ByteArrayToHexStr(packet.data() + packet.rpos(), std::min<std::size_t>(packet.size() - packet.rpos(), 256)));
         // Classic 1.60.1.70009: many client opcodes are not mapped yet, skip them instead of dropping the connection
-        return ReadDataHandlerResult::Ok;
+        if (ClassicOpcodes::IsClassicClient(_clientBuild))
+            return ReadDataHandlerResult::Ok;
+        return ReadDataHandlerResult::Error;
     }
 
     if (rawOpcode != uint32(opcode))
@@ -938,9 +940,12 @@ void WorldSocket::HandleAuthSessionCallback(WorldPackets::Auth::AuthSession cons
     // Classic 1.60: switching ruleset (super district) joins a realm through the world server without a CMSG_CHANGE_REALM_TICKET, so the
     // realm list secret would stay zero and the new connection's session key would not match the client's (it drops the connection at
     // SMSG_ENTER_ENCRYPTED_MODE, CMSG_LOG_DISCONNECT reason 24). The key data stored by the last realm join starts with the client secret.
-    std::array<uint8, 32> clientSecret;
-    std::copy_n(account.Game.KeyData.begin(), clientSecret.size(), clientSecret.begin());
-    _worldSession->SetRealmListSecret(clientSecret);
+    if (ClassicOpcodes::IsClassicClient(_clientBuild))
+    {
+        std::array<uint8, 32> clientSecret;
+        std::copy_n(account.Game.KeyData.begin(), clientSecret.size(), clientSecret.begin());
+        _worldSession->SetRealmListSecret(clientSecret);
+    }
 
     QueueQuery(_worldSession->LoadPermissionsAsync().WithPreparedCallback([this](PreparedQueryResult result)
     {
@@ -953,6 +958,13 @@ void WorldSocket::LoadSessionPermissionsCallback(PreparedQueryResult result)
 {
     // RBAC must be loaded before adding session to check for skip queue permission
     _worldSession->GetRBACData()->LoadFromDBCallback(std::move(result));
+
+    // retail client: sent right away (upstream)
+    if (!ClassicOpcodes::IsClassicClient(_clientBuild))
+    {
+        SendEnterEncryptedMode();
+        return;
+    }
 
     // Classic 1.60: the client verifies this packet with the server key the launcher writes into its key store, and it builds that
     // store while logging in. Sent right away it can arrive before the launcher's scan patched the store (the first attempt then fails
@@ -976,7 +988,8 @@ void WorldSocket::SendEnterEncryptedMode()
 {
     WorldPackets::Auth::EnterEncryptedMode enterEncryptedMode(_encryptKey, true);
     // Classic (1.60+) clients pick the Ed25519 public key used to verify this packet by RegionGroup
-    enterEncryptedMode.RegionGroup = sConfigMgr->GetIntDefault("Network.EnterEncryptedModeRegionGroup", 0);
+    if (ClassicOpcodes::IsClassicClient(_clientBuild))
+        enterEncryptedMode.RegionGroup = sConfigMgr->GetIntDefault("Network.EnterEncryptedModeRegionGroup", 0);
     SendPacketAndLogOpcode(*enterEncryptedMode.Write());
 }
 
@@ -1062,7 +1075,8 @@ void WorldSocket::HandleAuthContinuedSessionCallback(WorldPackets::Auth::AuthCon
 
     WorldPackets::Auth::EnterEncryptedMode enterEncryptedMode(_encryptKey, true);
     // Classic (1.60+) clients pick the Ed25519 public key used to verify this packet by RegionGroup
-    enterEncryptedMode.RegionGroup = sConfigMgr->GetIntDefault("Network.EnterEncryptedModeRegionGroup", 0);
+    if (ClassicOpcodes::IsClassicClient(_clientBuild))
+        enterEncryptedMode.RegionGroup = sConfigMgr->GetIntDefault("Network.EnterEncryptedModeRegionGroup", 0);
     SendPacketAndLogOpcode(*enterEncryptedMode.Write());
     AsyncRead(Trinity::Net::InvokeReadHandlerCallback<WorldSocket>{ .Socket = this });
 }

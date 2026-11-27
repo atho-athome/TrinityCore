@@ -54,6 +54,15 @@ public:
     void LoadFromDB();
     void LoadStringsFromDB(LocaleConstant locale);
 
+    // Retail ruleset: the client files, the hotfix tables and the hotfix packets use upstream's layout (fileLoadInfo), which lacks
+    // columns the Classic 1.60.1 data added to the C++ structure. Set before loading; the records are loaded in that layout, then
+    // ConvertToStructLayout moves every column to its place in the structure (the Classic-only columns stay 0 / empty text).
+    // nullptr (Classic) = the file layout is the structure's layout.
+    void SetFileLoadInfo(DB2LoadInfo const* fileLoadInfo);
+    DB2LoadInfo const* GetFileLoadInfo() const { return _fileLoadInfo ? _fileLoadInfo : _loadInfo; }
+    // call once after all Load* calls
+    void ConvertToStructLayout();
+
 protected:
     uint32 _tableHash;
     uint32 _layoutHash;
@@ -66,6 +75,16 @@ protected:
     char** _indexTable;
     uint32 _indexTableSize;
     uint32 _minId;
+
+    struct FileFieldMove
+    {
+        uint32 FileOffset;
+        uint32 StructOffset;
+        uint32 Size;
+    };
+
+    DB2LoadInfo const* _fileLoadInfo;
+    std::vector<FileFieldMove> _fileFieldMoves;
 
     friend class UnitTestDataLoader;
 };

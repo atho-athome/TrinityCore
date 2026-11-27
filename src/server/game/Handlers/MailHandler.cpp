@@ -33,7 +33,9 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "RealmList.h"
+#include "Ruleset.h"
 #include "World.h"
 
 bool WorldSession::CanOpenMailBox(ObjectGuid guid)
@@ -332,10 +334,23 @@ void WorldSession::HandleSendMail(WorldPackets::Mail::SendMail& sendMail)
             }
         }
 
-        // Classic 1.60 (vanilla, VMaNGOS): mail carrying items or money arrives after the delivery delay (one hour) whoever it is
-        // sent to, also between your own characters and guild members; text-only mail arrives instantly
-        (void)needItemDelay;
-        uint32 deliver_delay = (!mailInfo.Attachments.empty() || mailInfo.SendMoney > 0) ? sWorld->getIntConfig(CONFIG_MAIL_DELIVERY_DELAY) : 0;
+        uint32 deliver_delay = 0;
+        if (sRuleset.Progression().MailAttachmentsAlwaysDelayed())
+        {
+            // Classic 1.60 (vanilla, VMaNGOS): mail carrying items or money arrives after the delivery delay (one hour) whoever it is
+            // sent to, also between your own characters and guild members; text-only mail arrives instantly
+            deliver_delay = (!mailInfo.Attachments.empty() || mailInfo.SendMoney > 0) ? sWorld->getIntConfig(CONFIG_MAIL_DELIVERY_DELAY) : 0;
+        }
+        else
+        {
+            // If theres is an item, there is a one hour delivery delay if sent to another account's character.
+            deliver_delay = needItemDelay ? sWorld->getIntConfig(CONFIG_MAIL_DELIVERY_DELAY) : 0;
+
+            // Mail sent between guild members arrives instantly
+            if (Guild* guild = sGuildMgr->GetGuildById(player->GetGuildId()))
+                if (guild->IsMember(receiverGuid))
+                    deliver_delay = 0;
+        }
 
         // don't ask for COD if there are no items
         if (mailInfo.Attachments.empty())

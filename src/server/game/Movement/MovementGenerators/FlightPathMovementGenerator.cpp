@@ -25,6 +25,8 @@
 #include "MoveSplineInit.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "Ruleset.h"
+#include "SpellDataRules.h"
 #include <sstream>
 
 #define FLIGHT_TRAVEL_UPDATE 100
@@ -101,7 +103,7 @@ bool FlightPathMovementGenerator::DoReset(Player* owner)
     init.SetWalk(true);
     float velocity = _speed.value_or(PLAYER_FLIGHT_SPEED);
     // Classic 1.60 Legacy perk Frequent Flier 1225490: the flight path mount flies faster (aura 388, percent)
-    if (int32 flightSpeedPct = owner->GetTotalAuraModifier(SPELL_AURA_MOD_TAXI_FLIGHT_SPEED))
+    if (int32 flightSpeedPct = sRuleset.SpellData().ClassicSpellData() ? owner->GetTotalAuraModifier(SPELL_AURA_MOD_TAXI_FLIGHT_SPEED) : 0)
         AddPct(velocity, flightSpeedPct);
     init.SetVelocity(velocity);
     init.Launch();

@@ -32,7 +32,9 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "Random.h"
+#include "Ruleset.h"
 #include "StringFormat.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -1216,8 +1218,15 @@ bool Loot::hasItemFor(Player const* player) const
             return true;
 
     if (NotNormalLootItemList const* ffaItems = Trinity::Containers::MapGetValuePtr(GetPlayerFFAItems(), player->GetGUID()))
-        if (std::ranges::any_of(*ffaItems, [](NotNormalLootItem const& ffaItem) { return !ffaItem.is_looted; }))
+    {
+        if (!sRuleset.Progression().FreeForAllLootCountsUnlootedItems())
+        {
+            if (std::ranges::any_of(*ffaItems, &NotNormalLootItem::is_looted))
+                return true;
+        }
+        else if (std::ranges::any_of(*ffaItems, [](NotNormalLootItem const& ffaItem) { return !ffaItem.is_looted; }))
             return true;
+    }
 
     return false;
 }

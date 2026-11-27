@@ -16,6 +16,7 @@
  */
 
 #include "ItemPacketsCommon.h"
+#include "ClassicOpcodes.h"
 #include "Item.h"
 #include "Loot.h"
 #include "PacketOperators.h"
@@ -242,9 +243,54 @@ ByteBuffer& operator>>(ByteBuffer& data, InvUpdate& invUpdate)
     {
         data >> item.ContainerSlot;
         data >> item.Slot;
+        InventoryPosFromClient(item.ContainerSlot, item.Slot);
     }
 
     return data;
+}
+
+namespace
+{
+// Player.h values, kept here so the packets do not need Player.h (ItemHandler.cpp checks them with static_assert)
+constexpr uint8 InventorySlotBag0 = 255;                 // INVENTORY_SLOT_BAG_0
+constexpr uint8 RetailFirstShiftedSlot = 69;             // upstream BANK_SLOT_BAG_END
+constexpr uint8 RetailPlayerSlotEnd = 105;               // upstream PLAYER_SLOT_END
+constexpr uint8 ForkExtraBankBagSlots = 3;               // fork BANK_SLOT_BAG_END (72) - upstream's
+constexpr uint8 ForkPlayerSlotEnd = RetailPlayerSlotEnd + ForkExtraBankBagSlots;
+}
+
+uint8 InventorySlotFromClient(uint8 slot)
+{
+    if (ClassicOpcodes::IsClassicClient())
+        return slot;
+
+    if (slot >= RetailFirstShiftedSlot && slot < RetailPlayerSlotEnd)
+        return slot + ForkExtraBankBagSlots;
+
+    // past upstream's last slot: keep it invalid for the fork too
+    if (slot >= RetailPlayerSlotEnd && slot < ForkPlayerSlotEnd)
+        return ForkPlayerSlotEnd;
+
+    return slot;
+}
+
+uint8 InventorySlotToClient(uint8 slot)
+{
+    if (ClassicOpcodes::IsClassicClient())
+        return slot;
+
+    // 69..71 (the fork's extra bank bag slots) are never used in retail
+    if (slot >= RetailFirstShiftedSlot + ForkExtraBankBagSlots && slot < ForkPlayerSlotEnd)
+        return slot - ForkExtraBankBagSlots;
+
+    return slot;
+}
+
+void InventoryPosFromClient(uint8& bag, uint8& slot)
+{
+    bag = InventorySlotFromClient(bag);
+    if (bag == InventorySlotBag0)
+        slot = InventorySlotFromClient(slot);
 }
 
 ByteBuffer& operator<<(ByteBuffer& data, UiEventToast const& uiEventToast)

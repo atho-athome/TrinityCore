@@ -20,6 +20,9 @@
 #include "DB2FileSystemSource.h"
 #include "DB2LegacyLayout.h"
 #include "DB2LoadInfo.h"
+#include "DB2Store.h"
+#include "DB2Structure.h"
+#include "ByteBuffer.h"
 #include <filesystem>
 #include <fstream>
 
@@ -107,6 +110,50 @@ TEST_CASE("DB2LegacyLayout: a 70707-layout SpellDuration.db2 is left alone", "[D
     CHECK(DB2LegacyLayout::UpgradeLegacyDB2Files(dir.string()) == 0);
     CHECK(ReadFile(file) == bytes);
     CHECK(!std::filesystem::exists(dir / "enUS" / "SpellDuration.db2.legacy-layout"));
+
+    std::filesystem::remove_all(dir);
+}
+
+// Retail ruleset: the 3-column SpellDuration layout is upstream's (retail client) layout; the store reads it as it is and moves the
+// records into the 4-column structure, DurationPerLevel staying 0, and the client gets the record back in its own 3 columns.
+TEST_CASE("DB2LegacyLayout: the retail client layout of SpellDuration.db2 loads into the structure", "[DB2LegacyLayout]")
+{
+    std::filesystem::path const dir = std::filesystem::temp_directory_path() / "tc-db2-legacy-layout-test3";
+    std::filesystem::remove_all(dir);
+    std::filesystem::path const file = dir / "enUS" / "SpellDuration.db2";
+    std::vector<SpellDurationRow> const rows = SampleRows();
+    WriteFile(file, DB2LegacyLayout::BuildSpellDurationFile(rows, 0xB423FA7A, true));
+
+    {
+        DB2FileSystemSource source(file.string());
+        DB2FileLoader loader;
+        REQUIRE_NOTHROW(loader.Load(&source, &SpellDurationRetailLoadInfo::Instance));
+        CHECK(loader.GetRecordCount() == rows.size());
+    }
+
+    DB2Storage<SpellDurationEntry> store("SpellDuration.db2", &SpellDurationLoadInfo::Instance);
+    store.SetFileLoadInfo(&SpellDurationRetailLoadInfo::Instance);
+    CHECK(store.GetFileLoadInfo() == &SpellDurationRetailLoadInfo::Instance);
+    REQUIRE_NOTHROW(store.Load((dir / "enUS").string() + "/", LOCALE_enUS));
+    store.ConvertToStructLayout();
+
+    for (SpellDurationRow const& row : rows)
+    {
+        SpellDurationEntry const* entry = store.LookupEntry(row.Id);
+        REQUIRE(entry);
+        CHECK(entry->ID == row.Id);
+        CHECK(entry->Duration == row.Duration);
+        CHECK(entry->DurationPerLevel == 0);
+        CHECK(entry->MaxDuration == row.MaxDuration);
+        CHECK(entry->DurationPerResource == row.DurationPerResource);
+    }
+
+    ByteBuffer buffer;
+    store.WriteRecord(rows[2].Id, LOCALE_enUS, buffer);
+    REQUIRE(buffer.size() == 3 * sizeof(int32));
+    CHECK(buffer.read<int32>() == rows[2].Duration);
+    CHECK(buffer.read<int32>() == rows[2].MaxDuration);
+    CHECK(buffer.read<int32>() == rows[2].DurationPerResource);
 
     std::filesystem::remove_all(dir);
 }

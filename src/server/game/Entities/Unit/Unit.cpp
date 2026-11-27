@@ -16,10 +16,7 @@
  */
 
 #include "Unit.h"
-#include "ClassicRage.h"
-#include "ClassicArmor.h"
 #include "ClassicAutoShot.h"
-#include "ClassicDaze.h"
 #include "ClassicLegacyPerks.h"
 #include "DeathRecap.h"
 #include "AbstractFollower.h"
@@ -33,9 +30,11 @@
 #include "CharacterCache.h"
 #include "CharmInfo.h"
 #include "ChatPackets.h"
+#include "ClassicOpcodes.h"
 #include "ChatTextBuilder.h"
 #include "CombatLogPackets.h"
 #include "CombatPackets.h"
+#include "CombatRules.h"
 #include "Common.h"
 #include "ConditionMgr.h"
 #include "Containers.h"
@@ -44,6 +43,7 @@
 #include "CreatureAIImpl.h"
 #include "CreatureAIFactory.h"
 #include "CreatureGroups.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "Formulas.h"
 #include "GameObjectAI.h"
@@ -60,6 +60,7 @@
 #include "LootMgr.h"
 #include "LootPackets.h"
 #include "MapUtils.h"
+#include "MeleeRules.h"
 #include "MiscPackets.h"
 #include "MotionMaster.h"
 #include "MovementGenerator.h"
@@ -77,15 +78,20 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "PlayerAI.h"
+#include "ProgressionRules.h"
 #include "QuestDef.h"
 #include "RecentAllies.h"
+#include "ResistRules.h"
+#include "Ruleset.h"
+#include "SpellRules.h"
 #include "Spell.h"
 #include "ScheduledChangeAI.h"
-#include "ClassicRounding.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellDataRules.h"
 #include "SpellHistory.h"
 #include "SpellInfo.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "StringConvert.h"
@@ -745,10 +751,13 @@ bool Unit::IsWithinMeleeRangeAt(Position const& pos, Unit const* obj) const
     // out of reach although they touched: auto attack never swung under water, on either side (Discord 2026-11-16, also the
     // Wailing Caverns lizards on uneven ground).
     float dz = pos.GetPositionZ() - obj->GetPositionZ();
-    if (dz > 0.0f)
-        dz = std::max(0.0f, dz - obj->GetCollisionHeight());
-    else
-        dz = std::min(0.0f, dz + GetCollisionHeight());
+    if (sRuleset.Melee().MeleeRangeHeightFromBodies())
+    {
+        if (dz > 0.0f)
+            dz = std::max(0.0f, dz - obj->GetCollisionHeight());
+        else
+            dz = std::min(0.0f, dz + GetCollisionHeight());
+    }
     float distsq = dx*dx + dy*dy + dz*dz;
 
     float maxdist = GetMeleeRange(obj) + GetTotalAuraModifier(SPELL_AURA_MOD_AUTOATTACK_RANGE);
@@ -875,11 +884,6 @@ bool Unit::HasBreakableByDamageCrowdControlAura(Unit const* excludeCasterChannel
     return effects;
 }
 
-// Running totals of the rage a melee hit rewarded (the damage it was computed from and the power gained, in tenths of rage), read by the damage
-// parity run to log rage per hit against the formula.
-TC_GAME_API std::atomic<uint64> g_classicRageHitDamage(0);
-TC_GAME_API std::atomic<uint64> g_classicRageHitGained(0);
-
 /*static*/ uint32 Unit::DealDamage(Unit* attacker, Unit* victim, uint32 damage, CleanDamage const* cleanDamage, DamageEffectType damagetype, SpellSchoolMask damageSchoolMask, SpellInfo const* spellProto, bool durabilityLoss)
 {
     uint32 damageDone = damage;
@@ -977,9 +981,9 @@ TC_GAME_API std::atomic<uint64> g_classicRageHitGained(0);
     if (!damageDone)
         return 0;
 
-    // Classic 1.60 (vanilla): rage from damage taken
+    // rage from damage taken
     if (attacker && attacker != victim && damagetype != NODAMAGE && damageTaken && victim->GetTypeId() == TYPEID_PLAYER && victim->GetPowerType() == POWER_RAGE)
-        victim->RewardClassicRage(float(damageTaken), false);
+        sRuleset.Combat().OnDamageTakenRage(*victim, damageTaken);
 
     uint32 health = victim->GetHealth();
 
@@ -1274,18 +1278,9 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, int32 dama
 
     SpellSchoolMask damageSchoolMask = SpellSchoolMask(damageInfo->schoolMask);
 
-    // Classic 1.60 (vanilla): a blocked spell loses the flat shield block value like a melee hit (retail: a share of the damage;
-    // Player::GetBlockPercent gave a fraction that truncated to 0, so players blocked nothing)
     auto applyBlock = [&]()
     {
-        float value = float(victim->GetClassicShieldBlockValue());
-        if (victim->IsBlockCritical())
-        {
-            value *= 2; // double blocked amount if block is critical
-            value *= GetTotalAuraMultiplier(SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT);
-        }
-
-        damageInfo->blocked = uint32(value);
+        damageInfo->blocked = sRuleset.Combat().CalcSpellBlockedAmount(*this, *victim, damage);
         if (damage <= int32(damageInfo->blocked))
         {
             damageInfo->blocked = uint32(damage);
@@ -1345,7 +1340,7 @@ void Unit::CalculateSpellDamageTaken(SpellNonMeleeDamage* damageInfo, int32 dama
                 }
 
                 // a spell block (SPELL_AURA_ALLOW_BLOCKING_SPELLS, WorldObject::MagicSpellHitResult)
-                if (blocked)
+                if (blocked && sRuleset.Combat().BlockReducesMagicSpellDamage())
                     applyBlock();
 
                 if (CanApplyResilience())
@@ -1536,16 +1531,7 @@ void Unit::CalculateMeleeDamage(Unit* victim, CalcDamageInfo* damageInfo, Weapon
         case MELEE_HIT_BLOCK:
             damageInfo->TargetState = VICTIMSTATE_HIT;
             damageInfo->HitInfo    |= HITINFO_BLOCK;
-            // Classic 1.60 (vanilla): the block value is blocked, not a share of the damage (retail: 30%)
-            damageInfo->Blocked = std::min(damageInfo->Damage, damageInfo->Target->GetClassicShieldBlockValue());
-            if (damageInfo->Target->IsBlockCritical())
-            {
-                damageInfo->Blocked *= 2;
-                damageInfo->Blocked *= GetTotalAuraMultiplier(SPELL_AURA_MOD_CRITICAL_BLOCK_AMOUNT);
-            }
-
-            // a critical block must not subtract more than the incoming damage (unsigned, it would wrap)
-            damageInfo->Blocked = std::min(damageInfo->Blocked, damageInfo->Damage);
+            damageInfo->Blocked = sRuleset.Combat().CalcMeleeBlockedAmount(*this, *damageInfo->Target, damageInfo->Damage);
             damageInfo->OriginalDamage = damageInfo->Damage;
             damageInfo->Damage      -= damageInfo->Blocked;
             damageInfo->CleanDamage += damageInfo->Blocked;
@@ -1554,22 +1540,8 @@ void Unit::CalculateMeleeDamage(Unit* victim, CalcDamageInfo* damageInfo, Weapon
         {
             damageInfo->HitInfo     |= HITINFO_GLANCING;
             damageInfo->TargetState  = VICTIMSTATE_HIT;
-            // Classic 1.60 (vanilla, VMaNGOS): Baeza formula on the defense / weapon skill difference, casters glance harder
-            int32 const skillDiff = victim->GetClassicDefenseSkill(this) - GetClassicWeaponSkill(damageInfo->AttackType, victim);
-            float low = 1.3f - 0.05f * skillDiff;
-            float high = 1.2f - 0.03f * skillDiff;
-            float lowCap = 0.91f;
-            if (GetClassMask() & CLASSMASK_WAND_USERS)
-            {
-                low -= 0.7f;
-                high -= 0.3f;
-                lowCap = 0.6f;
-            }
-            low = std::clamp(low, 0.01f, lowCap);
-            high = std::clamp(high, 0.2f, 0.99f);
-
             damageInfo->OriginalDamage = damageInfo->Damage;
-            float reducePercent = frand(std::min(low, high), std::max(low, high));
+            float reducePercent = sRuleset.Combat().GlancingDamageMultiplier(*this, *victim, damageInfo->AttackType);
             damageInfo->CleanDamage += damageInfo->Damage - uint32(reducePercent * damageInfo->Damage);
             damageInfo->Damage = uint32(reducePercent * damageInfo->Damage);
             break;
@@ -1668,9 +1640,7 @@ void Unit::DealMeleeDamage(CalcDamageInfo* damageInfo, bool durabilityLoss)
         GetTypeId() != TYPEID_PLAYER && !ToCreature()->IsControlledByPlayer() && !victim->HasInArc(float(M_PI), this)
         && (victim->GetTypeId() == TYPEID_PLAYER || !victim->ToCreature()->isWorldBoss())&& !victim->IsVehicle())
     {
-        // Classic 1.60 (vanilla): 20% base, less below level 30, 0.2% per point of attacker skill over the victim's real defense
-        float const chance = ClassicDaze::Chance(uint8(victim->GetLevelForTarget(this)), int32(GetMaxSkillValueForLevel(victim)),
-            victim->GetClassicDefenseSkill(this));
+        float const chance = sRuleset.Melee().DazeChance(*this, *victim);
         if (roll_chance(chance))
             CastSpell(victim, SPELL_DAZED, true);
     }
@@ -1826,48 +1796,7 @@ void Unit::HandleEmoteCommand(Emote emoteId, Player* target /*=nullptr*/, Trinit
     if (attacker)
         attackerLevel = attacker->GetLevelForTarget(victim);
 
-    // Classic 1.60 (vanilla, VMaNGOS SpellCaster::CalcArmorReducedDamage): armor / (armor + 400 + 85 * attacker level), at most 75%.
-    // The client's retail expected-stat ArmorConstant and the retail 85% cap are not used.
-    float const mitigation = ClassicArmor::Mitigation(armor, attackerLevel);
-    // Classic 1.60 (vanilla): rounded, and armor never takes a hit below 1 damage (retail truncated: 1 damage hits became 0)
-    if (!damage)
-        return 0;
-    return std::max<uint32>(uint32(damage * (1.0f - mitigation) + 0.5f), 1);
-}
-
-// Classic 1.60 (WoW Forever): a periodic tick, a channel's included, meets a tenth of the target's resistance share, where a direct hit
-// meets all of it; a hit or tick at a tenth takes no Spell Piercing bonus. Shadow Word: Pain, Corruption, Flame Shock, Drain Life and Wrack
-// ticks resist at a tenth (Drain Life 23 of 79 ticks with a partial against 25.3 at a tenth and 79 at the full share). Devouring Plague's,
-// Pyroblast's and Starshards' ticks meet the full share (Devouring Plague 262 of 262, Starshards 232 of 237 against 64.2 at a tenth), and
-// no row field tells them apart, so they are named here; Flamestrike's ground ticks are hits at a tenth (ClassicResistRoll::TenthShare).
-// A binary spell takes no partial resist at all (Unit::CalcSpellResistedDamage). Arcane Missiles' missiles are hits and meet the full
-// share (wowsims/forever, MIT, sim/core/spell_resistances.go, docs/evidence EV-0092 and EV-0142).
-/*static*/ float Unit::ClassicTickResistShare(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll /*= ClassicResistRoll::Spell*/)
-{
-    if (resistRoll == ClassicResistRoll::TenthShare)
-        return 0.1f;
-
-    if (!periodicTick || !spellInfo)
-        return 1.0f;
-
-    switch (spellInfo->Id)
-    {
-        case 2944: case 19276: case 19277: case 19278: case 19279: case 19280:          // Devouring Plague
-        case 11366: case 12505: case 12522: case 12523: case 12524: case 12525: case 12526: case 18809: // Pyroblast
-        case 10797: case 19296: case 19299: case 19302: case 19303: case 19304: case 19305: // Starshards
-            return 1.0f;
-        default:
-            return 0.1f;
-    }
-}
-
-// Classic 1.60 (WoW Forever): a binary spell's hit roll took its whole resist, so a hit or tick of one that lands takes no partial resist
-// and no Spell Piercing bonus (EV-0142: 0 partial resists on the live realms' binary hits and ticks against hundreds expected)
-static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistRoll resistRoll)
-{
-    if (resistRoll == ClassicResistRoll::Binary)
-        return true;
-    return resistRoll == ClassicResistRoll::Spell && spellInfo && spellInfo->HasAttribute(SPELL_ATTR0_CU_BINARY_SPELL);
+    return sRuleset.Combat().ArmorReducedDamage(attacker, damage, armor, attackerLevel);
 }
 
 /*static*/ uint32 Unit::CalcSpellResistedDamage(Unit const* attacker, Unit* victim, uint32 damage, SpellSchoolMask schoolMask, SpellInfo const* spellInfo, bool periodicTick /*= false*/,
@@ -1881,12 +1810,14 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
     if ((schoolMask & SPELL_SCHOOL_MASK_HOLY) && victim->GetTypeId() != TYPEID_UNIT)
         return 0;
 
-    // Classic 1.60 (vanilla): binary spells (Frostbolt, Frost Nova, crowd control...) are resisted completely or not at all
+    Trinity::Rules::ResistRules const& rules = sRuleset.Resists();
+
+    // forever (vanilla): binary spells (Frostbolt, Frost Nova, crowd control...) are resisted completely or not at all
     // (WorldObject::MagicSpellHitResult), never partially; the live realms agree (EV-0142)
-    if (IsClassicBinaryResistRoll(spellInfo, resistRoll))
+    if (!rules.TakesPartialResist(spellInfo, resistRoll))
         return 0;
 
-    float const averageResist = Unit::CalculateAverageResistReduction(attacker, schoolMask, victim, spellInfo) * ClassicTickResistShare(spellInfo, periodicTick, resistRoll);
+    float const averageResist = Unit::CalculateAverageResistReduction(attacker, schoolMask, victim, spellInfo) * rules.ResistShare(spellInfo, periodicTick, resistRoll);
     float discreteResistProbability[11] = { };
     if (averageResist <= 0.1f)
     {
@@ -1908,9 +1839,7 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
         if (roll < (probabilitySum += discreteResistProbability[resistance]))
             break;
 
-    // Classic 1.60 (WoW Forever): a partial resist never takes more than 75% of a hit; the roll's 80, 90 and 100% steps land on 75%, so a
-    // damage spell is never resisted whole by this roll (EV-0142: no live-realm hit lost more than 75%, 61 lost exactly 75%)
-    float damageResisted = damage * std::min(resistance / 10.f, 0.75f);
+    float damageResisted = rules.ResistedDamage(damage, resistance);
     if (damageResisted > 0.0f) // if any damage was resisted
     {
         float ignoredResistance = 0.0f;
@@ -1943,64 +1872,26 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
 
 /*static*/ float Unit::CalculateSignedAverageResist(WorldObject const* caster, SpellSchoolMask schoolMask, Unit const* victim, SpellInfo const* spellInfo /*= nullptr*/)
 {
-    // holy resistance exists in pve and comes from level difference, ignore template values
-    if (schoolMask & SPELL_SCHOOL_MASK_HOLY)
-        return 0.0f;
-
-    // Chaos Bolt exception, ignore all target resistances (unknown attribute?)
-    if (spellInfo && spellInfo->SpellFamilyName == SPELLFAMILY_WARLOCK && spellInfo->Id == 116858)
-        return 0.0f;
-
-    // Classic 1.60 (WoW Forever): the target's own resistance stops at 0, so a debuff that lowers it below 0 adds nothing; the caster's
-    // Spell Piercing is taken off after that and may take the total below 0 (wowsims/forever, MIT, sim/core/spell_resistances.go).
-    float victimResistance = std::max(float(victim->GetResistance(schoolMask)), 0.0f);
-
-    // Classic 1.60: the caller (CalcSpellResistedDamage) wants the average resisted fraction, retail returns the raw resistance
-    // (creatures have none there): with 1 point of resistance every spell was fully resisted. WoW Forever formula: resistance
-    // / (|resistance| + 8 * caster level + 19), fitted to Forever logs at levels 20 to 50 (Spell Piercing bonus rates and mobs casting at
-    // players of known resistance; wowsims/forever, MIT, docs/evidence EV-0091). Vanilla's resistance * 0.75 / (5 * caster level) gave
-    // 75% at 315 resistance against a level 63 caster where Forever gives about 38%. The 75% cap stays as a guard only (it needs about
-    // three times the constant). Creatures above the caster's level resist 8 more per level (not binary spells),
-    // scaled by caster level / 63 and rounded down as in VMaNGOS (SpellCaster::GetSpellResistChance). Unscaled, a level 1 caster
-    // lost 75% of every spell on a level 2 creature (8 * 0.75 / 5 = 1.2).
-    uint32 casterLevel = 1;
-    if (caster && caster->ToUnit())
-    {
-        casterLevel = std::max<uint32>(caster->ToUnit()->GetLevelForTarget(victim), 1);
-        int32 levelDiff = int32(victim->GetLevelForTarget(caster)) - int32(casterLevel);
-        if (levelDiff > 0 && victim->GetTypeId() == TYPEID_UNIT && !(spellInfo && spellInfo->HasAttribute(SPELL_ATTR0_CU_BINARY_SPELL)))
-            victimResistance += float(int32(8.0f * levelDiff * casterLevel / 63.0f));
-    }
-
-    if (caster)
-    {
-        // pets inherit 100% of masters penetration
-        if (Player const* player = caster->GetSpellModOwner())
-        {
-            victimResistance += float(player->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_TARGET_RESISTANCE, schoolMask));
-            victimResistance -= float(player->GetSpellPenetrationItemMod());
-            victimResistance -= float(player->GetClassicSpellPenetration(schoolMask));
-        }
-        else if (Unit const* unitCaster = caster->ToUnit())
-            victimResistance += float(unitCaster->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_TARGET_RESISTANCE, schoolMask));
-    }
-
-    return std::min(victimResistance / (std::fabs(victimResistance) + 8.0f * casterLevel + 19.0f), 0.75f);
+    return sRuleset.Resists().SignedAverageResist(caster, schoolMask, *victim, spellInfo);
 }
 
 // Classic 1.60 (WoW Forever): Spell Piercing beyond the target's resistance makes the average resist negative, and the partial resist roll
 // on its size pays out bonus damage in tenths instead: a hit gains 10% or 20% (wowsims/forever, MIT, docs/evidence EV-0091 and EV-0092:
 // pierced hits carry a negative resisted amount of exactly 10% or 20%, about 2:1, at the caster's piercing rate). A tick at a tenth
-// of the share (ClassicTickResistShare) and a binary spell take none (Shadow Word: Pain 0 of 515 at 8 piercing, Flamestrike's ground
+// of the share (ResistRules::ResistShare) and a binary spell take none (Shadow Word: Pain 0 of 515 at 8 piercing, Flamestrike's ground
 // ticks 0 of 4,177, Frostbolt 0 of 425, Frost Nova 0 of 1,258, Mind Flay ticks 0 of 320), while Fire Blast, Blizzard's ticks and Devouring
 // Plague's, Pyroblast's and Starshards' ticks take it in full (EV-0092, EV-0142).
 /*static*/ uint32 Unit::CalcSpellPiercingBonusDamage(Unit const* attacker, Unit* victim, uint32 damage, SpellSchoolMask schoolMask, SpellInfo const* spellInfo, bool periodicTick /*= false*/,
     ClassicResistRoll resistRoll /*= ClassicResistRoll::Spell*/)
 {
+    Trinity::Rules::ResistRules const& rules = sRuleset.Resists();
+    if (!rules.NegativeResistAddsDamage())
+        return 0;
+
     if (!attacker || !(schoolMask & SPELL_SCHOOL_MASK_MAGIC))
         return 0;
 
-    if (IsClassicBinaryResistRoll(spellInfo, resistRoll) || ClassicTickResistShare(spellInfo, periodicTick, resistRoll) < 1.0f)
+    if (!rules.TakesPartialResist(spellInfo, resistRoll) || rules.ResistShare(spellInfo, periodicTick, resistRoll) < 1.0f)
         return 0;
 
     float const averageResist = Unit::CalculateSignedAverageResist(attacker, schoolMask, victim, spellInfo);
@@ -2201,8 +2092,9 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
         // Let's copy the list so we can prevent iterator invalidation
         AuraEffectVector vSplitDamagePctCopy = CopyAuraEffectList(damageInfo.GetVictim()->GetAuraEffectsByType(SPELL_AURA_SPLIT_DAMAGE_PCT));
         // Classic 1.60 Blessing of Sacrifice: aura 562 moves a flat amount per hit to the caster (tooltip "transfering $s1 damage taken per hit to the caster")
-        for (AuraEffect* flatSplit : CopyAuraEffectList(damageInfo.GetVictim()->GetAuraEffectsByType(SPELL_AURA_562)))
-            vSplitDamagePctCopy.push_back(flatSplit);
+        if (sRuleset.SpellData().ClassicSpellData())
+            for (AuraEffect* flatSplit : CopyAuraEffectList(damageInfo.GetVictim()->GetAuraEffectsByType(SPELL_AURA_562)))
+                vSplitDamagePctCopy.push_back(flatSplit);
         for (auto itr = vSplitDamagePctCopy.begin(); itr != vSplitDamagePctCopy.end() && damageInfo.GetDamage() > 0; ++itr)
         {
             // Check if aura was removed during iteration - we don't need to work on such auras
@@ -2330,6 +2222,7 @@ static bool IsClassicBinaryResistRoll(SpellInfo const* spellInfo, ClassicResistR
 }
 
 // Classic 1.60: the only spell being cast is one thrown from an explosive item (trade goods, explosives: dynamite, bombs, grenades)
+// (the caller checks MeleeRules::SwingsThroughExplosiveCast)
 bool Unit::IsClassicExplosiveCast() const
 {
     Spell const* generic = GetCurrentSpell(CURRENT_GENERIC_SPELL);
@@ -2351,13 +2244,10 @@ void Unit::DoMeleeAttackIfReady()
     if (IsCreature() && !ToCreature()->CanMelee())
         return;
 
-    // Classic 1.60 (WoW Forever): throwing an explosive (dynamite, bombs, grenades: trade goods, explosives) does not hold the swing; a swing
-    // due during the 1 s cast lands in it as a plain white swing. Six Forever throws by meleeing players had one land inside the cast, and
-    // none of 271 swings inside an explosive's cast in Classic Era logs was a queued Heroic Strike or Cleave, so the cast drops the queued
-    // attack (wowsims/forever, MIT, docs/evidence EV-0088).
+    // forever: the swing keeps running through an explosive's cast, which drops the queued attack (ForeverMeleeRules.cpp)
     if (HasUnitState(UNIT_STATE_CASTING))
     {
-        if (!IsClassicExplosiveCast())
+        if (!sRuleset.Melee().SwingsThroughExplosiveCast() || !IsClassicExplosiveCast())
             return;
         if (GetCurrentSpell(CURRENT_MELEE_SPELL))
             InterruptSpell(CURRENT_MELEE_SPELL);
@@ -2419,19 +2309,6 @@ void Unit::DoMeleeAttackIfReady()
         else
             setAttackTimer(OFF_ATTACK, 100);
     }
-}
-
-// Calculates the normalized rage amount per weapon swing
-[[maybe_unused]] static uint32 CalcMeleeAttackRageGain(Unit const* attacker, WeaponAttackType attType)
-{
-    if (!attacker || (attType != BASE_ATTACK && attType != OFF_ATTACK))
-        return 0;
-
-    uint32 rage = uint32(attacker->GetBaseAttackTime(attType) / 1000.f * 1.75f);
-    if (attType == OFF_ATTACK)
-        rage /= 2;
-
-    return rage;
 }
 
 void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType, bool extra)
@@ -2519,27 +2396,9 @@ void Unit::AttackerStateUpdate(Unit* victim, WeaponAttackType attType, bool extr
                     damageInfo.HitInfo |= HITINFO_FAKE_DAMAGE;
             }
 
-            // Classic 1.60 (vanilla): rage from the damage dealt, 75% of the damage on a dodge / parry (retail: per weapon speed)
+            // Rage reward
             if (this != victim && damageInfo.HitOutCome != MELEE_HIT_MISS && GetPowerType() == POWER_RAGE)
-            {
-                // Classic 1.60 (client 70374): Dual Wield Specialization 23584 "Increases the damage done by your off-hand weapon by $m1%
-                // and the Rage generated by your off-hand attacks by $m2%" (effect 1: server-side dummy, 10-50% by talent rank)
-                float offHandRageBonusPct = 0.0f;
-                if (damageInfo.AttackType == OFF_ATTACK)
-                    if (AuraEffect const* dualWieldSpec = GetAuraEffect(23584, EFFECT_1))
-                        if (dualWieldSpec->GetAuraType() == SPELL_AURA_DUMMY)
-                            offHandRageBonusPct = float(dualWieldSpec->GetAmount());
-                // kept fractional until the rage is worked out, so the talent's bonus is not rounded away on small hits
-                float const rageDamage = ClassicRage::SwingRageDamage(damageInfo.HitOutCome == MELEE_HIT_DODGE || damageInfo.HitOutCome == MELEE_HIT_PARRY,
-                    damageInfo.CleanDamage, damageInfo.Damage + damageInfo.Absorb, offHandRageBonusPct);
-                if (rageDamage > 0.0f)
-                {
-                    damageInfo.HitInfo |= HITINFO_RAGE_GAIN;
-                    damageInfo.RageGained = RewardClassicRage(rageDamage, true);
-                    g_classicRageHitDamage.fetch_add(uint64(rageDamage + 0.5f), std::memory_order_relaxed);
-                    g_classicRageHitGained.fetch_add(uint64(std::max<int64>(int64(damageInfo.RageGained), 0)), std::memory_order_relaxed);
-                }
-            }
+                sRuleset.Combat().OnMeleeSwingRage(*this, damageInfo);
 
             SendAttackStateUpdate(&damageInfo);
 
@@ -2577,8 +2436,8 @@ void Unit::HandleProcExtraAttackFor(Unit* victim, uint32 count)
 
 void Unit::AddExtraAttacks(uint32 count)
 {
-    // Classic 1.60 (vanilla, VMaNGOS EffectAddExtraAttacks): extra attacks already pending are not added to
-    if (!extraAttacksTargets.empty())
+    // forever: extra attacks already pending are not added to
+    if (sRuleset.Melee().PendingExtraAttacksBlockNew() && !extraAttacksTargets.empty())
         return;
 
     ObjectGuid targetGUID = _lastDamagedTargetGuid;
@@ -2658,17 +2517,9 @@ MeleeHitOutcome Unit::RollMeleeOutcomeAgainst(Unit const* victim, WeaponAttackTy
     }
 
     // 4. GLANCING
-    // Max 40% chance to score a glancing blow against mobs that are higher level (can do only players and pets and not with ranged weapon)
-    // Classic 1.60 (vanilla, VMaNGOS): players / pets against creatures, 10% + 2% per point of the victim's defense above the
-    // attacker's capped weapon skill, at most 40%
-    if ((GetTypeId() == TYPEID_PLAYER || IsPet()) &&
-        victim->GetTypeId() != TYPEID_PLAYER && !victim->IsPet() && attType != RANGED_ATTACK)
-    {
-        int32 const skill = std::min(GetClassicWeaponSkill(attType, victim), int32(GetMaxSkillValueForLevel(victim)));
-        tmp = std::clamp((10 + (victim->GetClassicDefenseSkill(this) - skill) * 2) * 100, 0, 4000);
-        if (tmp > 0 && roll < (sum += tmp))
-            return MELEE_HIT_GLANCING;
-    }
+    tmp = sRuleset.Combat().GlancingChance(*this, *victim, attType);
+    if (tmp > 0 && roll < (sum += tmp))
+        return MELEE_HIT_GLANCING;
 
     // 5. BLOCK
     if (canParryOrBlock)
@@ -2685,22 +2536,11 @@ MeleeHitOutcome Unit::RollMeleeOutcomeAgainst(Unit const* victim, WeaponAttackTy
         return MELEE_HIT_CRIT;
 
     // 7. CRUSHING
-    // mobs can score crushing blows if they're 4 or more levels above victim
-    // Classic 1.60 (vanilla, VMaNGOS): creatures whose maximum skill is 15+ above the victim's (capped) defense: 2% per point - 15%
-    // (retail: an operator precedence bug made the chance always negative)
-    if (GetTypeId() == TYPEID_UNIT && !IsControlledByPlayer() && attType != RANGED_ATTACK &&
-        !(ToCreature()->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_NO_CRUSHING_BLOWS))
-        tmp = int32(GetMaxSkillValueForLevel(victim)) - std::min(victim->GetClassicDefenseSkill(this), int32(victim->GetMaxSkillValueForLevel(this)));
-    else
-        tmp = 0;
-    if (tmp >= 15)
+    tmp = sRuleset.Combat().CrushingChance(*this, *victim, attType);
+    if (tmp > 0 && roll < (sum += tmp))
     {
-        tmp = tmp * 200 - 1500;
-        if (roll < (sum += tmp))
-        {
-            TC_LOG_DEBUG("entities.unit", "RollMeleeOutcomeAgainst: CRUSHING <{}, {})", sum-tmp, sum);
-            return MELEE_HIT_CRUSHING;
-        }
+        TC_LOG_DEBUG("entities.unit", "RollMeleeOutcomeAgainst: CRUSHING <{}, {})", sum-tmp, sum);
+        return MELEE_HIT_CRUSHING;
     }
 
     // 8. HIT
@@ -2756,9 +2596,7 @@ uint32 Unit::CalculateDamage(WeaponAttackType attType, bool normalized, bool add
     if (minDamage > maxDamage)
         std::swap(minDamage, maxDamage);
 
-    // Classic 1.60: roll inside the real range and round (truncating min and max took up to 1 damage off every hit: a level 1
-    // creature doing 1.2 - 1.6 always hit for 1, then 0 after armor)
-    return uint32(frand(minDamage, maxDamage) + 0.5f);
+    return sRuleset.Melee().RollWeaponDamage(minDamage, maxDamage);
 }
 
 void Unit::SendMeleeAttackStart(Unit* victim)
@@ -2976,18 +2814,10 @@ float Unit::GetUnitDodgeChance(WeaponAttackType attType, Unit const* victim) con
     else
     {
         if (!victim->IsTotem())
-        {
-            chance = 5.0f;  // Classic 1.60 (vanilla): creatures 5% (retail 3% + 1.5% per level above)
-            chance += victim->GetTotalAuraModifier(SPELL_AURA_MOD_DODGE_PERCENT);
-        }
+            chance = sRuleset.Combat().CreatureDodgeChance(*this, *victim);
     }
 
-    // Classic 1.60 (vanilla): 0.1% (players: 0.04%) per point of weapon skill above / below the victim's maximum defense,
-    // creatures below level 10 dodge less
-    int32 const skillDiff = GetClassicWeaponSkill(attType, victim) - int32(victim->GetMaxSkillValueForLevel(this));
-    chance -= skillDiff * (victim->GetTypeId() == TYPEID_PLAYER ? 0.04f : 0.1f);
-    if (victim->GetTypeId() != TYPEID_PLAYER && victim->GetLevel() < 10)
-        chance *= victim->GetLevel() / 10.0f;
+    chance = sRuleset.Combat().AdjustDodgeChance(*this, *victim, attType, chance);
 
     // Reduce enemy dodge chance by SPELL_AURA_MOD_COMBAT_RESULT_CHANCE
     chance += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_COMBAT_RESULT_CHANCE, VICTIMSTATE_DODGE);
@@ -3021,28 +2851,10 @@ float Unit::GetUnitParryChance(WeaponAttackType attType, Unit const* victim) con
     else
     {
         if (!victim->IsTotem() && !(victim->ToCreature()->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_NO_PARRY))
-        {
-            chance = 5.0f;  // Classic 1.60 (vanilla): creatures 5% (retail 6% + 1.5% per level above)
-            chance += victim->GetTotalAuraModifier(SPELL_AURA_MOD_PARRY_PERCENT);
-        }
+            chance = sRuleset.Combat().CreatureParryChance(*this, *victim);
     }
 
-    // Classic 1.60 (vanilla): players 0.04% per point of weapon skill difference; creatures 0.2% per point of the capped skill
-    // difference, 0.6% when more than 10 below; creatures below level 10 parry less
-    if (chance > 0.0f)
-    {
-        int32 const weaponSkill = GetClassicWeaponSkill(attType, victim);
-        int32 const victimMaxSkill = int32(victim->GetMaxSkillValueForLevel(this));
-        if (victim->GetTypeId() == TYPEID_PLAYER)
-            chance -= (weaponSkill - victimMaxSkill) * 0.04f;
-        else
-        {
-            int32 const cappedDiff = std::min(int32(GetMaxSkillValueForLevel(victim)), weaponSkill) - victimMaxSkill;
-            chance -= cappedDiff * (cappedDiff < -10 ? 0.6f : 0.2f);
-            if (victim->GetLevel() < 10)
-                chance *= victim->GetLevel() / 10.0f;
-        }
-    }
+    chance = sRuleset.Combat().AdjustParryChance(*this, *victim, attType, chance);
 
     // Reduce parry chance by attacker expertise rating
     if (GetTypeId() == TYPEID_PLAYER)
@@ -3074,26 +2886,10 @@ float Unit::GetUnitBlockChance(WeaponAttackType attType, Unit const* victim) con
     else
     {
         if (!victim->IsTotem() && !(victim->ToCreature()->GetCreatureTemplate()->flags_extra & CREATURE_FLAG_EXTRA_NO_BLOCK))
-        {
-            chance = 5.0f;  // Classic 1.60 (vanilla): creatures 5% (retail 3% + 1.5% per level above)
-            chance += victim->GetTotalAuraModifier(SPELL_AURA_MOD_BLOCK_PERCENT);
-        }
+            chance = sRuleset.Combat().CreatureBlockChance(*this, *victim);
     }
 
-    // Classic 1.60 (vanilla): 0.1% (players: 0.04%) per point of weapon skill difference; creatures block at most 5% and less
-    // below level 10
-    if (chance > 0.0f)
-    {
-        int32 const skillDiff = GetClassicWeaponSkill(attType, victim) - int32(victim->GetMaxSkillValueForLevel(this));
-        chance -= skillDiff * (victim->GetTypeId() == TYPEID_PLAYER ? 0.04f : 0.1f);
-        if (victim->GetTypeId() != TYPEID_PLAYER)
-        {
-            chance = std::min(chance, 5.0f);
-            if (victim->GetLevel() < 10)
-                chance *= victim->GetLevel() / 10.0f;
-        }
-    }
-
+    chance = sRuleset.Combat().AdjustBlockChance(*this, *victim, attType, chance);
     return std::max(chance, 0.0f);
 }
 
@@ -3166,16 +2962,7 @@ float Unit::GetUnitCriticalChanceTaken(Unit const* attacker, WeaponAttackType at
 float Unit::GetUnitCriticalChanceAgainst(WeaponAttackType attackType, Unit const* victim) const
 {
     float chance = GetUnitCriticalChanceDone(attackType);
-
-    // Classic 1.60 (vanilla): 0.04% crit per point of weapon skill above / below the victim's defense; against creatures with
-    // more defense than the attacker's (capped) skill 0.2% per point
-    int32 const weaponSkill = GetClassicWeaponSkill(attackType, victim);
-    int32 const defense = victim->GetClassicDefenseSkill(this);
-    int32 const skillDiff = weaponSkill - defense;
-    int32 const cappedDiff = std::min(int32(GetMaxSkillValueForLevel(victim)), weaponSkill) - defense;
-    chance += (victim->GetTypeId() == TYPEID_PLAYER || skillDiff > 0) ? skillDiff * 0.04f : cappedDiff * 0.2f;
-    chance = std::max(chance, 0.0f);
-
+    chance = sRuleset.Combat().AdjustCritChanceAgainst(*this, *victim, attackType, chance);
     return victim->GetUnitCriticalChanceTaken(this, attackType, chance);
 }
 
@@ -3255,7 +3042,7 @@ void Unit::_UpdateSpells(uint32 time)
 void Unit::_UpdateAutoRepeatSpell()
 {
     SpellInfo const* autoRepeatSpellInfo = m_currentSpells[CURRENT_AUTOREPEAT_SPELL]->m_spellInfo;
-    bool const classicAutoShot = autoRepeatSpellInfo->Id == ClassicAutoShot::SpellId && GetTypeId() == TYPEID_PLAYER;
+    bool const classicAutoShot = sRuleset.SpellMechanics().AutoShotHasWindup() && autoRepeatSpellInfo->Id == ClassicAutoShot::SpellId && GetTypeId() == TYPEID_PLAYER;
 
     if (HasAuraType(SPELL_AURA_DISABLE_AUTOATTACK))
         return;
@@ -3417,7 +3204,8 @@ void Unit::SetCurrentCastSpell(Spell* pSpell)
         case CURRENT_AUTOREPEAT_SPELL:
         {
             // Classic 1.60: Auto Shot turned on (not the next shot of a running one) starts its half-second wind-up
-            if (pSpell->GetSpellInfo()->Id == ClassicAutoShot::SpellId
+            // (SpellMechanicsRules::AutoShotHasWindup)
+            if (sRuleset.SpellMechanics().AutoShotHasWindup() && pSpell->GetSpellInfo()->Id == ClassicAutoShot::SpellId
                 && (!m_currentSpells[CSpellType] || m_currentSpells[CSpellType]->GetSpellInfo()->Id != ClassicAutoShot::SpellId))
             {
                 m_classicAutoShotStillSince = GameTime::GetGameTimeMS();
@@ -3484,7 +3272,8 @@ void Unit::InterruptSpell(CurrentSpellTypes spellType, bool withDelayed, bool wi
 
         // Classic 1.60: a shot already in flight (Auto Shot, Shoot) lands; stopping the repeat stops the next shot, not this one.
         // Cancelling it here threw the arrow's damage away when the target was cleared or Auto Shot was stopped mid-flight.
-        if (spellType == CURRENT_AUTOREPEAT_SPELL && spell->getState() == SPELL_STATE_LAUNCHED)
+        // (SpellMechanicsRules::InFlightAutoRepeatShotLands)
+        if (spellType == CURRENT_AUTOREPEAT_SPELL && spell->getState() == SPELL_STATE_LAUNCHED && sRuleset.SpellMechanics().InFlightAutoRepeatShotLands())
         {
             m_currentSpells[spellType] = nullptr;
             spell->SetReferencedFromCurrent(false);
@@ -3518,7 +3307,7 @@ void Unit::FinishSpell(CurrentSpellTypes spellType, SpellCastResult result /*= S
 
 bool Unit::IsClassicAutoShotWindupDone() const
 {
-    if (GetTypeId() != TYPEID_PLAYER)
+    if (GetTypeId() != TYPEID_PLAYER || !sRuleset.SpellMechanics().AutoShotHasWindup())
         return true;
 
     // Auto Shot not on yet: this is the shot that turns it on, the wind-up starts with it
@@ -4030,7 +3819,7 @@ void Unit::_UnapplyAura(AuraApplicationMap::iterator& i, AuraRemoveMode removeMo
     if (auraState)
     {
         // Classic 1.60: the defensive state also comes from a recent dodge, parry or block (reactive timer), which keeps it
-        if (!auraStateFound && !(auraState == AURA_STATE_DEFENSIVE && m_reactiveTimer[REACTIVE_DEFENSE]))
+        if (!auraStateFound && !(sRuleset.Melee().ReactiveTimerKeepsDefensiveState() && auraState == AURA_STATE_DEFENSIVE && m_reactiveTimer[REACTIVE_DEFENSE]))
             ModifyAuraState(auraState, false);
         else
         {
@@ -4620,7 +4409,7 @@ void Unit::RemoveAurasWithInterruptFlags(InterruptFlags flag, SpellInfo const* s
             // comes in, before the client has started the jump, and the aura was gone at once: only the sound played (Discord
             // 2026-11-09). It ends on the ground from the second second on.
             if constexpr (std::is_same_v<InterruptFlags, SpellAuraInterruptFlags2>)
-                if (flag == SpellAuraInterruptFlags2::Ground
+                if (flag == SpellAuraInterruptFlags2::Ground && sRuleset.SpellMechanics().GroundInterruptSparesNewAuras()
                     && (aura->GetMaxDuration() > 0 ? aura->GetMaxDuration() - aura->GetDuration() < 1000
                                                    : GameTime::GetGameTime() - aura->GetApplyTime() < 1))
                     continue;
@@ -4848,7 +4637,7 @@ void Unit::RemoveAllAurasOnDeath()
     // Classic 1.60 Legacy perk Second Chance 1225508: "Effects gained from celebrating the defeat of bosses will not cancel the first time
     // you die while they are active." 1262777 (death persistent) marks that they already survived one; the boss buffs' script removes it
     // when the last of them is gone.
-    bool const keepBossBuffs = IsPlayer() && HasAura(ClassicLegacyPerks::SECOND_CHANCE) && !HasAura(ClassicLegacyPerks::SECOND_CHANCE_USED)
+    bool const keepBossBuffs = IsPlayer() && sRuleset.SpellData().ClassicSpellData() && HasAura(ClassicLegacyPerks::SECOND_CHANCE) && !HasAura(ClassicLegacyPerks::SECOND_CHANCE_USED)
         && std::ranges::any_of(m_ownedAuras, [](AuraMap::value_type const& pair) { return ClassicLegacyPerks::IsBossCelebrationBuff(pair.first); });
     auto removedOnDeath = [keepBossBuffs](Aura const* aura)
     {
@@ -6076,7 +5865,7 @@ void Unit::SendAttackStateUpdate(CalcDamageInfo* damageInfo)
 
     // Classic 1.60: the official server follows every swing with SMSG_ATTACK_SWING_LANDED_LOG to the players in it (sniff 70205:
     // uint32 0, then the same swing with the victim's log data); the client's combat log swing events use it
-    if (damageInfo->Attacker->GetTypeId() == TYPEID_PLAYER || damageInfo->Target->GetTypeId() == TYPEID_PLAYER)
+    if (ClassicOpcodes::IsClassicClient() && (damageInfo->Attacker->GetTypeId() == TYPEID_PLAYER || damageInfo->Target->GetTypeId() == TYPEID_PLAYER))
     {
         WorldPackets::CombatLog::AttackerStateUpdate landed;
         landed.Flags = packet.Flags;
@@ -7224,18 +7013,12 @@ void Unit::SendEnergizeSpellLog(Unit* victim, uint32 spellID, int32 damage, int3
     SendCombatLogMessage(&data);
 }
 
-// Classic 1.60 (WoW Forever): druid Enrage 5229's rage, the instant part and every tick, threatens with the threat modifiers (the bear forms'
-// +115%): about 21.5 threat a 2 rage tick in Bear Form, 2 x 5 x 2.15 (wowsims/forever, MIT, docs/evidence EV-0037).
-bool Unit::ClassicRageThreatTakesModifiers(SpellInfo const* spellInfo)
-{
-    return spellInfo && spellInfo->Id == 5229;
-}
-
 void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damage, Powers powerType)
 {
     // Classic 1.60 (vanilla): only paying mana starts the five second rule (Spell::TakePower); receiving it does not (Judgement of
     // Wisdom, Spiritual Attunement, Life Tap...), or a gain every few seconds would keep the window open. Other powers keep the retail rule.
-    if (powerType != POWER_MANA)
+    // (SpellMechanicsRules::OnlySpentManaStartsFiveSecondRule)
+    if (powerType != POWER_MANA || !sRuleset.SpellMechanics().OnlySpentManaStartsFiveSecondRule())
         if (Player* player = victim->ToPlayer())
             if (PowerTypeEntry const* powerTypeEntry = sDB2Manager.GetPowerTypeEntry(powerType))
                 if (powerTypeEntry->GetFlags().HasFlag(PowerTypeFlags::UseRegenInterrupt))
@@ -7244,33 +7027,15 @@ void Unit::EnergizeBySpell(Unit* victim, SpellInfo const* spellInfo, int32 damag
     int32 gain = victim->ModifyPower(powerType, damage, false);
     int32 overEnergize = damage - gain;
     // Classic 1.60 (WoW Forever): Enrage's rage threatens with the bear form's threat multiplier; other rage gains (Blood Frenzy, Shifting
-    // Power) stay unscaled (wowsims/forever, MIT, docs/evidence EV-0035, EV-0037)
-    victim->GetThreatManager().ForwardThreatForAssistingMe(this, float(damage) / 2, spellInfo, !ClassicRageThreatTakesModifiers(spellInfo));
+    // Power) stay unscaled (wowsims/forever, MIT, docs/evidence EV-0035, EV-0037) (SpellMechanicsRules::PowerGainThreatTakesModifiers)
+    victim->GetThreatManager().ForwardThreatForAssistingMe(this, float(damage) / 2, spellInfo, !sRuleset.SpellMechanics().PowerGainThreatTakesModifiers(spellInfo));
     SendEnergizeSpellLog(victim, spellInfo->Id, gain, overEnergize, powerType);
-}
-
-// Classic 1.60: the VMaNGOS spell power / healing power factor of a legacy spell effect, when the vanilla table has one (classic_spell_value.bonus_coeff)
-static ClassicSpellValue::Value const* ClassicCoefficientRow(SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo)
-{
-    uint32 const valueSpellId = sSpellMgr->GetClassicValueSpellId(spellInfo->Id);   // a Forever copy takes the legacy spell's row
-    if (!ClassicSpellValue::AppliesToSpell(valueSpellId))
-        return nullptr;
-    return sSpellMgr->GetClassicSpellValue(valueSpellId, uint32(effectInfo.EffectIndex));
-}
-
-// Classic 1.60: the spell power / healing power factor of an effect with the vanilla level penalty in. A vanilla table row is
-// already penalised and is taken as it is; the client's coefficient is the unpenalized one and gets 1 - (20 - spell level) * 3.75%
-// below level 20 (Fireball rank 1: 0.429 x 0.2875 = 0.123). See ClassicSpellValue::BonusCoefficientWithLevelPenalty.
-static float ClassicBonusCoefficient(SpellInfo const* spellProto, SpellEffectInfo const& spellEffectInfo)
-{
-    return ClassicSpellValue::BonusCoefficientWithLevelPenalty(ClassicCoefficientRow(spellProto, spellEffectInfo), spellEffectInfo.BonusCoefficient, int32(spellProto->SpellLevel));
 }
 
 int32 Unit::SpellDamageBonusDone(Unit* victim, SpellInfo const* spellProto, int32 pdamage, DamageEffectType damagetype, SpellEffectInfo const& spellEffectInfo, uint32 stack /*= 1*/, Spell* spell /*= nullptr*/, AuraEffect const* aurEff /*= nullptr*/) const
 {
-    // Classic 1.60: a hit's amount rounds up with a chance equal to its fraction (ClassicRounding.h, EV-0095); a periodic damage tick
-    // calls the exact form and carries its fraction instead (AuraEffect::HandlePeriodicDamageAurasTick), which averages the same.
-    return ClassicRounding::RoundByFraction(SpellDamageBonusDoneExact(victim, spellProto, float(pdamage), damagetype, spellEffectInfo, stack, spell, aurEff), rand_norm());
+    // a periodic damage tick calls the exact form and carries its fraction instead (AuraEffect::HandlePeriodicDamageAurasTick)
+    return sRuleset.Spells().RoundAmount(SpellDamageBonusDoneExact(victim, spellProto, float(pdamage), damagetype, spellEffectInfo, stack, spell, aurEff));
 }
 
 float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto, float pdamage, DamageEffectType damagetype, SpellEffectInfo const& spellEffectInfo, uint32 stack /*= 1*/, Spell* spell /*= nullptr*/, AuraEffect const* aurEff /*= nullptr*/) const
@@ -7278,8 +7043,13 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
     if (!spellProto || !victim)
         return pdamage;
 
-    // The fractions are kept to the end: a periodic tick carries what it could not deal to its next tick (AuraEffect), so a
-    // 5.33 bleed with +12% from a talent deals 18 over three ticks instead of 15 (Rend, Improved Rend, arrathem 2026-11-15).
+    Trinity::Rules::SpellRules const& spellRules = sRuleset.Spells();
+
+    // With KeepsFractions the fractions are kept to the end: a periodic tick carries what it could not deal to its next tick (AuraEffect),
+    // so a 5.33 bleed with +12% from a talent deals 18 over three ticks instead of 15 (Rend, Improved Rend, arrathem 2026-11-15).
+    // Otherwise each bonus is truncated as it is added, as upstream's int32 arithmetic did.
+    bool const keepsFractions = spellRules.KeepsFractions();
+    auto whole = [keepsFractions](float value) { return keepsFractions ? value : float(int32(value)); };
     float DoneTotal = 0.0f;
     float DoneTotalMod = 1.0f;
 
@@ -7318,10 +7088,13 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
 
     // Done fixed damage bonus auras
     int32 DoneAdvertisedBenefit  = SpellBaseDamageBonusDone(spellProto->GetSchoolMask());
-    // Classic 1.60 (WoW Forever): the victim's SPELL_AURA_MOD_DAMAGE_TAKEN (Judgement of the Crusader, Amplify / Dampen Magic) adds at the
-    // spell's coefficient after the done multipliers, which do not scale it (Seal of Fury, Judgement of Fury and Consecration's marked tick;
-    // wowsims/forever, MIT, docs/evidence EV-0143). Retail folded it into the spell power before them.
-    int32 const takenBenefit = victim->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_DAMAGE_TAKEN, spellProto->GetSchoolMask());
+    // the victim's SPELL_AURA_MOD_DAMAGE_TAKEN (Amplify / Dampen Magic, Judgement of the Crusader): after the done multipliers, or in the spell power
+    int32 takenBenefit = victim->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_DAMAGE_TAKEN, spellProto->GetSchoolMask());
+    if (!spellRules.DamageTakenBonusAfterDoneMods())
+    {
+        DoneAdvertisedBenefit += takenBenefit;
+        takenBenefit = 0;
+    }
     // Classic 1.60 item stats: spell damage versus a creature type. WoW Forever: Seal of Fury's hit and Judgement of Fury take none of it
     // (Courier's Clasp +10 against Humanoids: Seal of Fury fit +10 on 0 of 437 hits, Consecration's marked tick on 266 of 266; EV-0143)
     if (Player const* thisPlayer = ToPlayer())
@@ -7365,14 +7138,14 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
         }();
         float attackPowerBonus = float(victim->GetTotalAuraModifier(attType != RANGED_ATTACK ? SPELL_AURA_MELEE_ATTACK_POWER_ATTACKER_BONUS : SPELL_AURA_RANGED_ATTACK_POWER_ATTACKER_BONUS));
         attackPowerBonus += GetTotalAttackPowerValue(attType);
-        DoneTotal += float(stack) * attackPowerCoeff * attackPowerBonus;
+        DoneTotal += whole(float(stack) * attackPowerCoeff * attackPowerBonus);
     }
 
     // Default calculation
     float takenTotal = 0.0f;
     if (DoneAdvertisedBenefit || takenBenefit)
     {
-        float coeff = ClassicBonusCoefficient(spellProto, spellEffectInfo);
+        float coeff = spellRules.BonusCoefficient(spellProto, spellEffectInfo);
         if (Player* modOwner = GetSpellModOwner())
         {
             coeff *= 100.0f;
@@ -7380,7 +7153,7 @@ float Unit::SpellDamageBonusDoneExact(Unit* victim, SpellInfo const* spellProto,
             coeff /= 100.0f;
         }
 
-        DoneTotal += float(DoneAdvertisedBenefit) * coeff * float(stack);
+        DoneTotal += whole(float(DoneAdvertisedBenefit) * coeff * float(stack));
         takenTotal = float(takenBenefit) * coeff * float(stack);
     }
 
@@ -7423,7 +7196,7 @@ float Unit::SpellDamagePctDone(Unit* victim, SpellInfo const* spellProto, Damage
     if (GetTypeId() == TYPEID_UNIT && !IsPet())
         DoneTotalMod *= ToCreature()->GetSpellDamageMod(ToCreature()->GetCreatureTemplate()->Classification);
 
-    // Classic 1.60: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
+    // a hunter pet's mood (unhappy 75%, content 100%, happy 125%); 1 unless the ruleset has happiness (Pet::HasHappiness)
     if (Pet const* pet = ToPet())
         DoneTotalMod *= pet->GetHappinessDamageMod();
 
@@ -7581,7 +7354,7 @@ int32 Unit::SpellDamageBonusTaken(Unit* caster, SpellInfo const* spellProto, int
     }
 
     float tmpDamage = pdamage * TakenTotalMod;
-    return ClassicRounding::RoundByFraction(tmpDamage, rand_norm());   // Classic 1.60: EV-0095
+    return sRuleset.Spells().RoundAmount(tmpDamage);
 }
 
 int32 Unit::SpellBaseDamageBonusDone(SpellSchoolMask schoolMask) const
@@ -7601,14 +7374,14 @@ int32 Unit::SpellBaseDamageBonusDone(SpellSchoolMask schoolMask) const
         // Base value
         DoneAdvertisedBenefit += thisPlayer->GetBaseSpellPowerBonus();
 
+        DoneAdvertisedBenefit += sRuleset.Spells().SpellPowerFromIntellect(*thisPlayer);
+
         // Classic 1.60 item stats: damage done of one school
         DoneAdvertisedBenefit += thisPlayer->GetClassicSpellDamageDone(schoolMask);
 
         // Classic 1.60 item stats: damage done by all magical spells (ITEM_MOD_SPELL_DAMAGE_DONE), not by physical ones
         if (schoolMask & SPELL_SCHOOL_MASK_MAGIC)
             DoneAdvertisedBenefit += thisPlayer->GetClassicSpellDamageDoneBonus();
-
-        // Classic 1.60: intellect gives mana (Player::GetManaBonusFromIntellect), no spell power (retail: 1 per point)
 
         // Damage bonus from stats
         AuraEffectList const& mDamageDoneOfStatPercent = GetAuraEffectsByType(SPELL_AURA_MOD_SPELL_DAMAGE_OF_STAT_PERCENT);
@@ -7733,8 +7506,8 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
                         break;
                 }
 
-                // Classic 1.60: no spell crit suppression by target level (vanilla GetSpellCritChance has none); level only
-                // matters through the spell hit table
+                // Spell crit suppression
+                crit_chance -= sRuleset.Spells().SpellCritSuppression(*this, *caster);
             }
             break;
         }
@@ -7785,8 +7558,7 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
 /*static*/ uint32 Unit::SpellCriticalDamageBonus(Unit const* caster, SpellInfo const* spellProto, uint32 damage, Unit* victim)
 {
     // Calculate critical bonus
-    // Classic 1.60 (vanilla): spell crits do 150% damage (retail 200%); talents such as Ice Shards or Ruin add to the 50% bonus below
-    int32 crit_bonus = damage + damage / 2;
+    int32 crit_bonus = sRuleset.Spells().SpellCritDamage(damage);
     float crit_mod = 0.0f;
 
     if (caster)
@@ -7816,8 +7588,7 @@ float Unit::SpellCritChanceTaken(Unit const* caster, Spell* spell, AuraEffect co
 /*static*/ uint32 Unit::SpellCriticalHealingBonus(Unit const* caster, SpellInfo const* spellProto, uint32 damage, Unit* /*victim*/)
 {
     // Calculate critical bonus
-    // Classic 1.60 (vanilla): heal crits heal for 150% (retail 200%); talents add to the 50% bonus
-    int32 crit_bonus = damage / 2;
+    int32 crit_bonus = sRuleset.Spells().SpellCritHealingBonus(damage);
 
     // adds additional damage to critBonus (from talents)
     if (caster)
@@ -7844,7 +7615,8 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
         return healamount;
 
     int32 DoneTotal = 0;
-    float DoneFraction = 0.0f;  // Classic 1.60: the fractions of the power bonuses, kept to the end (ClassicRounding.h, EV-0095)
+    float DoneFraction = 0.0f;  // SpellRules::KeepsFractions: the fractions of the power bonuses, kept to the end
+    bool const keepsFractions = sRuleset.Spells().KeepsFractions();
     float DoneTotalMod = SpellHealingPctDone(victim, spellProto);
 
     // done scripted mod (take it from owner)
@@ -7900,13 +7672,14 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
         attackPowerBonus += GetTotalAttackPowerValue(attType);
         float const attackPowerDone = stack * attackPowerCoeff * attackPowerBonus;
         DoneTotal += int32(attackPowerDone);
-        DoneFraction += attackPowerDone - float(int32(attackPowerDone));
+        if (keepsFractions)
+            DoneFraction += attackPowerDone - float(int32(attackPowerDone));
     }
 
     // Default calculation
     if (DoneAdvertisedBenefit)
     {
-        float coeff = ClassicBonusCoefficient(spellProto, spellEffectInfo);
+        float coeff = sRuleset.Spells().BonusCoefficient(spellProto, spellEffectInfo);
         if (Player* modOwner = GetSpellModOwner())
         {
             coeff *= 100.0f;
@@ -7916,7 +7689,8 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
 
         float const spellPowerDone = DoneAdvertisedBenefit * coeff * stack;
         DoneTotal += int32(spellPowerDone);
-        DoneFraction += spellPowerDone - float(int32(spellPowerDone));
+        if (keepsFractions)
+            DoneFraction += spellPowerDone - float(int32(spellPowerDone));
     }
 
     for (SpellEffectInfo const& otherSpellEffect : spellProto->GetEffects())
@@ -7946,7 +7720,7 @@ int32 Unit::SpellHealingBonusDone(Unit* victim, SpellInfo const* spellProto, int
     if (Player* modOwner = GetSpellModOwner())
         modOwner->ApplySpellMod(spellProto, damagetype == DOT ? SpellModOp::PeriodicHealingAndDamage : SpellModOp::HealingAndDamage, heal);
 
-    return ClassicRounding::RoundByFraction(heal, rand_norm());   // Classic 1.60: EV-0095
+    return sRuleset.Spells().RoundAmount(heal);
 }
 
 float Unit::SpellHealingPctDone(Unit* victim, SpellInfo const* spellProto) const
@@ -8093,7 +7867,7 @@ int32 Unit::SpellHealingBonusTaken(Unit* caster, SpellInfo const* spellProto, in
     }
 
     float heal = healamount * TakenTotalMod;
-    return ClassicRounding::RoundByFraction(heal, rand_norm());   // Classic 1.60: EV-0095
+    return sRuleset.Spells().RoundAmount(heal);
 }
 
 int32 Unit::SpellBaseHealingBonusDone(SpellSchoolMask schoolMask) const
@@ -8118,10 +7892,10 @@ int32 Unit::SpellBaseHealingBonusDone(SpellSchoolMask schoolMask) const
         // Base value
         advertisedBenefit += ToPlayer()->GetBaseSpellPowerBonus();
 
+        advertisedBenefit += sRuleset.Spells().HealingPowerFromIntellect(*ToPlayer());
+
         // Classic 1.60 item stats: healing done (ITEM_MOD_SPELL_HEALING_DONE)
         advertisedBenefit += ToPlayer()->GetClassicSpellHealingDoneBonus();
-
-        // Classic 1.60: intellect gives mana (Player::GetManaBonusFromIntellect), no healing power (retail: 1 per point)
 
         // Healing bonus from stats
         AuraEffectList const& mHealingDoneOfStatPercent = GetAuraEffectsByType(SPELL_AURA_MOD_SPELL_HEALING_OF_STAT_PERCENT);
@@ -8137,9 +7911,8 @@ int32 Unit::SpellBaseHealingBonusDone(SpellSchoolMask schoolMask) const
 
 int32 Unit::SpellBaseAbsorbBonusDone(SpellSchoolMask schoolMask) const
 {
-    // Classic 1.60 (vanilla, VMaNGOS Aura::HandleSchoolAbsorb): a holy shield (Power Word: Shield) grows with healing power, the mage and
-    // warlock wards (Fire Ward, Frost Ward, Shadow Ward) with spell damage of their school.
-    if (schoolMask & SPELL_SCHOOL_MASK_HOLY)
+    // forever: only a holy shield grows with healing power, the mage and warlock wards with spell damage (ForeverSpellRules)
+    if (sRuleset.Spells().AbsorbScalesWithHealing(schoolMask))
         return SpellBaseHealingBonusDone(schoolMask);
     return SpellBaseDamageBonusDone(schoolMask);
 }
@@ -8190,7 +7963,7 @@ int32 Unit::SpellAbsorbBonusDone(Unit* victim, SpellInfo const* spellProto, int3
 
     if (doneAdvertisedBenefit)
     {
-        float coeff = ClassicBonusCoefficient(spellProto, spellEffectInfo);
+        float coeff = sRuleset.Spells().BonusCoefficient(spellProto, spellEffectInfo);
 
         if (Player* modOwner = GetSpellModOwner())
         {
@@ -8580,13 +8353,13 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
     if (APbonus != 0)                                       // Can be negative
     {
         bool const normalized = spellProto && spellProto->HasEffect(SPELL_EFFECT_NORMALIZED_WEAPON_DMG);
-        DoneFlatBenefit += int32(APbonus / 14.0f * GetAPMultiplier(attType, normalized));   // Classic 1.60: vanilla 14 attack power per 1 dps (also creatures)
+        DoneFlatBenefit += int32(APbonus / sRuleset.Melee().AttackPowerPerDps() * GetAPMultiplier(attType, normalized));   // forever: vanilla 14 attack power per 1 dps (also creatures)
     }
 
     // Done total percent damage auras
     float DoneTotalMod = 1.0f;
 
-    // Classic 1.60: a hunter pet's mood (unhappy 75%, content 100%, happy 125%)
+    // a hunter pet's mood (unhappy 75%, content 100%, happy 125%); 1 unless the ruleset has happiness (Pet::HasHappiness)
     if (Pet const* pet = ToPet())
         DoneTotalMod *= pet->GetHappinessDamageMod();
 
@@ -8660,7 +8433,7 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
             modOwner->ApplySpellMod(spellProto, damagetype == DOT ? SpellModOp::PeriodicHealingAndDamage : SpellModOp::HealingAndDamage, damageF);
 
     // bonus result can be negative
-    return int32(std::max(damageF, 0.0f) + 0.5f);   // Classic 1.60: rounded, not truncated
+    return sRuleset.Melee().RoundMeleeDamage(damageF);   // forever: rounded, not truncated
 }
 
 int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackType attType, DamageEffectType damagetype, SpellInfo const* spellProto /*= nullptr*/, SpellSchoolMask damageSchoolMask /*= SPELL_SCHOOL_MASK_NORMAL*/)
@@ -8678,11 +8451,14 @@ int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackTyp
     else
         TakenFlatBenefit += GetTotalAuraModifier(SPELL_AURA_MOD_RANGED_DAMAGE_TAKEN);
 
-    // Classic 1.60: a flat reduction (Force of Will, Stoneskin Totem, Gold-plated) takes at most half of the hit, one cap for every flat
-    // amount on the target together; before, a hit smaller than the reduction did nothing (wowsims EV-0154, Warcraft Logs: a swing under
-    // twice Force of Will's 51 lands at half). A flat bonus is not capped.
-    if (TakenFlatBenefit < 0)
-        TakenFlatBenefit = std::max(TakenFlatBenefit, -(pdamage / 2));
+    // forever: a flat reduction takes at most half of the hit (ForeverMeleeRules.cpp); retail: a hit smaller than the reduction does nothing
+    if (sRuleset.Melee().FlatDamageTakenReductionCappedAtHalf())
+    {
+        if (TakenFlatBenefit < 0)
+            TakenFlatBenefit = std::max(TakenFlatBenefit, -(pdamage / 2));
+    }
+    else if ((TakenFlatBenefit < 0) && (pdamage < -TakenFlatBenefit))
+        return 0;
 
     // Taken total percent damage auras
     float TakenTotalMod = 1.0f;
@@ -8772,7 +8548,7 @@ int32 Unit::MeleeDamageBonusTaken(Unit* attacker, int32 pdamage, WeaponAttackTyp
     }
 
     float tmpDamage = float(pdamage + TakenFlatBenefit) * TakenTotalMod;
-    return int32(std::max(tmpDamage, 0.0f) + 0.5f);   // Classic 1.60: rounded, not truncated
+    return sRuleset.Melee().RoundMeleeDamage(tmpDamage);   // forever: rounded, not truncated
 }
 
 void Unit::ApplySpellImmune(uint32 spellId, SpellImmunity op, uint32 type, bool apply)
@@ -8814,8 +8590,8 @@ float Unit::GetPPMProcChance(uint32 WeaponSpeed, float PPM, SpellInfo const* spe
         if (Player* modOwner = GetSpellModOwner())
             modOwner->ApplySpellMod(spellProto, SpellModOp::ProcFrequency, PPM);
 
-    // Classic 1.60 (vanilla): not rounded down (Crusader on a 1.5 s weapon is 2.5%, not 2%; low rates no longer become 0)
-    return (WeaponSpeed * PPM) / 600.0f;               // result is chance in percents (probability = Speed_in_sec * (PPM / 60))
+    // SpellMechanicsRules::PPMChance (Classic 1.60: not rounded down)
+    return sRuleset.SpellMechanics().PPMChance(WeaponSpeed, PPM); // result is chance in percents (probability = Speed_in_sec * (PPM / 60))
 }
 
 void Unit::Mount(uint32 mount, uint32 VehicleId, uint32 creatureEntry)
@@ -9310,10 +9086,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
     float min_speed       = 0.01f;
     float max_speed       = 100.0f;
 
-    // Classic 1.60: the stacking speed auras multiply with each other and with the main speed aura, as before the upstream merge
-    // (upstream a1845983e3 adds them all up: a 60% mount with +4% spurs and +3% carrot went from 171.4% to 167%, Sprint with the +8%
-    // boot enchant from 183.6% to 178%). stack_bonus stays in percent: the product of the auras, minus 100.
-    auto stackingPct = [this](AuraType auraType) { return (GetTotalAuraMultiplier(auraType) - 1.0f) * 100.0f; };
+    // forever: the stacking speed auras multiply with each other and with the main speed aura (ForeverMeleeRules.cpp)
+    auto stackingPct = [this](AuraType auraType) { return sRuleset.Melee().StackingSpeedBonus(*this, auraType); };
 
     switch (mtype)
     {
@@ -9338,10 +9112,10 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
                 stack_bonus     = stackingPct(SPELL_AURA_MOD_SPEED_ALWAYS);
                 non_stack_bonus = GetMaxPositiveAuraModifier(SPELL_AURA_MOD_SPEED_NOT_STACK);
 
-                // Classic 1.60 Legacy perk The Quick and the Dead 1225500: movement speed while dead (ghost), a multiplier on the
+                // forever: Legacy perk The Quick and the Dead 1225500: movement speed while dead (ghost), a multiplier on the
                 // stacking bonus (the ghost aura's SPEED_ALWAYS), applied to (100 + bonus) as before the merge
                 if (Player const* player = ToPlayer(); player && HasAuraType(SPELL_AURA_GHOST))
-                    if (int32 ghostSpeed = player->GetClassicLegacyPerkAmount(1225500, EFFECT_0))
+                    if (int32 ghostSpeed = sRuleset.Melee().GhostSpeedBonusPct(*player))
                         stack_bonus = (100.0f + stack_bonus) * (1.0f + ghostSpeed / 100.0f) - 100.0f;
             }
             break;
@@ -9385,10 +9159,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
             return;
     }
 
-    // now we ready for speed calculation (Classic 1.60: the larger bonus times the main speed aura, see stackingPct above)
-    float speed = 1.0f + std::max(non_stack_bonus, stack_bonus) / 100.0f;
-    if (main_speed_mod)
-        AddPct(speed, main_speed_mod);
+    // now we ready for speed calculation
+    float speed = sRuleset.Melee().CombineSpeedBonuses(main_speed_mod, stack_bonus, non_stack_bonus);
 
     switch (mtype)
     {
@@ -9398,15 +9170,8 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
         case MOVE_FLIGHT:
         {
             // Set creature speed rate
-            // Classic 1.60: creature_template.speed_run scales run, swim and flight speed of every creature, pets and minions included,
-            // as before the upstream merge (upstream a1845983e3 applies it to run speed only and not to player pets: the warlock
-            // minions and hunter pets, speed_run 1.14286, fell from 8 to 7 yd/s behind the mobs they chase, swimming mobs slowed down)
-            if (mtype != MOVE_RUN_BACK && GetTypeId() == TYPEID_UNIT)
-                speed *= ToCreature()->GetCreatureTemplate()->speed_run;
-
             float baseSpeedRate = 1.0f;
-            if (GetTypeId() == TYPEID_UNIT && !GetOwnerGUID().IsPlayer() && !IsHunterPet())
-                baseSpeedRate = ToCreature()->GetCreatureTemplate()->speed_run;
+            sRuleset.Melee().ApplyCreatureSpeedRate(*this, mtype, speed, baseSpeedRate);
 
             if (float min_speed_aura = GetMaxPositiveAuraModifier(SPELL_AURA_SPEED_LIMIT_MIN_PCT))
                 min_speed = CalculatePct(baseSpeedRate, min_speed_aura);
@@ -9429,9 +9194,12 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
                             break;
 
                 // Use speed from aura
-                // Classic 1.60: the limit caps the speed before slows and the pet catch-up, as before the upstream merge (upstream
-                // clamps at the end, after the slow, so a slowed flag carrier ran faster than before)
-                speed = std::min(speed, max_speed_aura / (IsControlledByPlayer() ? playerBaseMoveSpeed[mtype] : baseMoveSpeed[mtype]));
+                // forever: the limit caps the speed before slows and the pet catch-up (ForeverMeleeRules.cpp)
+                float const speedLimit = max_speed_aura / (IsControlledByPlayer() ? playerBaseMoveSpeed[mtype] : baseMoveSpeed[mtype]);
+                if (sRuleset.Melee().SpeedLimitCapsBeforeSlows())
+                    speed = std::min(speed, speedLimit);
+                else
+                    max_speed = speedLimit;
             }
             break;
         }
@@ -9491,7 +9259,7 @@ void Unit::UpdateSpeed(UnitMoveType mtype)
     speed = std::clamp(speed, min_speed, max_speed);
 
     // the catch-up scale drifts with every step, a packet for each drift floods the nearby clients
-    if (petCatchUp && !PetCatchUpSpeedWorthSending(m_speed_rate[mtype], speed))
+    if (petCatchUp && sRuleset.Creatures().PetCatchUpSpeedHysteresis() && !PetCatchUpSpeedWorthSending(m_speed_rate[mtype], speed))
         return;
 
     SetSpeedRate(mtype, speed);
@@ -9917,7 +9685,7 @@ DiminishingLevels Unit::GetDiminishing(DiminishingGroup group) const
         return DIMINISHING_LEVEL_1;
 
     // If last spell was cast more than 15 seconds ago - reset level (Classic 1.60, vanilla / VMaNGOS: 15, retail 18)
-    if (!diminish.stack && GetMSTimeDiffToNow(diminish.hitTime) > 15 * IN_MILLISECONDS)
+    if (!diminish.stack && GetMSTimeDiffToNow(diminish.hitTime) > sRuleset.SpellMechanics().DiminishingResetMs())
         return DIMINISHING_LEVEL_1;
 
     return DiminishingLevels(diminish.hitCount);
@@ -10707,7 +10475,7 @@ void Unit::SetPower(Powers power, int32 val, bool withPowerUpdate /*= true*/)
 
     // Classic 1.60: also send combo point changes as a power update (the official rogue sniff 70338 has type 4 power updates);
     // energize changes the power without one. The client shows them only on UnitData ClassicComboTarget (Spell::EffectEnergize)
-    if (power == POWER_COMBO_POINTS && IsPlayer() && oldPower != val)
+    if (power == POWER_COMBO_POINTS && IsPlayer() && oldPower != val && ClassicOpcodes::IsClassicClient())
         withPowerUpdate = true;
 
     // no points left, no combo target (finishers, resets, logout)
@@ -11162,8 +10930,8 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
     // For melee/ranged based attack need update skills and set some Aura states if victim present
     if (typeMask & MELEE_BASED_TRIGGER_MASK && procTarget)
     {
-        // Classic 1.60: weapon skill of the attacker, defense of the victim (not against players or critters)
-        if (Player* player = ToPlayer())
+        // forever: weapon skill of the attacker, defense of the victim (not against players or critters)
+        if (Player* player = sRuleset.Melee().GainsWeaponAndDefenseSkill() ? ToPlayer() : nullptr)
         {
             if (procTarget->GetTypeId() != TYPEID_PLAYER && !procTarget->IsCritter())
             {
@@ -11177,8 +10945,8 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
         // If exist crit/parry/dodge/block need update aura state (for victim and attacker)
         if (hitMask & (PROC_HIT_CRITICAL | PROC_HIT_PARRY | PROC_HIT_DODGE | PROC_HIT_BLOCK))
         {
-            // Classic 1.60: the Riposte and Revenge window lasts as long as the client's Defensive State 5302 (5000 ms), not the stock 4 s
-            static constexpr uint32 CLASSIC_DEFENSIVE_STATE_MS = 5000;
+            // forever: the Riposte and Revenge window lasts as long as the client's Defensive State 5302 (5000 ms), not the stock 4 s
+            uint32 const defensiveStateMs = sRuleset.Melee().DefensiveStateDuration();
 
             // for victim
             if (isVictim)
@@ -11190,13 +10958,13 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
                     if (GetClass() != CLASS_ROGUE) // skip Rogue Riposte
                     {
                         ModifyAuraState(AURA_STATE_DEFENSIVE, true);
-                        StartReactiveTimer(REACTIVE_DEFENSE, CLASSIC_DEFENSIVE_STATE_MS);
+                        StartReactiveTimer(REACTIVE_DEFENSE, defensiveStateMs);
                     }
                 }
                 // if victim and parry attack
                 if (hitMask & PROC_HIT_PARRY)
                 {
-                    if (GetClass() == CLASS_HUNTER)  // Counterattack needs the hunter parry state
+                    if (sRuleset.Melee().ParryGivesHunterState(*this))  // forever: Counterattack needs the hunter parry state
                     {
                         ModifyAuraState(AURA_STATE_DEFENSIVE_2, true);
                         StartReactiveTimer(REACTIVE_DEFENSE_2);
@@ -11204,19 +10972,16 @@ void Unit::ProcSkillsAndReactives(bool isVictim, Unit* procTarget, ProcFlagsInit
                     else
                     {
                         ModifyAuraState(AURA_STATE_DEFENSIVE, true);
-                        StartReactiveTimer(REACTIVE_DEFENSE, CLASSIC_DEFENSIVE_STATE_MS);
+                        StartReactiveTimer(REACTIVE_DEFENSE, defensiveStateMs);
                     }
                 }
                 // if and victim block attack
                 if (hitMask & PROC_HIT_BLOCK)
                 {
                     ModifyAuraState(AURA_STATE_DEFENSIVE, true);
-                    StartReactiveTimer(REACTIVE_DEFENSE, CLASSIC_DEFENSIVE_STATE_MS);
+                    StartReactiveTimer(REACTIVE_DEFENSE, defensiveStateMs);
                 }
             }
-            // for attacker: a warrior whose target dodges gets the combo point Overpower costs from the client's own proc aura 1282735
-            // "Offensive State (DND)" -> 1282733 (restricted to dodges by its spell_proc row). The window that clears the point again starts
-            // where the point is given (Spell::EffectEnergize), so it also covers the Bloodthrill talent and lasts as long as 1282733 (5 s).
         }
     }
 }
@@ -11611,7 +11376,7 @@ void Unit::ClearAllReactives()
         ModifyAuraState(AURA_STATE_DEFENSIVE, false);
     if (HasAuraState(AURA_STATE_DEFENSIVE_2))
         ModifyAuraState(AURA_STATE_DEFENSIVE_2, false);
-    if (GetClass() == CLASS_WARRIOR && IsPlayer())
+    if (GetClass() == CLASS_WARRIOR && IsPlayer() && sRuleset.SpellMechanics().WarriorComboPointIsOverpowerWindow())
         SetPower(POWER_COMBO_POINTS, 0);
 }
 
@@ -11631,8 +11396,8 @@ void Unit::UpdateReactives(uint32 p_time)
             switch (reactive)
             {
                 case REACTIVE_DEFENSE:
-                    // Classic 1.60: an aura that gives the state (1310726 Expose Prey) keeps it after the reactive timer
-                    if (HasAuraState(AURA_STATE_DEFENSIVE) && !m_auraStateAuras.contains(AURA_STATE_DEFENSIVE))
+                    // forever: an aura that gives the state (1310726 Expose Prey) keeps it after the reactive timer
+                    if (HasAuraState(AURA_STATE_DEFENSIVE) && !(sRuleset.Melee().AuraKeepsDefensiveState() && m_auraStateAuras.contains(AURA_STATE_DEFENSIVE)))
                         ModifyAuraState(AURA_STATE_DEFENSIVE, false);
                     break;
                 case REACTIVE_DEFENSE_2:
@@ -11673,7 +11438,7 @@ Unit* Unit::SelectNearbyTarget(Unit* exclude, float dist) const
     // nor pulls it (Blade Flurry and Sweeping Strikes on a second neutral mob, voldemargreed, Discord bugs 4, 17 Nov)
     for (std::list<Unit*>::iterator tIter = targets.begin(); tIter != targets.end();)
     {
-        if (!IsWithinLOSInMap(*tIter) || (*tIter)->IsTotem() || (*tIter)->IsSpiritService() || (*tIter)->IsCritter() || !IsValidAttackTarget(*tIter))
+        if (!IsWithinLOSInMap(*tIter) || (*tIter)->IsTotem() || (*tIter)->IsSpiritService() || (*tIter)->IsCritter() || (sRuleset.Melee().NearbyTargetsMustBeAttackable() && !IsValidAttackTarget(*tIter)))
             targets.erase(tIter++);
         else
             ++tIter;
@@ -11804,9 +11569,8 @@ void Unit::SetCantProc(bool apply)
 
 float Unit::GetAPMultiplier(WeaponAttackType attType, bool normalized) const
 {
-    // Classic 1.60 (WoW Forever): in a form the normalized speed is the form's own swing time too (1 s Cat, 2.5 s Bear), not the held
-    // weapon's normalization (a staff's 3.3 s) (wowsims/forever, MIT, sim/druid/forms.go NormalizedSwingSpeed)
-    if (GetTypeId() != TYPEID_PLAYER || IsInFeralForm())
+    // forever: in a form the normalized speed is the form's own swing time too (ForeverMeleeRules.cpp)
+    if (GetTypeId() != TYPEID_PLAYER || (IsInFeralForm() && (sRuleset.Melee().FormSwingTimeIsNormalizedSpeed() || !normalized)))
         return GetBaseAttackTime(attType) / 1000.0f;
 
     Item* weapon = ToPlayer()->GetWeaponForAttack(attType, true);
@@ -11913,7 +11677,8 @@ bool Unit::InitTamedPet(Pet* pet, uint8 level, uint32 spell_id)
     // this enables pet details window (Shift+P)
     pet->InitPetCreateSpells();
     // Classic 1.60 (vanilla): the beast keeps the abilities it had in the wild
-    pet->LearnTameSpells();
+    if (sRuleset.SpellMechanics().HunterPetsTeachWildSpells())
+        pet->LearnTameSpells();
 
     // Classic 1.60: a freshly tamed beast is unhappy until it is fed
     if (pet->HasHappiness())
@@ -12054,7 +11819,8 @@ void Unit::SetMeleeAnimKitId(uint16 animKitId)
     // victims are excluded: they are rewarded by Battleground::HandleKillPlayer/RewardXPAtKill, and
     // honoring them here too would pay twice and bypass Battleground.GiveXPForKills.
     Player* playerVictim = victim->ToPlayer();
-    if (isRewardAllowed && !creature && player && playerVictim && player != playerVictim && !playerVictim->InBattleground())
+    if (isRewardAllowed && sRuleset.Progression().OpenWorldPlayerKillsGiveHonor() && !creature && player && playerVictim && player != playerVictim
+        && !playerVictim->InBattleground())
         tappers.push_back(player);
 
     // Reward player, his pets, and group/raid members
@@ -12101,7 +11867,7 @@ void Unit::SetMeleeAnimKitId(uint16 animKitId)
             // the drops and gold of one kill. There the corpse is shared only when every tapper is in the same group: a solo player
             // or a second party on the tap list (shared tagging) keeps its own loot rather than getting nothing.
             bool sharedCorpse = false;
-            if (!tappers.empty() && sWorld->getBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT))
+            if (!tappers.empty() && sRuleset.Progression().SharedCorpseLoot())
             {
                 if (dungeonEncounter)
                     sharedCorpse = true;
@@ -13297,60 +13063,7 @@ float Unit::MeleeSpellMissChance(Unit const* victim, WeaponAttackType attType, S
     if (spellInfo && spellInfo->HasAttribute(SPELL_ATTR7_NO_ATTACK_MISS))
         return 0.f;
 
-    //calculate miss chance
-    float missChance = victim->GetUnitMissChance();
-
-    // Classic 1.60 (vanilla, VMaNGOS): 0.1% less miss per point of weapon skill above the victim's defense (0.2% when more than
-    // 10 below, 0.04% against players), creatures below level 10 are missed less
-    int32 const classicSkillDiff = GetClassicWeaponSkill(attType, victim) - victim->GetClassicDefenseSkill(this);
-
-    // melee attacks while dual wielding have +19% chance to miss; Classic 1.60 (vanilla, VMaNGOS): not while a spell of the physical
-    // school is being cast
-    if (!spellInfo && haveOffhandWeapon() && attType != RANGED_ATTACK && !m_currentSpells[CURRENT_MELEE_SPELL]
-        && !IsInFeralForm() && !HasAuraType(SPELL_AURA_IGNORE_DUAL_WIELD_HIT_PENALTY))
-    {
-        bool physicalSpellCast = false;
-        for (uint32 i = CURRENT_FIRST_NON_MELEE_SPELL; i < CURRENT_MAX_SPELL; ++i)
-            if (m_currentSpells[i] && (m_currentSpells[i]->GetSpellInfo()->GetSchoolMask() & SPELL_SCHOOL_MASK_NORMAL))
-                physicalSpellCast = true;
-        if (!physicalSpellCast)
-            missChance += 19.0f;
-    }
-
-    if (victim->GetTypeId() == TYPEID_PLAYER)
-        missChance -= classicSkillDiff * 0.04f;
-    else if (classicSkillDiff < -10)
-        missChance -= classicSkillDiff * 0.2f;
-    else
-        missChance -= classicSkillDiff * 0.1f;
-    if (victim->GetTypeId() != TYPEID_PLAYER && victim->GetLevel() < 10)
-        missChance *= victim->GetLevel() / 10.0f;
-
-    // Spellmod from SpellModOp::HitChance
-    float resistMissChance = 100.0f;
-    if (spellInfo)
-        if (Player* modOwner = GetSpellModOwner())
-            modOwner->ApplySpellMod(spellInfo, SpellModOp::HitChance, resistMissChance);
-
-    float hitChance = resistMissChance - 100.0f;
-    hitChance += attType == RANGED_ATTACK ? m_modRangedHitChance : m_modMeleeHitChance;
-
-    // miss chance from auras after calculating skill based miss
-    hitChance += GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE);
-
-    // Classic 1.60 (vanilla, VMaNGOS GetMeleeMissChance): the first 1% of +hit from talents and gear is ignored against a victim whose
-    // maximum defense is more than 10 above the attacker's weapon skill (a boss three levels above a 300 skill player)
-    if (hitChance > 0.0f && GetClassicWeaponSkill(attType, victim) - int32(victim->GetMaxSkillValueForLevel(this)) < -10)
-        hitChance -= 1.0f;
-
-    missChance -= hitChance;
-    if (attType == RANGED_ATTACK)
-        missChance -= victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_RANGED_HIT_CHANCE);
-    else
-        missChance -= victim->GetTotalAuraModifier(SPELL_AURA_MOD_ATTACKER_MELEE_HIT_CHANCE);
-
-    // Classic 1.60 (vanilla, VMaNGOS): the miss chance is limited to 0..60%
-    return std::clamp(missChance, 0.f, 60.f);
+    return sRuleset.Combat().GetMeleeMissChance(*this, *victim, attType, spellInfo);
 }
 
 void Unit::OnPhaseChange()
@@ -14021,37 +13734,6 @@ void Unit::UpdateHeight(float newZ)
     Relocate(GetPositionX(), GetPositionY(), newZ);
     if (IsVehicle())
         GetVehicleKit()->RelocatePassengers();
-}
-
-// Classic 1.60 (vanilla, VMaNGOS): rage = damage / conversion(level) * 7.5 when dealing, * 2.5 when taking damage
-int32 Unit::RewardClassicRage(float damage, bool attacker)
-{
-    float addRage = ClassicRage::RageFromDamage(damage, float(GetLevel()), attacker);
-    if (attacker)
-        AddPct(addRage, GetTotalAuraModifier(SPELL_AURA_MOD_RAGE_FROM_DAMAGE_DEALT));
-    addRage *= sWorld->getRate(RATE_POWER_RAGE_INCOME);
-    return ModifyPower(POWER_RAGE, int32(addRage * 10), false);
-}
-
-// Classic 1.60 (vanilla) combat table: weapon skill of an attack. Players: skill of the weapon (with bonuses), feral forms and
-// creatures: the maximum for the level (5 per level)
-int32 Unit::GetClassicWeaponSkill(WeaponAttackType attType, Unit const* victim) const
-{
-    if (Player const* player = ToPlayer())
-    {
-        if (player->IsInFeralForm())
-            return GetMaxSkillValueForLevel(victim);
-
-        uint32 skill = SKILL_UNARMED;
-        if (Item const* weapon = player->GetWeaponForAttack(attType, true))
-            skill = weapon->GetTemplate()->GetSkill();
-        else if (attType != BASE_ATTACK)
-            return GetMaxSkillValueForLevel(victim);
-
-        if (int32 value = player->GetSkillValue(skill))
-            return value;
-    }
-    return GetMaxSkillValueForLevel(victim);
 }
 
 // Classic 1.60 (vanilla) combat table: defense skill (players: with bonuses, creatures: 5 per level)

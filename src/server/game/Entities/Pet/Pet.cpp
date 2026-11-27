@@ -19,7 +19,9 @@
 #include "PetScaling.h"
 #include "CharmInfo.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
+#include "CreatureRules.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "Group.h"
@@ -32,10 +34,13 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "QueryHolder.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
+#include "SpellDataRules.h"
 #include "SpellHistory.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "Unit.h"
@@ -147,11 +152,17 @@ std::pair<PetStable::PetInfo const*, PetSaveMode> Pet::GetLoadPetInfo(PetStable 
         // failed once). Take the one saved last, so the demon that learned its grimoire spells comes back after a restart
         // instead of the older copy the database happens to return first.
         PetStable::PetInfo const* newest = nullptr;
+        bool const takeNewest = sRuleset.Creatures().LoadsNewestUnslottedPet();
         for (PetStable::PetInfo const& pet : stable.UnslottedPets)
             if (pet.CreatureId == petEntry)
+            {
+                if (!takeNewest)
+                    return { &pet, PET_SAVE_NOT_IN_SLOT };
+
                 if (!newest || pet.LastSaveTime > newest->LastSaveTime
                     || (pet.LastSaveTime == newest->LastSaveTime && pet.PetNumber > newest->PetNumber))
                     newest = &pet;
+            }
 
         if (newest)
             return { newest, PET_SAVE_NOT_IN_SLOT };
@@ -430,7 +441,7 @@ bool Pet::LoadPetFromDB(Player* owner, uint32 petEntry, uint32 petnumber, bool c
             LearnPetPassives();
             InitLevelupSpellsForLevel();
             // Classic 1.60: a beast tamed before it kept its wild abilities has none (auto attack only); give them now
-            if (getPetType() == HUNTER_PET && !KnowsActiveSpell())
+            if (sRuleset.SpellMechanics().HunterPetsTeachWildSpells() && getPetType() == HUNTER_PET && !KnowsActiveSpell())
                 LearnTameSpells();
             if (GetMap()->IsBattleArena())
                 RemoveArenaAuras();
@@ -805,6 +816,9 @@ void Pet::Update(uint32 diff)
 
 bool Pet::CatchUpWithOwner()
 {
+    if (!sRuleset.Creatures().PetsCatchUpWithOwner())
+        return false;
+
     Player* owner = GetOwner();
     if (!owner || !owner->IsInWorld() || !owner->IsAlive() || !IsInWorld() || !IsAlive() || m_removed || isPossessed())
         return false;
@@ -828,6 +842,9 @@ bool Pet::CatchUpWithOwner()
 
 bool Pet::ParkForOwnerTravel()
 {
+    if (!sRuleset.Creatures().PetsCatchUpWithOwner())
+        return false;
+
     Player* owner = GetOwner();
     if (!owner || !owner->IsInWorld() || !owner->IsAlive() || !IsInWorld() || !IsAlive() || m_removed || isPossessed() || isTemporarySummoned())
         return false;
@@ -958,6 +975,16 @@ bool Pet::CreateBaseAtCreatureInfo(CreatureTemplate const* cinfo, Unit* owner)
     return true;
 }
 
+bool Pet::HasHappiness() const
+{
+    return getPetType() == HUNTER_PET && sRuleset.Creatures().HunterPetHappinessAndLoyalty();
+}
+
+bool Pet::HasLoyalty() const
+{
+    return getPetType() == HUNTER_PET && sRuleset.Creatures().HunterPetHappinessAndLoyalty();
+}
+
 Pet::HappinessState Pet::GetHappinessState() const
 {
     int32 happiness = GetPower(POWER_HAPPINESS);
@@ -1075,6 +1102,9 @@ void Pet::KillLoyaltyBonus(uint8 level)
 
 uint32 Pet::GetSpellTrainingPoints(uint32 spellId)
 {
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return 0;   // retail: no classic_pet_spell_training_points
+
     static std::unordered_map<uint32, uint32> const costs = []
     {
         std::unordered_map<uint32, uint32> result;
@@ -1124,7 +1154,8 @@ uint32 Pet::GetTrainingPointsUsed() const
 
 void Pet::UpdateTrainingPoints()
 {
-    if (!HasLoyalty())
+    // the training points are Classic-only UnitData fields
+    if (!HasLoyalty() || !ClassicOpcodes::IsClassicClient())
         return;
 
     auto unitData = m_values.ModifyValue(&Unit::m_unitData);
@@ -1375,13 +1406,22 @@ bool Guardian::InitStatsForLevel(uint8 petlevel)
 
     SetStatFlatModifier(UNIT_MOD_ARMOR, BASE_VALUE, float(petlevel * 50));
 
-    // Classic 1.60: a hunter pet swings at 2.0 sec and keeps the speed it had in the wild through its Faster / Slower Attack passive
-    // (ClassicPetAttackSpeed.h, learned in LearnPetPassives); other pets keep their creature's attack speed
-    uint32 const attackTime = petType == HUNTER_PET ? ClassicPetAttackSpeed::BaseAttackTimeMs
-                            : cinfo->BaseAttackTime ? cinfo->BaseAttackTime : BASE_ATTACK_TIME;
-    SetBaseAttackTime(BASE_ATTACK, attackTime);
-    SetBaseAttackTime(OFF_ATTACK, attackTime);
-    SetBaseAttackTime(RANGED_ATTACK, cinfo->RangeAttackTime ? cinfo->RangeAttackTime : BASE_ATTACK_TIME);
+    if (sRuleset.Creatures().PetsKeepCreatureAttackSpeed())
+    {
+        // Classic 1.60: a hunter pet swings at 2.0 sec and keeps the speed it had in the wild through its Faster / Slower Attack passive
+        // (ClassicPetAttackSpeed.h, learned in LearnPetPassives); other pets keep their creature's attack speed
+        uint32 const attackTime = petType == HUNTER_PET ? ClassicPetAttackSpeed::BaseAttackTimeMs
+                                : cinfo->BaseAttackTime ? cinfo->BaseAttackTime : BASE_ATTACK_TIME;
+        SetBaseAttackTime(BASE_ATTACK, attackTime);
+        SetBaseAttackTime(OFF_ATTACK, attackTime);
+        SetBaseAttackTime(RANGED_ATTACK, cinfo->RangeAttackTime ? cinfo->RangeAttackTime : BASE_ATTACK_TIME);
+    }
+    else
+    {
+        SetBaseAttackTime(BASE_ATTACK, BASE_ATTACK_TIME);
+        SetBaseAttackTime(OFF_ATTACK, BASE_ATTACK_TIME);
+        SetBaseAttackTime(RANGED_ATTACK, BASE_ATTACK_TIME);
+    }
 
     //scale
     SetObjectScale(GetNativeObjectScale());
@@ -1434,7 +1474,19 @@ bool Guardian::InitStatsForLevel(uint8 petlevel)
     {
         case SUMMON_PET:
         {
-            // Classic 1.60 (vanilla): no bonus damage from the warlock's fire or shadow damage (The Burning Crusade)
+            // forever (vanilla): no bonus damage from the warlock's fire or shadow damage (The Burning Crusade)
+            if (sRuleset.Creatures().PetsScaleWithOwner())
+            {
+                // the damage bonus used for pets is either fire or shadow damage, whatever is higher
+                int32 fire = GetOwner()->ToPlayer()->m_activePlayerData->ModDamageDonePos[SPELL_SCHOOL_FIRE];
+                int32 shadow = GetOwner()->ToPlayer()->m_activePlayerData->ModDamageDonePos[SPELL_SCHOOL_SHADOW];
+                int32 val = (fire > shadow) ? fire : shadow;
+                if (val < 0)
+                    val = 0;
+
+                SetBonusDamage(val * 0.15f);
+            }
+
             SetBaseWeaponDamage(BASE_ATTACK, MINDAMAGE, float(petlevel - (petlevel / 4)));
             SetBaseWeaponDamage(BASE_ATTACK, MAXDAMAGE, float(petlevel + (petlevel / 4)));
 
@@ -2271,7 +2323,7 @@ void Pet::LearnPetPassives()
     }
 
     // Classic 1.60: the passive that gives a hunter pet (2.0 sec swing) the attack speed its beast has in the wild
-    if (getPetType() == HUNTER_PET)
+    if (getPetType() == HUNTER_PET && sRuleset.Creatures().PetsKeepCreatureAttackSpeed())
         if (ClassicPetAttackSpeed::Step const* step = ClassicPetAttackSpeed::ForWildAttackTime(cInfo->BaseAttackTime))
             addSpell(step->spellId, ACT_DECIDE, PETSPELL_NEW, PETSPELL_FAMILY);
 }
@@ -2353,6 +2405,9 @@ Player* Pet::GetOwner() const
 
 float Pet::GetFollowAngle() const
 {
+    if (!sRuleset.Creatures().HunterPetFollowPosition())
+        return Guardian::GetFollowAngle();
+
     return PetFollowPosition::FollowAngle(getPetType(), Guardian::GetFollowAngle());
 }
 
@@ -2361,7 +2416,7 @@ float Pet::GetNativeObjectScale() const
     CreatureFamilyEntry const* creatureFamily = sCreatureFamilyStore.LookupEntry(GetCreatureTemplate()->family);
     // both ends must be set: a family with MinScale but MaxScale 0 would give its pets ObjectScale 0 (invisible, client asserts)
     if (creatureFamily && creatureFamily->MinScale > 0.0f && creatureFamily->MaxScale > 0.0f && getPetType() == HUNTER_PET)
-        return PetScaling::FamilyScale(*creatureFamily, GetLevel());
+        return PetScaling::FamilyScale(*creatureFamily, GetLevel(), sRuleset.Creatures().HunterPetScaleOverWholeLevelRange());
 
     // a template without a scale would give the pet ObjectScale 0, which the client asserts on ("scale > FLT_EPSILON") when it draws the pet
     float const scale = Guardian::GetNativeObjectScale();

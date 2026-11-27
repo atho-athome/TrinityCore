@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "Battleground.h"
+#include "ClassicOpcodes.h"
 #include "Common.h"
 #include "Creature.h"
 #include "CreatureAI.h"
@@ -34,7 +35,9 @@
 #include "Pet.h"
 #include "PetPackets.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellInfo.h"
 #include "Trainer.h"
@@ -134,7 +137,8 @@ void WorldSession::HandleTrainerBuySpellOpcode(WorldPackets::NPC::TrainerBuySpel
 
     Creature* npc = GetPlayer()->GetNPCIfCanInteractWith(packet.TrainerGUID, UNIT_NPC_FLAG_TRAINER, UNIT_NPC_FLAG_2_NONE);
     // Classic 1.60: trainers without UNIT_NPC_FLAG_TRAINER open their list through a gossip trainer option (Player::OnGossipSelect)
-    if (!npc && _player->PlayerTalkClass->GetInteractionData().IsInteractingWith(packet.TrainerGUID, PlayerInteractionType::Trainer))
+    if (!npc && sRuleset.Progression().TrainerBuyAcceptsGossipTrainer()
+        && _player->PlayerTalkClass->GetInteractionData().IsInteractingWith(packet.TrainerGUID, PlayerInteractionType::Trainer))
         npc = GetPlayer()->GetNPCIfCanInteractWith(packet.TrainerGUID, UNIT_NPC_FLAG_GOSSIP, UNIT_NPC_FLAG_2_NONE);
     if (!npc)
     {
@@ -187,7 +191,8 @@ void WorldSession::HandleGossipHelloOpcode(WorldPackets::NPC::Hello& packet)
 
     // Classic 1.60: "talk to" objectives are credited when the gossip opens (official beta sniff 70205: Find Valennia on the Road,
     // Making Our Move, The Turncoat... credit right after the hello), scripted creatures included
-    _player->TalkedToCreature(unit->GetEntry(), unit->GetGUID());
+    if (sRuleset.Progression().GossipHelloCreditsTalkTo())
+        _player->TalkedToCreature(unit->GetEntry(), unit->GetGUID());
 
     _player->PlayerTalkClass->ClearMenus();
     if (!unit->AI()->OnGossipHello(_player))
@@ -359,7 +364,7 @@ void WorldSession::SendBindPoint(Creature* npc)
 
     // binding at an inn hands out a Hearthstone when the player has none (an existing one simply follows the new home)
     constexpr uint32 ITEM_HEARTHSTONE = 6948;
-    if (!_player->HasItemCount(ITEM_HEARTHSTONE, 1, true))
+    if (sRuleset.Progression().BindingGivesHearthstone() && !_player->HasItemCount(ITEM_HEARTHSTONE, 1, true))
     {
         ItemPosCountVec dest;
         if (_player->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, ITEM_HEARTHSTONE, 1) == EQUIP_ERR_OK)
@@ -398,6 +403,18 @@ void WorldSession::HandleSetPetSlot(WorldPackets::NPC::SetPetSlot& setPetSlot)
     if (!CheckStableMaster(setPetSlot.StableMaster))
     {
         SendPetStableResult(StableResult::NotStableMaster);
+        return;
+    }
+
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        if (setPetSlot.DestSlot >= PET_SAVE_LAST_STABLE_SLOT)
+        {
+            SendPetStableResult(StableResult::InvalidSlot);
+            return;
+        }
+
+        _player->SetPetSlot(setPetSlot.PetNumber, PetSaveMode(setPetSlot.DestSlot));
         return;
     }
 

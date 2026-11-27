@@ -23,6 +23,8 @@
 #include "IteratorPair.h"
 #include "Log.h"
 #include "MapUtils.h"
+#include "Ruleset.h"
+#include "SpellDataRules.h"
 #include "TraitPacketsCommon.h"
 #include "UpdateFields.h"
 #include <cmath>
@@ -101,6 +103,10 @@ std::unordered_map<int32, std::vector<TraitTreeLoadoutEntryEntry const*>> _trait
 static void ApplyClassicTalentRate()
 {
     static constexpr uint32 ClassicTalentCurrencyID = 3820;
+
+    // SpellDataRules::ClassicSpellData (upstream has no Rate.Talent)
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;
 
     float const rate = sConfigMgr->GetFloatDefault("Rate.Talent", 1.0f);
     if (rate <= 0.0f || std::fabs(rate - 1.0f) < 0.001f)
@@ -348,30 +354,34 @@ void Load()
         }
     };
     std::vector<std::pair<Node*, Node const*>> backEdges; // child, parent whose edge into child is dropped
-    for (auto& [nodeId, node] : _traitNodes)
+    // SpellDataRules::ClassicSpellData (upstream keeps both edges)
+    if (sRuleset.SpellData().ClassicSpellData())
     {
-        for (auto const& [parent, type] : node.ParentNodes)
+        for (auto& [nodeId, node] : _traitNodes)
         {
-            if (parent->Data->ID >= node.Data->ID)
-                continue; // each pair once
+            for (auto const& [parent, type] : node.ParentNodes)
+            {
+                if (parent->Data->ID >= node.Data->ID)
+                    continue; // each pair once
 
-            auto reverse = std::ranges::find(parent->ParentNodes, &node, &std::pair<Node const*, TraitEdgeType>::first);
-            if (reverse == parent->ParentNodes.end())
-                continue;
+                auto reverse = std::ranges::find(parent->ParentNodes, &node, &std::pair<Node const*, TraitEdgeType>::first);
+                if (reverse == parent->ParentNodes.end())
+                    continue;
 
-            // `type` is parent -> node, reverse->second is node -> parent
-            bool keepParentToNode;
-            if (edgeStrength(type) != edgeStrength(reverse->second))
-                keepParentToNode = edgeStrength(type) > edgeStrength(reverse->second);
-            else if (parent->Data->PosY != node.Data->PosY)
-                keepParentToNode = parent->Data->PosY < node.Data->PosY;
-            else
-                keepParentToNode = true;
+                // `type` is parent -> node, reverse->second is node -> parent
+                bool keepParentToNode;
+                if (edgeStrength(type) != edgeStrength(reverse->second))
+                    keepParentToNode = edgeStrength(type) > edgeStrength(reverse->second);
+                else if (parent->Data->PosY != node.Data->PosY)
+                    keepParentToNode = parent->Data->PosY < node.Data->PosY;
+                else
+                    keepParentToNode = true;
 
-            if (keepParentToNode)
-                backEdges.emplace_back(&_traitNodes[parent->Data->ID], &node);
-            else
-                backEdges.emplace_back(&node, parent);
+                if (keepParentToNode)
+                    backEdges.emplace_back(&_traitNodes[parent->Data->ID], &node);
+                else
+                    backEdges.emplace_back(&node, parent);
+            }
         }
     }
 
@@ -572,7 +582,7 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                                 continue;
 
                             // Classic 1.60: a Legacy Points challenge counts when any character of the account did it
-                            if (currencySource->AchievementID && !player.HasAchievedOnAccount(currencySource->AchievementID))
+                            if (currencySource->AchievementID && !(sRuleset.SpellData().TraitAchievementsAccountWide() ? player.HasAchievedOnAccount(currencySource->AchievementID) : player.HasAchieved(currencySource->AchievementID)))
                                 continue;
 
                             if (currencySource->PlayerLevel && player.GetLevel() < currencySource->PlayerLevel)
@@ -602,7 +612,7 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
 
                         // SourcedMax is the most a trait-sourced currency gives, whatever was earned: the account earns more Legacy
                         // Points (4225) than can be spent, and the client's own count of the points stops at it too
-                        if (currency->SourcedMax > 0)
+                        if (sRuleset.SpellData().CapsTraitCurrencyAtSourcedMax() && currency->SourcedMax > 0)
                             if (int32* amount = Trinity::Containers::MapGetValuePtr(currencies, currency->ID))
                                 *amount = std::min(*amount, currency->SourcedMax);
                     }
@@ -753,7 +763,7 @@ bool MeetsTraitCondition(WorldPackets::Traits::TraitConfig const& traitConfig, P
     if (condition->QuestID && !player.IsQuestRewarded(condition->QuestID))
         return false;
 
-    if (condition->AchievementID && !player.HasAchievedOnAccount(condition->AchievementID))
+    if (condition->AchievementID && !(sRuleset.SpellData().TraitAchievementsAccountWide() ? player.HasAchievedOnAccount(condition->AchievementID) : player.HasAchieved(condition->AchievementID)))
         return false;
 
     if (condition->SpecSetID)

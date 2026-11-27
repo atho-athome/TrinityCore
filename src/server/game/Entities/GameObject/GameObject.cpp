@@ -22,6 +22,7 @@
 #include "Battleground.h"
 #include "BattlegroundPackets.h"
 #include "CellImpl.h"
+#include "ClassicOpcodes.h"
 #include "Containers.h"
 #include "CreatureAISelector.h"
 #include "DB2Stores.h"
@@ -49,7 +50,9 @@
 #include "OutdoorPvPMgr.h"
 #include "PhasingHandler.h"
 #include "PoolMgr.h"
+#include "ProgressionRules.h"
 #include "QueryPackets.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuras.h"
 #include "SpellInfo.h"
@@ -197,7 +200,8 @@ public:
 
         // Classic 1.60: the client elevator constructor asserts when the create block has no PathProgress (GameObject_C.cpp, type 11),
         // so send it from the start, also for elevators without animation data or that have not moved yet
-        _owner.SetPathProgressForClient(float(_pathProgress) / float(GetTransportPeriod()));
+        if (ClassicOpcodes::IsClassicClient())
+            _owner.SetPathProgressForClient(float(_pathProgress) / float(GetTransportPeriod()));
 
         _positionUpdateTimer.Reset(PositionUpdateInterval);
     }
@@ -765,6 +769,13 @@ public:
         uint32 const minTime = _owner.GetGOInfo()->controlZone.minTime;
         uint32 const maxTime = _owner.GetGOInfo()->controlZone.maxTime;
         uint32 const maxSuperiority = _owner.GetGOInfo()->controlZone.maxSuperiority;
+
+        if (!sRuleset.Progression().ControlZoneCaptureTimeCapped())
+        {
+            float const slope = static_cast<float>(minTime - maxTime) / static_cast<float>(std::max<uint32>(maxSuperiority - minSuperiority, 1));
+            float const intercept = static_cast<float>(maxTime) - slope * static_cast<float>(minSuperiority);
+            return slope * static_cast<float>(delta) + intercept;
+        }
 
         // superiority above maxSuperiority captures at minTime, the line must not be extrapolated past it
         uint32 const cappedDelta = std::min(delta, std::max(maxSuperiority, minSuperiority));
@@ -1467,9 +1478,10 @@ void GameObject::Update(uint32 diff)
                                     caster->ToPlayer()->SendDirectMessage(WorldPackets::GameObject::FishEscaped().Write());
 
                                     // Classic 1.60: the fish got away, stop fishing (the channel lasts longer than the bobber)
-                                    if (Spell const* channel = caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
-                                        if (channel->GetSpellInfo()->Id == fishingSpellId)
-                                            caster->FinishSpell(CURRENT_CHANNELED_SPELL);
+                                    if (sRuleset.Progression().FishEscapeEndsFishing())
+                                        if (Spell const* channel = caster->GetCurrentSpell(CURRENT_CHANNELED_SPELL))
+                                            if (channel->GetSpellInfo()->Id == fishingSpellId)
+                                                caster->FinishSpell(CURRENT_CHANNELED_SPELL);
                                 }
                                 // can be delete
                                 m_lootState = GO_JUST_DEACTIVATED;
@@ -1535,10 +1547,9 @@ void GameObject::Update(uint32 diff)
 
                     // Type 0 despawns after being triggered, type 1 does not.
                     /// @todo This is activation radius. Casting radius must be selected from spell data.
-                    // Vanilla object data (VMaNGOS) reads the field as a radius: the Rookery Egg (175124) hatches a whelp
-                    // at 3 yards, not 1.5. Keep the halving for owned (player-summoned) traps, whose templates come from
-                    // the client data.
-                    float radius = GetOwner() ? goInfo->trap.radius / 2.f : goInfo->trap.radius;
+                    // this division seems to date back to when the field was called diameter, don't think it is still relevant.
+                    // Classic 1.60 keeps it only for owned (player-summoned) traps (see ProgressionRules::UnownedTrapUsesFullRadius).
+                    float radius = (GetOwner() || !sRuleset.Progression().UnownedTrapUsesFullRadius()) ? goInfo->trap.radius / 2.f : goInfo->trap.radius;
                     if (!radius)
                         break;
 
@@ -1684,7 +1695,7 @@ void GameObject::Update(uint32 diff)
                         args.SetOriginalCaster(GetOwnerGUID());
                         // playerCast: the unit that triggered the trap casts the spell on itself (e.g. Classic 1.60 Elemental Convergence
                         // 1271953, a self buff: cast by the trap it would land on the trap)
-                        if (goInfo->trap.spell && goInfo->trap.playerCast)
+                        if (goInfo->trap.spell && goInfo->trap.playerCast && sRuleset.Progression().TrapPlayerCastBySelf())
                             target->CastSpell(target, goInfo->trap.spell, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
                         else if (goInfo->trap.spell)
                             CastSpell(target, goInfo->trap.spell, args);
@@ -2419,7 +2430,7 @@ bool GameObject::ActivateToQuest(Player const* target) const
 
             // Excavation Tools also drops the item that offers quest 86613.
             // Enable the first interaction before the collection objective exists.
-            if (GetEntry() == 665282 && target->GetQuestStatus(86613) == QUEST_STATUS_NONE
+            if (sRuleset.Progression().QuestChestsOfferQuestStarters() && GetEntry() == 665282 && target->GetQuestStatus(86613) == QUEST_STATUS_NONE
                 && !target->HasItemCount(278049, 1, true))
                 if (Quest const* quest = sObjectMgr->GetQuestTemplate(86613))
                     if (target->CanTakeQuest(quest, false))
@@ -2841,7 +2852,7 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
             // Classic: a chest someone else opened first still shows its remaining items, and the quest items this player needs,
             // to the next player who opens it. The loot was filled for the first opener only, so later players got an empty window
             // (Discord 2026-10-27: quest objects and treasure chests sometimes give nothing).
-            if (m_loot && !m_loot->HasAllowedLooter(player->GetGUID()))
+            if (sRuleset.Progression().ChestShowsLootToLaterOpeners() && m_loot && !m_loot->HasAllowedLooter(player->GetGUID()))
                 m_loot->FillNotNormalLootFor(player);
 
             if (getLootState() != GO_ACTIVATED)
@@ -2855,7 +2866,7 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
         case GAMEOBJECT_TYPE_TRAP:                          //6
         {
             GameObjectTemplate const* goInfo = GetGOInfo();
-            if (goInfo->trap.spell && goInfo->trap.playerCast)
+            if (goInfo->trap.spell && goInfo->trap.playerCast && sRuleset.Progression().TrapPlayerCastBySelf())
                 user->CastSpell(user, goInfo->trap.spell, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
             else if (goInfo->trap.spell)
                 CastSpell(user, goInfo->trap.spell);
@@ -3072,14 +3083,24 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                     {
                         TC_LOG_ERROR("entities.gameobject", "Gameobject '{}' ({}) spawned in unknown area (x: {} y: {} z: {} map: {})",
                             GetEntry(), GetGUID().ToString(), GetPositionX(), GetPositionY(), GetPositionZ(), GetMapId());
-                        SetLootState(GO_JUST_DEACTIVATED); // no loot: do not leave the bobber in the water
+                        if (sRuleset.Progression().FishingUnknownAreaDespawnsBobber())
+                            SetLootState(GO_JUST_DEACTIVATED); // no loot: do not leave the bobber in the water
                         break;
                     }
 
                     // Update the correct fishing skill according to the area's ContentTuning
                     // Classic 1.60: many areas (Zephras Isle...) have no ContentTuning: Classic fishing, do not stop here without loot
+                    auto const& rules = sRuleset.Progression();
                     ContentTuningEntry const* areaContentTuning = DB2Manager::GetContentTuningForArea(areaEntry);
+                    if (!areaContentTuning && rules.FishingNeedsAreaContentTuning())
+                        break;
+
                     int32 fishingExpansion = areaContentTuning ? areaContentTuning->ExpansionID : 0;
+
+                    // Classic 1.60 (vanilla, VMaNGOS): skill only rises on a catch (below)
+                    bool const skillUpOnCatchOnly = rules.FishingSkillUpOnCatchOnly();
+                    if (!skillUpOnCatchOnly)
+                        player->UpdateFishingSkill(fishingExpansion);
 
                     // Send loot
                     int32 areaFishingLevel = sObjectMgr->GetFishingBaseSkillLevel(areaEntry);
@@ -3091,17 +3112,22 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                     // a fishing pool does not save a failed cast and a failed cast loses the fish (no junk); skill only rises
                     // on a catch (Player::UpdateFishingSkill)
                     int32 roll = irand(1, 100);
-                    int32 chance = playerFishingLevel - areaFishingLevel + 5;
-                    bool caught = playerFishingLevel >= areaFishingLevel && chance >= roll;
+                    int32 chance = 0;
+                    bool caught = rules.IsFishCaught(playerFishingLevel, areaFishingLevel, roll, chance);
 
                     TC_LOG_DEBUG("misc", "Fishing check (skill {} level: {} area skill level: {} chance {} roll: {}", playerFishingSkill, playerFishingLevel, areaFishingLevel, chance, roll);
 
                     /// @todo find reasonable value for fishing hole search
-                    GameObject* fishingPool = caught ? LookupFishingHoleAround(20.0f + CONTACT_DISTANCE) : nullptr;
+                    // Fishing pools have no skill requirement as of patch 3.3.0 (undocumented change).
+                    bool const poolAlwaysCatches = rules.FishingPoolAlwaysCatches();
+                    GameObject* fishingPool = (caught || poolAlwaysCatches) ? LookupFishingHoleAround(20.0f + CONTACT_DISTANCE) : nullptr;
+                    if (fishingPool && poolAlwaysCatches)
+                        caught = true;
 
-                    if (caught)
+                    if (caught && skillUpOnCatchOnly)
                         player->UpdateFishingSkill(fishingExpansion);
 
+                    // If fishing skill is high enough, or if fishing on a pool, send correct loot.
                     if (caught)
                     {
                         /// @todo I do not understand this hack. Need some explanation.
@@ -3121,10 +3147,15 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                             player->SendLoot(*m_loot);
                         }
                     }
-                    else // vanilla: the fish escaped
+                    else if (rules.FailedFishingCastLosesFish()) // vanilla: the fish escaped
                     {
                         SetLootState(GO_JUST_DEACTIVATED);
                         player->SendDirectMessage(WorldPackets::GameObject::FishEscaped().Write());
+                    }
+                    else // If fishing skill is too low, send junk loot.
+                    {
+                        m_loot.reset(GetFishLootJunk(player));
+                        player->SendLoot(*m_loot);
                     }
                     break;
                 }
@@ -3303,11 +3334,13 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
 
             // Classic 1.60 (WoW Forever): meeting stones don't summon; Blizzard ruled summoning stones out ("easy quick access to
             // teleports shrink the world"). A warlock's Ritual of Summoning is the only summon. The Wrath summoning spell 59782 is not
-            // in the Forever client either.
-            if (info->entry != 194097)
+            // in the Forever client either (MeetingStonesSummon).
+            if (info->entry == 194097)
+                spellId = 61994;                            // Ritual of Summoning
+            else if (sRuleset.Progression().MeetingStonesSummon())
+                spellId = 59782;                            // Summoning Stone Effect
+            else
                 return;
-
-            spellId = 61994;                                // Ritual of Summoning
 
             break;
         }
@@ -4033,6 +4066,9 @@ bool GameObject::IsMiningVein() const
 
 void GameObject::RollChestOpens()
 {
+    if (!sRuleset.Progression().ChestsOpenSeveralTimes())
+        return;
+
     GameObjectTemplate const* goInfo = GetGOInfo();
     m_goValue.Chest.MaxOpens = urand(goInfo->chest.minRestock, std::max(goInfo->chest.minRestock, goInfo->chest.maxRestock));
 
@@ -4046,7 +4082,7 @@ void GameObject::RollChestOpens()
 
 bool GameObject::TryReopenChest()
 {
-    if (GetGoType() != GAMEOBJECT_TYPE_CHEST || m_goValue.Chest.MaxOpens <= 1)
+    if (!sRuleset.Progression().ChestsOpenSeveralTimes() || GetGoType() != GAMEOBJECT_TYPE_CHEST || m_goValue.Chest.MaxOpens <= 1)
         return false;
 
     if (++m_goValue.Chest.Opens >= m_goValue.Chest.MaxOpens)

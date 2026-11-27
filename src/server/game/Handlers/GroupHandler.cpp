@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "ClassicSetRole.h"
 #include "Common.h"
 #include "DatabaseEnv.h"
@@ -29,7 +30,9 @@
 #include "MiscPackets.h"
 #include "ObjectAccessor.h"
 #include "PartyPackets.h"
+#include "ProgressionRules.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SocialMgr.h"
 #include "World.h"
@@ -52,8 +55,9 @@ void WorldSession::SendPartyResult(PartyOperation operation, const std::string& 
     WorldPackets::Party::PartyCommandResult packet;
 
     packet.Name = member;
-    if (ObjectGuid memberGuid = sCharacterCache->GetCharacterGuidByName(member); !memberGuid.IsEmpty())
-        packet.Surname = sCharacterCache->GetCharacterSurnameByGuid(memberGuid);
+    if (ClassicOpcodes::IsClassicClient())      // the surname is Classic only
+        if (ObjectGuid memberGuid = sCharacterCache->GetCharacterGuidByName(member); !memberGuid.IsEmpty())
+            packet.Surname = sCharacterCache->GetCharacterSurnameByGuid(memberGuid);
     packet.Command = uint8(operation);
     packet.Result = uint8(res);
     packet.ResultData = val;
@@ -65,17 +69,22 @@ void WorldSession::SendPartyResult(PartyOperation operation, const std::string& 
 void WorldSession::HandlePartyInviteOpcode(WorldPackets::Party::PartyInviteClient& packet)
 {
     Player* invitingPlayer = GetPlayer();
-    // The unit menu / portrait Invite can send the target by guid (empty name) or as "Name-Realm"; typed /invite sends the plain name.
     Player* invitedPlayer = nullptr;
-    if (!packet.TargetGUID.IsEmpty() && packet.TargetGUID.IsPlayer())
-        invitedPlayer = ObjectAccessor::FindPlayer(packet.TargetGUID);
-    if (!invitedPlayer && !packet.TargetName.empty())
+    if (ClassicOpcodes::IsClassicClient())
     {
-        invitedPlayer = ObjectAccessor::FindPlayerByName(packet.TargetName);
-        if (!invitedPlayer)
-            if (size_t const dash = packet.TargetName.find('-'); dash != std::string::npos && dash > 0)
-                invitedPlayer = ObjectAccessor::FindPlayerByName(std::string_view(packet.TargetName).substr(0, dash));
+        // The unit menu / portrait Invite can send the target by guid (empty name) or as "Name-Realm"; typed /invite sends the plain name.
+        if (!packet.TargetGUID.IsEmpty() && packet.TargetGUID.IsPlayer())
+            invitedPlayer = ObjectAccessor::FindPlayer(packet.TargetGUID);
+        if (!invitedPlayer && !packet.TargetName.empty())
+        {
+            invitedPlayer = ObjectAccessor::FindPlayerByName(packet.TargetName);
+            if (!invitedPlayer)
+                if (size_t const dash = packet.TargetName.find('-'); dash != std::string::npos && dash > 0)
+                    invitedPlayer = ObjectAccessor::FindPlayerByName(std::string_view(packet.TargetName).substr(0, dash));
+        }
     }
+    else
+        invitedPlayer = ObjectAccessor::FindPlayerByName(packet.TargetName);
 
     // no player
     if (!invitedPlayer)
@@ -394,6 +403,10 @@ void WorldSession::HandleLeaveGroupOpcode(WorldPackets::Party::LeaveGroup& packe
 
 void WorldSession::HandleSetLootMethodOpcode(WorldPackets::Party::SetLootMethod& packet)
 {
+    // not allowed to change (upstream), unless the leader chooses the loot method (PartyLeaderSetsLootMethod)
+    if (!sRuleset.Progression().PartyLeaderSetsLootMethod())
+        return;
+
     Group* group = GetPlayer()->GetGroup(packet.PartyIndex);
     if (!group)
         return;

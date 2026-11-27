@@ -16,6 +16,7 @@
  */
 
 #include "AzeritePackets.h"
+#include "ItemPacketsCommon.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::Azerite
@@ -62,6 +63,7 @@ void AzeriteEmpoweredItemSelectPower::Read()
     _worldPacket >> Slot;
     _worldPacket >> Tier;
     _worldPacket >> AzeritePowerID;
+    WorldPackets::Item::InventoryPosFromClient(ContainerSlot, Slot);
 }
 
 WorldPacket const* PlayerAzeriteItemEquippedStatusChanged::Write()

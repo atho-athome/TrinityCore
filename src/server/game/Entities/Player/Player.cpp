@@ -85,6 +85,7 @@
 #include "InstancePackets.h"
 #include "InstanceScript.h"
 #include "ItemPackets.h"
+#include "ItemRules.h"
 #include "Language.h"
 #include "LanguageMgr.h"
 #include "LFGMgr.h"
@@ -98,6 +99,7 @@
 #include "MailPackets.h"
 #include "MapManager.h"
 #include "MapUtils.h"
+#include "MeleeRules.h"
 #include "Memory.h"
 #include "MiscPackets.h"
 #include "MotionMaster.h"
@@ -111,6 +113,7 @@
 #include "Pet.h"
 #include "PetPackets.h"
 #include "PoolMgr.h"
+#include "ProgressionRules.h"
 #include "PetitionMgr.h"
 #include "PhasingHandler.h"
 #include "PlayerChoice.h"
@@ -123,9 +126,9 @@
 #include "QuestPackets.h"
 #include "RealmList.h"
 #include "RecentAllies.h"
-#include "ReputationDiscount.h"
 #include "ReputationMgr.h"
 #include "RestMgr.h"
+#include "Ruleset.h"
 #include "Scenario.h"
 #include "SkillDiscovery.h"
 #include "SocialMgr.h"
@@ -133,9 +136,11 @@
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
 #include "SpellCastRequest.h"
+#include "SpellDataRules.h"
 #include "SpellHistory.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
+#include "StatRules.h"
 #include "StringConvert.h"
 #include "TalentPackets.h"
 #include "TerrainMgr.h"
@@ -183,9 +188,9 @@ Player::Player(WorldSession* session) : Unit(true), m_sceneMgr(this)
 
     m_session = session;
 
-    m_modMeleeHitChance = 0.0f;                             // Classic 1.60: no innate hit bonus (Player::UpdateMeleeHitChances)
-    m_modRangedHitChance = 0.0f;
-    m_modSpellHitChance = 0.0f;
+    m_modMeleeHitChance = sRuleset.Stats().InnateHitChance(*this, BASE_ATTACK);
+    m_modRangedHitChance = sRuleset.Stats().InnateHitChance(*this, RANGED_ATTACK);
+    m_modSpellHitChance = sRuleset.Stats().InnateSpellHitChance(*this);
 
     m_ingametime = 0;
     m_sharedQuestId = 0;
@@ -704,9 +709,7 @@ int32 Player::GetMirrorTimerMaxValue(MirrorTimerType type) const
         case MIRROR_TIMER_FATIGUE:
             return MINUTE * IN_MILLISECONDS;
         case MIRROR_TIMER_BREATH:
-            // Classic 1.60 (vanilla, Classic Era): 1 minute of breath; 3 minutes came with patch 3.0.2. The Forever client's Undead
-            // Underwater Breathing 5227 is still "300% longer than normal", the vanilla 4 minutes.
-            return std::max(int32(MINUTE * IN_MILLISECONDS * GetTotalAuraMultiplier(SPELL_AURA_MOD_WATER_BREATHING)), 1);
+            return std::max(int32(sRuleset.Progression().BreathTimerMs() * GetTotalAuraMultiplier(SPELL_AURA_MOD_WATER_BREATHING)), 1);
         case MIRROR_TIMER_FEIGN_DEATH:
         {
             AuraEffectList const& feignDeathAuras = GetAuraEffectsByType(SPELL_AURA_FEIGN_DEATH);
@@ -1815,8 +1818,8 @@ void Player::RegenerateHealth()
     // normal regen case (maybe partly in combat case)
     else if (!IsInCombat() || HasAuraType(SPELL_AURA_MOD_REGEN_DURING_COMBAT))
     {
-        // Classic 1.60 (vanilla): health per tick from spirit (retail: 1.5% of max health)
-        addValue = OCTRegenHPPerSpirit() * HealthIncreaseRate;
+        // forever: health per tick from spirit (retail: 1.5% of max health)
+        addValue = sRuleset.Stats().HealthRegenPerTick(*this, IsInCombat()) * HealthIncreaseRate;
 
         if (!IsInCombat())
         {
@@ -1825,9 +1828,7 @@ void Player::RegenerateHealth()
             addValue += GetTotalAuraModifier(SPELL_AURA_MOD_REGEN) * 0.4f;
         }
         else
-            // a share of the spirit regen goes on in combat (Troll Regeneration 20555: "20% of total Health regeneration will continue
-            // during combat"; VMaNGOS Player::RegenerateHealth). The retail rule took the share of Rate.Health alone, a fraction of
-            // one health per tick.
+            // a share of the regen goes on in combat (Troll Regeneration 20555: "20% of total Health regeneration will continue during combat")
             ApplyPct(addValue, GetTotalAuraModifier(SPELL_AURA_MOD_REGEN_DURING_COMBAT));
 
         if (!IsStandState())
@@ -2275,7 +2276,7 @@ void Player::GiveLevel(uint8 level)
 
     WorldPackets::Misc::LevelUpInfo packet;
     packet.Level = level;
-    packet.HealthDelta = int32(info.baseHealth) - int32(GetCreateHealth());
+    packet.HealthDelta = int32(sRuleset.Progression().LevelBaseHealth(info)) - int32(GetCreateHealth());
 
     /// @todo find some better solution
     // for (int i = 0; i < MAX_STORED_POWERS; ++i)
@@ -2312,8 +2313,7 @@ void Player::GiveLevel(uint8 level)
     for (uint8 i = STAT_STRENGTH; i < MAX_STATS; ++i)
         SetCreateStat(Stats(i), info.stats[i]);
 
-    // Classic 1.60 (vanilla): class base health per level (retail: 0, all health from stamina)
-    SetCreateHealth(info.baseHealth);
+    SetCreateHealth(sRuleset.Progression().LevelBaseHealth(info));
     SetCreateMana(basemana);
 
     InitTalentForLevel();
@@ -2362,27 +2362,11 @@ void Player::GiveLevel(uint8 level)
     BattlenetPresence::OnCharacterChanged(this);
 }
 
-// Classic 1.60 (WoW Forever): the first character bank tab is free (BankTab.db2: BankType 0, OrderIndex 0, Cost 0) and every character
-// has it without buying it (official beta sniff 70170: items stored in bank bag 63 slot 0 with no tab purchase). Without a tab the
-// bank has no slots ("bank is full").
-void Player::GrantClassicFreeBankTab()
-{
-    if (GetCharacterBankTabCount() > 0)
-        return;
-
-    uint16 pos = 0;
-    if (CanEquipNewItem(BANK_SLOT_BAG_START, pos, ITEM_CHARACTER_BANK_TAB_BAG, false) != EQUIP_ERR_OK)
-        return;
-
-    if (!EquipNewItem(pos, ITEM_CHARACTER_BANK_TAB_BAG, ItemContext::NONE, true))
-        return;
-
-    SetCharacterBankTabCount(1);
-    SetCharacterBankTabSettings(0, ChatHandler(GetSession()).PGetParseString(LANG_BANK_TAB_NAME, 1), "", "", BagSlotFlags::None);
-}
-
 void Player::UpdateClassicPvPRank()
 {
+    if (!sRuleset.Progression().HasRenownPvPRank())
+        return;
+
     // Classic 1.60: the PvP rank is the renown level of faction 2800 "PvP Rank Points" (renown currency 3473, rank 1 ... 14), but rank
     // gear (ItemSparse RequiredPVPRank) and the honor kill code read the old honor rank in ActivePlayerData::LifetimeMaxRank, where
     // rank 1 Private/Scout = 5 ... rank 14 Grand Marshal/High Warlord = 18. Nothing set it, so every rank item stayed red at the
@@ -2402,6 +2386,9 @@ void Player::UpdateClassicPvPRank()
 
 void Player::UpdateClassicLegacyUnlock()
 {
+    if (!sRuleset.Progression().HasLegacySystem())
+        return;
+
     // Classic 1.60: the Legacy system (micro menu "Legacy", LegacyMicroButtonMixin:IsLegacySystemUnlocked) opens with renown level 1
     // of the Legacy reward track faction 2802; renown level = quantity of its renown currency 3485. The client says it unlocks at level 25.
     static constexpr uint32 LegacyRenownCurrencyID = 3485;
@@ -2467,6 +2454,9 @@ bool Player::IsClassicCertificationSkill(uint32 skillId)
 
 void Player::UpdateClassicProfessionTitles()
 {
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return;     // retail: no account_classic_certification
+
     QueryResult result = CharacterDatabase.PQuery("SELECT skill FROM account_classic_certification WHERE account = {}", GetSession()->GetAccountId());
     if (!result)
         return;
@@ -2487,8 +2477,12 @@ void Player::UpdateClassicProfessionTitles()
 }
 
 // Classic 1.60 Legacy perks: most are dummy auras whose amount (scaled by rank through TraitDefinitionEffectPoints) the server applies.
+// The perk spell ids exist in the retail data too: retail (upstream) has no Legacy perks, so every perk amount is 0 there.
 int32 Player::GetClassicLegacyPerkAmount(uint32 spellId, SpellEffIndex effIndex) const
 {
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return 0;
+
     AuraEffect const* perk = GetAuraEffect(spellId, effIndex);
     return perk ? perk->GetAmount() : 0;
 }
@@ -2497,6 +2491,10 @@ int32 Player::GetClassicLegacyPerkAmount(uint32 spellId, SpellEffIndex effIndex)
 // Frequent Flier 1225490: 4 = flight paths.
 uint64 Player::ApplyClassicLegacyPriceMod(uint64 price, int32 priceType) const
 {
+    // retail (upstream): aura 620 does not change prices
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return price;
+
     int32 pct = GetTotalAuraModifierByMiscValue(SPELL_AURA_620, priceType);
     if (!pct || !price)
         return price;
@@ -2531,8 +2529,9 @@ void Player::InitTalentForLevel()
     // Only when the character is not on its class's default specialization already: the reset takes the specialization spells
     // away and teaches them again, and doing that on every level gain from 2 to 9 dismissed a warlock's or hunter's pet each time
     // (Discord 2026-11-09, with the Legacy perk Talented, whose points come at 5 to 9).
+    bool const onlyWhenNeeded = sRuleset.Progression().LowLevelTalentResetOnlyWhenNeeded();
     if (level < MIN_SPECIALIZATION_LEVEL)
-        if (ChrSpecializationEntry const* defaultSpec = sDB2Manager.GetDefaultChrSpecializationForClass(GetClass());
+        if (ChrSpecializationEntry const* defaultSpec = onlyWhenNeeded ? sDB2Manager.GetDefaultChrSpecializationForClass(GetClass()) : nullptr;
             !defaultSpec || uint32(GetPrimarySpecialization()) != defaultSpec->ID)
             ResetTalentSpecialization();
 
@@ -2540,7 +2539,7 @@ void Player::InitTalentForLevel()
     // Classic 1.60: the first talent point comes at level 10, not at 15 as on retail; resetting below 15 wiped the
     // points spent at 10-14 on every level gain and spec swap. The Legacy perk Talented gives points from an earlier level
     // (5 to 9), and those points must survive a level gain below 10 too.
-    int32 firstTalentLevel = MIN_SPECIALIZATION_LEVEL;
+    int32 firstTalentLevel = sRuleset.Progression().FirstTalentLevel();
     if (int32 talentedStartLevel = TraitMgr::PlayerDataAccessor(this).GetClassicTalentedStartLevel(); talentedStartLevel > 0 && talentedStartLevel < firstTalentLevel)
         firstTalentLevel = talentedStartLevel;
 
@@ -2549,7 +2548,7 @@ void Player::InitTalentForLevel()
         // Remove all talent points, when any are spent. ResetTalents also dismisses the pet and tells the client its talents were
         // reset, and without this check that ran on every level gain below the first talent level: a warlock's Imp vanished at
         // each of levels 2-9 (Azeldof, 2026-11-02).
-        bool anySpent = false;
+        bool anySpent = !onlyWhenNeeded;
         for (uint8 spec = 0; spec < MAX_SPECIALIZATIONS && !anySpent; ++spec)
             for (auto const& [talentId, state] : *GetTalentMap(spec))
                 if (state != PLAYERSPELL_REMOVED)
@@ -2631,8 +2630,7 @@ void Player::InitStatsForLevel(bool reapplyMods)
     for (uint8 i = STAT_STRENGTH; i < MAX_STATS; ++i)
         SetStat(Stats(i), info.stats[i]);
 
-    // Classic 1.60 (vanilla): class base health per level (retail: 0, all health from stamina)
-    SetCreateHealth(info.baseHealth);
+    SetCreateHealth(sRuleset.Progression().LevelBaseHealth(info));
 
     //set create powers
     SetCreateMana(basemana);
@@ -2967,7 +2965,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
 
     // Classic 1.60: Devastate 403196 is only the damage that Sunder Armor triggers with the Rune of Devastate (the client marks it
     // never learned). Keep it out of the spellbook, also for characters that already have it saved, so it never sits on a bar.
-    if (spellId == 403196)
+    if (!sRuleset.Progression().CanLearnSpell(spellId))
         return false;
 
     if (!SpellMgr::IsSpellValid(spellInfo, this, false))
@@ -3200,7 +3198,8 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
         castSpell = true;
     // A hidden form spell (AuraEffect::HandleShapeshiftBoosts casts it at every shapeshift into one of its forms) learned while already
     // in such a form goes on now, as it would at the next shapeshift (Feral Charge 1238122 teaches the Cat Form override 414925)
-    else if (!loading && IsInWorld() && spellInfo->Stances && spellInfo->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG))
+    else if (sRuleset.Progression().LearnedFormSpellAppliesInForm() && !loading && IsInWorld() && spellInfo->Stances
+        && spellInfo->HasAttribute(SPELL_ATTR0_DO_NOT_DISPLAY_SPELLBOOK_AURA_ICON_COMBAT_LOG))
         if (ShapeshiftForm const form = GetShapeshiftForm(); form != FORM_NONE)
             castSpell = (spellInfo->Stances & (UI64LIT(1) << (form - 1))) != 0;
 
@@ -3241,7 +3240,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
                 }
 
             bool alreadyCounted = false;
-            if (profSkill)
+            if (profSkill && sRuleset.Progression().PrimaryProfessionSlotPerSkill())
             {
                 for (auto const& [knownSpellId, knownSpell] : m_spells)
                 {
@@ -3281,7 +3280,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
 
             // Classic 1.60: vanilla trainers teach profession ranks (e.g. First Aid 3273) directly instead of casting them, so
             // the skill starts here; value 0 would mean "no skill" (Spell::EffectSkill uses at least 1 too)
-            if (!skill_value)
+            if (!skill_value && sRuleset.Progression().LearnedSkillStartsAtOne())
                 skill_value = 1;
 
             uint16 new_skill_max_value = spellLearnSkill->maxvalue;
@@ -3315,7 +3314,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
                     if (rcInfo->Flags & SKILL_FLAG_ALWAYS_MAX_VALUE)
                         skill_value = new_skill_max_value;
                 }
-                else if (IsPrimaryProfessionSkill(spellLearnSkill->skill))
+                else if (sRuleset.Progression().PrimaryProfessionsWithoutRaceClassInfo() && IsPrimaryProfessionSkill(spellLearnSkill->skill))
                 {
                     // Modern 12.0+ client DB2 dropped SkillRaceClassInfo for
                     // the classic primary-profession skill lines while the
@@ -3353,7 +3352,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
         // character learns it from its own language and was then given the other faction's language at 1/300 through
         // SkillRaceClassInfo 49 (Orcish for Alliance) or 41 (Common for Horde), both Availability 0. On the official realm
         // those lines show 0/0 (70938 login sniffs, 18 and 19 Nov 2026). The other such spells are pet abilities.
-        bool const sharedBySkillLines = skill_bounds.first != skill_bounds.second
+        bool const sharedBySkillLines = !sRuleset.Progression().SharedAbilityOpensSkillLines() && skill_bounds.first != skill_bounds.second
             && std::any_of(skill_bounds.first, skill_bounds.second, [first = skill_bounds.first->second->SkillLine](SkillLineAbilityMap::value_type const& ability)
             {
                 return ability.second->SkillLine != first;
@@ -3385,8 +3384,7 @@ bool Player::AddSpell(uint32 spellId, bool active, bool learning, bool dependent
             // Beast Training 5149 is the same for its skill line 261 (SkillRaceClassInfo 32, hunters, Availability 0): hunters had
             // the spell but not the skill, so the client refused to open the Beast Training window ("You can't do that right now",
             // player report 10 Nov) and Growl's Beast Training ranks (1853, 14922, learned with the skill) never came.
-            else if ((IsWeaponSkill(_spell_idx->second->SkillLine) || _spell_idx->second->SkillLine == SKILL_LOCKPICKING
-                    || _spell_idx->second->SkillLine == SKILL_BEAST_TRAINING)
+            else if (sRuleset.Progression().LearnedSpellOpensSkill(_spell_idx->second->SkillLine)
                 && !HasSkill(_spell_idx->second->SkillLine))
             {
                 if (SkillRaceClassInfoEntry const* rcInfo = sDB2Manager.GetSkillRaceClassInfo(_spell_idx->second->SkillLine, GetRace(), GetClass()))
@@ -3865,7 +3863,7 @@ bool Player::ResetTalents(bool involuntarily /*= false*/)
 
     // Classic 1.60: talents are a trait config (C_ClassTalents); drop every purchased rank of the active combat config
     // and keep only ranks the tree grants for free
-    if (UF::TraitConfig const* activeConfig = GetTraitConfig(m_activePlayerData->ActiveCombatTraitConfigID))
+    if (UF::TraitConfig const* activeConfig = sRuleset.Progression().TalentResetClearsTraitConfig() ? GetTraitConfig(m_activePlayerData->ActiveCombatTraitConfigID) : nullptr)
     {
         WorldPackets::Traits::TraitConfig resetConfig(*activeConfig);
         std::erase_if(resetConfig.Entries, [](WorldPackets::Traits::TraitEntry const& entry) { return entry.GrantedRanks == 0; });
@@ -3922,9 +3920,14 @@ void Player::BuildCreateUpdateBlockForPlayer(UpdateData* data, Player* target) c
 UF::UpdateFieldFlag Player::GetUpdateFieldFlagsFor(Player const* target) const
 {
     UF::UpdateFieldFlag flags = Unit::GetUpdateFieldFlagsFor(target);
-    // Classic 1.60: the party member fields (quest log, quest session, quest id map) only for the player himself for now - sent to
-    // other group members they crashed both clients on joining a group (client JamVectorDeltaType assert, size 0x17FFFFFF)
-    if (target == this)
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        // Classic 1.60: the party member fields (quest log, quest session, quest id map) only for the player himself for now - sent to
+        // other group members they crashed both clients on joining a group (client JamVectorDeltaType assert, size 0x17FFFFFF)
+        if (target == this)
+            flags |= UF::UpdateFieldFlag::PartyMember;
+    }
+    else if (IsInSameRaidWith(target))
         flags |= UF::UpdateFieldFlag::PartyMember;
 
     return flags;
@@ -4748,7 +4751,7 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
     setDeathState(ALIVE);
 
     // Classic 1.60 Legacy perk The Quick and the Dead 1225500: helpful spells cost no resources for a while (EFFECT_1, ms)
-    if (int32 freeSpellsMs = GetClassicLegacyPerkAmount(1225500, EFFECT_1); freeSpellsMs > 0)
+    if (int32 freeSpellsMs = sRuleset.SpellData().ClassicSpellData() ? GetClassicLegacyPerkAmount(1225500, EFFECT_1) : 0; freeSpellsMs > 0)
         SetClassicFreeHelpfulSpellsUntil(GameTime::Now() + Milliseconds(freeSpellsMs));
 
     // add the flag to make sure opcode is always sent
@@ -4766,7 +4769,7 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
         SetPower(POWER_MANA, GetMaxPower(POWER_MANA) * restore_percent);
         // Classic 1.60: the fixed per-power rules the fork had before upstream 8f89a34954 read them from PowerType.db2 flags (the Classic
         // client data's flags are not verified to give the same result)
-        if (ClassicOpcodes::IsClassicClient())
+        if (sRuleset.Stats().ResurrectSetsFixedPowers())
         {
             SetPower(POWER_RAGE, 0);
             SetPower(POWER_ENERGY, GetMaxPower(POWER_ENERGY) * restore_percent);
@@ -4775,14 +4778,16 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
         }
     }
 
-    if (!ClassicOpcodes::IsClassicClient())
-    for (Powers power : GetPowerTypes())
+    if (!sRuleset.Stats().ResurrectSetsFixedPowers())
     {
-        PowerTypeEntry const* powerType = sDB2Manager.GetPowerTypeEntry(power);
-        if (powerType->GetFlags().HasFlag(PowerTypeFlags::SetToMaxOnResurrect))
-            SetPower(power, GetMaxPower(power));
-        else if (!powerType->GetFlags().HasFlag(PowerTypeFlags::NotSetToDefaultOnResurrect))
-            SetPower(power, powerType->DefaultPower);
+        for (Powers power : GetPowerTypes())
+        {
+            PowerTypeEntry const* powerType = sDB2Manager.GetPowerTypeEntry(power);
+            if (powerType->GetFlags().HasFlag(PowerTypeFlags::SetToMaxOnResurrect))
+                SetPower(power, GetMaxPower(power));
+            else if (!powerType->GetFlags().HasFlag(PowerTypeFlags::NotSetToDefaultOnResurrect))
+                SetPower(power, powerType->DefaultPower);
+        }
     }
 
     // trigger update zone for alive state zone updates
@@ -4800,7 +4805,8 @@ void Player::ResurrectPlayer(float restore_percent, bool applySickness)
     // and the equip auras death took: a classic equip spell is often not passive (Onyxia Scale Cloak 22683 has no passive attribute
     // in the 1.60 data), so RemoveAllAurasOnDeath removed it and nothing cast it again until the item was re-equipped. Every raider
     // who died once was then open to Shadow Flame's burn 22682 with the cloak still on (BWL Nefarian, dev realm 2026-11-13).
-    CastAllEquipSpellsLostOnDeath();
+    if (sRuleset.Items().RecastEquipSpellsOnResurrect())
+        CastAllEquipSpellsLostOnDeath();
 
     if (!applySickness)
         return;
@@ -4975,8 +4981,8 @@ void Player::DurabilityLoss(Item* item, double percent)
     if (!pMaxDurability)
         return;
 
-    // amounts are percent changes of the loss (Classic Legacy talent Reinforce 1225497: -20 per rank = less loss)
-    percent *= GetTotalAuraMultiplier(SPELL_AURA_MOD_DURABILITY_LOSS);
+    // Classic 1.60: amounts are percent changes of the loss (Reinforce 1225497); retail divides by them (ProgressionRules::DurabilityLossPct)
+    percent = sRuleset.Progression().DurabilityLossPct(percent, GetTotalAuraMultiplier(SPELL_AURA_MOD_DURABILITY_LOSS));
 
     uint32 pDurabilityLoss = uint32(pMaxDurability*percent);
 
@@ -5474,9 +5480,8 @@ void Player::UpdateDamageDoneMods(WeaponAttackType attackType, int32 skipEnchant
 
         for (uint8 i = 0; i < MAX_ITEM_ENCHANTMENT_EFFECTS; ++i)
         {
-            // Classic 1.60: the client data keeps the value in EffectPointsMin with no scaling points (Superior Striking +5,
-            // sharpening stones, weightstones, scopes, Rockbiter); retail scaled enchants use EffectScalingPoints
-            float points = enchantmentEntry->EffectScalingPoints[i] != 0.0f ? enchantmentEntry->EffectScalingPoints[i] : float(enchantmentEntry->EffectPointsMin[i]);
+            // forever: the Classic client data keeps the value in EffectPointsMin with no scaling points
+            float points = sRuleset.Melee().WeaponEnchantDamagePoints(*enchantmentEntry, i);
             switch (enchantmentEntry->Effect[i])
             {
                 case ITEM_ENCHANTMENT_TYPE_DAMAGE:
@@ -5533,61 +5538,9 @@ float Player::GetTotalBaseModValue(BaseModGroup modGroup) const
     return m_auraBaseFlatMod[modGroup] * m_auraBasePctMod[modGroup];
 }
 
-// Classic 1.60 (vanilla, VMaNGOS / TrinityCoreClassic): agility per 1% of crit and dodge, between the class rates of level 1 and 60.
-// WoW Forever: the level 60 rates are the client's PlayerExpectedStat CritPerAgility (rogue 0.000345, hunter 0.000189,
-// paladin 0.000506, shaman 0.000508, mage 0.000514, others 0.0005 per point), dodge per agility equal to crit, rogue and hunter twice
-// (wowsims/forever, MIT, sim/core/base_stats_auto_gen.go). The level 1 rates stay vanilla's; the table's lower levels are not checked.
-static float ClassicAgilityRate(Player const* player, bool dodge)
-{
-    float level1, level60;
-    switch (player->GetClass())
-    {
-        case CLASS_ROGUE:   level1 = dodge ? 1.1f : 2.2f;  level60 = (dodge ? 0.5f : 1.0f) / 0.0345f; break;
-        case CLASS_HUNTER:  level1 = dodge ? 1.8f : 3.5f;  level60 = (dodge ? 0.5f : 1.0f) / 0.0189f; break;
-        case CLASS_MAGE:    level1 = 12.9f; level60 = 1.0f / 0.0514f; break;
-        case CLASS_PRIEST:  level1 = 11.0f; level60 = 20.0f; break;
-        case CLASS_WARLOCK: level1 = 8.4f;  level60 = 20.0f; break;
-        case CLASS_WARRIOR: level1 = 3.9f;  level60 = 20.0f; break;
-        case CLASS_PALADIN: level1 = 4.6f;  level60 = 1.0f / 0.0506f; break;
-        case CLASS_SHAMAN:  level1 = 4.6f;  level60 = 1.0f / 0.0508f; break;
-        default:            level1 = 4.6f;  level60 = 20.0f; break;  // druid
-    }
-    float level = float(std::min<uint8>(player->GetLevel(), 60));
-    return level1 * (60.0f - level) / 59.0f + level60 * (level - 1.0f) / 59.0f;
-}
-
-float Player::GetMeleeCritFromAgility() const
-{
-    return std::max(0.0f, GetStat(STAT_AGILITY)) / ClassicAgilityRate(this, false);
-}
-
 void Player::GetDodgeFromAgility(float& diminishing, float& nondiminishing) const
 {
-    diminishing = 0.0f;
-    nondiminishing = std::max(0.0f, GetStat(STAT_AGILITY)) / ClassicAgilityRate(this, true);
-}
-
-// Classic 1.60 (vanilla): base spell crit and intellect per 1% of spell crit at level 60 per class; lower levels need less.
-// WoW Forever: the level 60 rates are the client's PlayerExpectedStat SpellCritPerIntellect (mage and priest 0.000168,
-// shaman 0.000169, paladin and druid 0.000167, warlock and hunter 0.000165 per point; wowsims/forever, MIT,
-// sim/core/base_stats_auto_gen.go). Paladins needed 54 (vanilla), now 59.9. The base crit already matched.
-float Player::GetSpellCritFromIntellect() const
-{
-    float base, rate60;
-    switch (GetClass())
-    {
-        case CLASS_MAGE:    base = 0.2f; rate60 = 1.0f / 0.0168f; break;
-        case CLASS_PRIEST:  base = 0.8f; rate60 = 1.0f / 0.0168f; break;
-        case CLASS_WARLOCK: base = 1.7f; rate60 = 1.0f / 0.0165f; break;
-        case CLASS_DRUID:   base = 1.8f; rate60 = 1.0f / 0.0167f; break;
-        case CLASS_SHAMAN:  base = 2.3f; rate60 = 1.0f / 0.0169f; break;
-        case CLASS_PALADIN: base = 3.5f; rate60 = 1.0f / 0.0167f; break;
-        case CLASS_HUNTER:  base = 3.6f; rate60 = 1.0f / 0.0165f; break;
-        default:            return 0.0f;                    // warrior, rogue
-    }
-    float level = float(std::min<uint8>(GetLevel(), 60));
-    float rate = rate60 * (0.2f + 0.8f * (level - 1.0f) / 59.0f);
-    return base + std::max(0.0f, GetStat(STAT_INTELLECT)) / rate;
+    sRuleset.Stats().DodgeFromAgility(*this, diminishing, nondiminishing);
 }
 
 inline float GetGameTableColumnForCombatRating(GtCombatRatingsEntry const* row, uint32 rating)
@@ -5741,8 +5694,7 @@ float Player::ApplyRatingDiminishing(CombatRating cr, float bonusValue) const
 
 float Player::GetExpertiseDodgeOrParryReduction(WeaponAttackType attType) const
 {
-    // Classic 1.60 (vanilla): no innate expertise, creatures keep their full 5% dodge and parry (retail players start at 7.5%)
-    float baseExpertise = 0.0f;
+    float baseExpertise = sRuleset.Stats().BaseExpertise(*this);
     switch (attType)
     {
         case BASE_ATTACK:
@@ -6003,34 +5955,19 @@ bool Player::UpdateGatherSkill(uint32 skillId, uint32 skillValue, uint32 redLeve
 
     uint32 gatheringSkillGain = sWorld->getIntConfig(CONFIG_SKILL_GAIN_GATHERING);
 
-    // Classic 1.60 (vanilla, VMaNGOS UpdateGatherSkill): yellow 25, green 50, gray 100 points above the required skill
-    // (retail 30 / 60 / 90)
-    uint32 yellowLevel = redLevel + 25;
-    uint32 greenLevel = redLevel + 50;
-    uint32 grayLevel = redLevel + 100;
-
-    // The object's own trivial skill range (gameobject_template Data23 / Data24 of a chest) is the one its tooltip is coloured with
-    // (2026_11_12_00); the green rank lies half way, as on the tooltip. Without the range the classic ranks above stay as they are.
-    if (GameObject const* go = Object::ToGameObject(object))
-    {
-        if (go->GetGOInfo()->GetTrivialSkillLow() || go->GetGOInfo()->GetTrivialSkillHigh())
-        {
-            if (go->GetGOInfo()->GetTrivialSkillLow())
-                yellowLevel = go->GetGOInfo()->GetTrivialSkillLow();
-
-            if (go->GetGOInfo()->GetTrivialSkillHigh())
-                grayLevel = go->GetGOInfo()->GetTrivialSkillHigh();
-
-            greenLevel = (yellowLevel + grayLevel) / 2;
-        }
-    }
+    uint32 yellowLevel, greenLevel, grayLevel;
+    GameObject const* go = Object::ToGameObject(object);
+    sRuleset.Progression().GatherSkillRanks(redLevel, go ? go->GetGOInfo() : nullptr, yellowLevel, greenLevel, grayLevel);
 
     // For skinning and Mining chance decrease with level. 1-74 - no decrease, 75-149 - 2 times, 225-299 - 8 times
     // Classic 1.60: gathering levels the profession itself (Herbalism 182, Mining 186, Skinning 393), which has no parent line
-    switch (skillEntry->ParentSkillLineID ? skillEntry->ParentSkillLineID : skillEntry->ID)
+    switch (skillEntry->ParentSkillLineID || !sRuleset.Progression().ProfessionChildLinesMirrorParent() ? skillEntry->ParentSkillLineID : skillEntry->ID)
     {
-        case SKILL_HERBALISM:
         case SKILL_LOCKPICKING: // Classic 1.60 (vanilla, VMaNGOS): picking a lock raises Lockpicking like a gathering skill
+            if (!sRuleset.Progression().LockpickingIsGathering())
+                return false;
+            [[fallthrough]];
+        case SKILL_HERBALISM:
             return UpdateSkillPro(skillId, SkillGainChance(skillValue, grayLevel, greenLevel, yellowLevel) * multiplicator, gatheringSkillGain);
         case SKILL_SKINNING:
             if (sWorld->getIntConfig(CONFIG_SKILL_CHANCE_SKINNING_STEPS) == 0)
@@ -6046,18 +5983,6 @@ bool Player::UpdateGatherSkill(uint32 skillId, uint32 skillValue, uint32 redLeve
     return false;
 }
 
-uint8 GetFishingStepsNeededToLevelUp(uint32 SkillValue)
-{
-    // These formulas are guessed to be as close as possible to how the skill difficulty curve for fishing was on Retail.
-    if (SkillValue < 75)
-        return 1;
-
-    if (SkillValue <= 300)
-        return SkillValue / 44;
-
-    return SkillValue / 31;
-}
-
 bool Player::UpdateFishingSkill(int32 expansion)
 {
     TC_LOG_DEBUG("entities.player.skills", "Player::UpdateFishingSkill: Player '{}' ({}) Expansion: {}", GetName(), GetGUID().ToString(), expansion);
@@ -6071,11 +5996,12 @@ bool Player::UpdateFishingSkill(int32 expansion)
     if (skillValue >= GetMaxSkillValue(fishingSkill))
         return false;
 
-    // Classic 1.60 (vanilla, VMaNGOS UpdateFishingSkill): called on a catch only; 100% below 75 skill, then 2500 / (skill - 50)%
-    // (the retail GetFishingStepsNeededToLevelUp above is not used)
-    int32 chance = skillValue < 75 ? 100 : int32(2500 / (skillValue - 50));
+    int32 chance = sRuleset.Progression().FishingSkillUpChance(skillValue, m_fishingSteps);
+    if (chance <= 0)
+        return false;
+
     uint32 gatheringSkillGain = sWorld->getIntConfig(CONFIG_SKILL_GAIN_GATHERING);
-    return UpdateSkillPro(fishingSkill, chance * 10, gatheringSkillGain);
+    return UpdateSkillPro(fishingSkill, chance, gatheringSkillGain);
 }
 
 // Classic 1.60: retail has no weapon / defense skill gains; vanilla rules (as in MaNGOS / TrinityCore 3.3.5)
@@ -6165,7 +6091,7 @@ bool Player::UpdateSkillPro(uint16 skillId, int32 chance, uint32 step)
 
     // Classic 1.60 Legacy perk Working Overtime 1225451: higher chance of a skill increase from any primary, secondary or class-based
     // tradeskill (aura 657, percent of the chance)
-    if (chance > 0 && chance < 1000)
+    if (chance > 0 && chance < 1000 && sRuleset.Progression().AuraRaisesTradeskillChance())
     {
         if (int32 bonusPct = GetTotalAuraModifier(SPELL_AURA_657))
         {
@@ -6550,6 +6476,9 @@ void Player::SetSkill(uint32 id, uint16 step, uint16 newVal, uint16 maxVal)
 
 bool Player::IsClassicProfessionChildSkill(SkillLineEntry const* skillEntry)
 {
+    if (!sRuleset.Progression().ProfessionChildLinesMirrorParent())
+        return false;
+
     if (!skillEntry || !skillEntry->ParentSkillLineID)
         return false;
 
@@ -6559,6 +6488,9 @@ bool Player::IsClassicProfessionChildSkill(SkillLineEntry const* skillEntry)
 
 void Player::SyncClassicProfessionChildSkills(uint32 skill)
 {
+    if (!sRuleset.Progression().ProfessionChildLinesMirrorParent())
+        return;
+
     SkillLineEntry const* skillEntry = sSkillLineStore.LookupEntry(skill);
     if (!skillEntry || skillEntry->ParentSkillLineID || (skillEntry->CategoryID != SKILL_CATEGORY_PROFESSION && skillEntry->CategoryID != SKILL_CATEGORY_SECONDARY))
         return;
@@ -6589,7 +6521,8 @@ uint32 Player::GetProfessionSkillForExp(uint32 skill, int32 expansion) const
         return 0;
 
     // Classic 1.60: fishing, gathering etc. level the profession itself, not an expansion child line
-    if (!skillEntry->ParentSkillLineID && (skillEntry->CategoryID == SKILL_CATEGORY_PROFESSION || skillEntry->CategoryID == SKILL_CATEGORY_SECONDARY))
+    if (sRuleset.Progression().ProfessionChildLinesMirrorParent()
+        && !skillEntry->ParentSkillLineID && (skillEntry->CategoryID == SKILL_CATEGORY_PROFESSION || skillEntry->CategoryID == SKILL_CATEGORY_SECONDARY))
         return skillEntry->ID;
 
     if (skillEntry->ParentSkillLineID || (skillEntry->CategoryID != SKILL_CATEGORY_PROFESSION && skillEntry->CategoryID != SKILL_CATEGORY_SECONDARY))
@@ -6975,9 +6908,11 @@ void Player::CheckAreaExplore()
         // Classic 1.60: AreaTable has no ContentTuningID, the area level is ExplorationLevel; every new area is announced ("Discovered",
         // sound), with 0 experience at max level or in areas without a level (sniffs of the official beta: level 6 area 55 XP, level 0 area 0)
         Optional<ContentTuningLevels> areaLevels = sDB2Manager.GetContentTuningData(areaEntry->ContentTuningID, m_playerData->CtrOptions->ConditionalFlags);
-        int16 explorationLevel = areaLevels ? std::min(std::max(int16(GetLevel()), areaLevels->MinLevel), areaLevels->MaxLevel) : int16(areaEntry->ExplorationLevel);
+        bool const explorationLevelFallback = sRuleset.Progression().ExplorationLevelWithoutContentTuning();
+        if (areaLevels || explorationLevelFallback)
         {
-            if (IsMaxLevel() || explorationLevel <= 0)
+            int16 explorationLevel = areaLevels ? std::min(std::max(int16(GetLevel()), areaLevels->MinLevel), areaLevels->MaxLevel) : int16(areaEntry->ExplorationLevel);
+            if (IsMaxLevel() || (explorationLevelFallback && explorationLevel <= 0))
             {
                 SendExplorationExperience(areaId, 0);
             }
@@ -7075,7 +7010,7 @@ void Player::UpdateIndoorsOutdoorsAuras()
     if (sWorld->getBoolConfig(CONFIG_VMAP_INDOOR_CHECK))
         RemoveAurasWithAttribute(IsOutdoors() ? SPELL_ATTR0_ONLY_INDOORS : SPELL_ATTR0_ONLY_OUTDOORS);
 
-    // Classic: walking indoors dismounts
+    // Classic: walking indoors dismounts (gated by ProgressionRules::MountIndoorsRules inside IsMountRestrictedHere)
     if (HasAuraType(SPELL_AURA_MOUNTED) && IsMountRestrictedHere(false))
         RemoveAurasByType(SPELL_AURA_MOUNTED);
 }
@@ -7083,7 +7018,7 @@ void Player::UpdateIndoorsOutdoorsAuras()
 // Classic.MountIndoorsRules: the mount spells of the client data do not carry SPELL_ATTR0_ONLY_OUTDOORS
 bool Player::IsMountRestrictedHere(bool checkStartArea) const
 {
-    if (!sWorld->getBoolConfig(CONFIG_CLASSIC_MOUNT_INDOORS_RULES))
+    if (!sRuleset.Progression().MountIndoorsRules())
         return false;
 
     if (Battleground const* bg = GetBattleground(); bg && !bg->isArena())
@@ -7351,7 +7286,7 @@ void Player::RewardReputation(Quest const* quest)
 
         // Classic 1.60: the Zephras quests reward both the Windshapers (Horde) and the High Order (Alliance); the official beta only
         // raised the player's side (sniff 70205: a Horde player got the Windshapers' +50s only)
-        if (GetReputationMgr().IsOtherSideFaction(factionEntry))
+        if (sRuleset.Progression().QuestReputationSkipsOtherSide() && GetReputationMgr().IsOtherSideFaction(factionEntry))
             continue;
 
         int32 rep = 0;
@@ -7534,7 +7469,7 @@ bool Player::RewardHonor(Unit* victim, uint32 groupsize, int32 honor, HonorGainS
     // Classic 1.60: honor is the Honor currency (1792). The PvP quartermasters (Lady Palanseer 12792, Brave Stonehide
     // 12793, Sergeant Thunderhorn 14581) price their goods in it through ItemExtendedCost (11575-11706: 1792 plus marks),
     // so honor that only fed the retail honor level bar could never be spent.
-    if (honor > 0 && sCurrencyTypesStore.HasRecord(CURRENCY_HONOR_CLASSIC))
+    if (sRuleset.Progression().HonorIsCurrency() && honor > 0 && sCurrencyTypesStore.HasRecord(CURRENCY_HONOR_CLASSIC))
         ModifyCurrency(CURRENCY_HONOR_CLASSIC, honor, CurrencyGainSource::PvPHonorReward);
 
     if (InBattleground() && honor > 0)
@@ -8480,8 +8415,16 @@ void Player::DuelComplete(DuelCompleteType type)
         };
 
         WorldPackets::Duel::DuelWinner duelWinner;
-        duelWinner.BeatenName = nameWithSurname(type == DUEL_WON ? opponent : this);
-        duelWinner.WinnerName = nameWithSurname(type == DUEL_WON ? this : opponent);
+        if (ClassicOpcodes::IsClassicClient())
+        {
+            duelWinner.BeatenName = nameWithSurname(type == DUEL_WON ? opponent : this);
+            duelWinner.WinnerName = nameWithSurname(type == DUEL_WON ? this : opponent);
+        }
+        else
+        {
+            duelWinner.BeatenName = (type == DUEL_WON ? opponent : this)->GetName();
+            duelWinner.WinnerName = (type == DUEL_WON ? this : opponent)->GetName();
+        }
         duelWinner.BeatenVirtualRealmAddress = (type == DUEL_WON ? opponent : this)->m_playerData->VirtualPlayerRealm;
         duelWinner.WinnerVirtualRealmAddress = (type == DUEL_WON ? this : opponent)->m_playerData->VirtualPlayerRealm;
         duelWinner.Fled = type != DUEL_WON;
@@ -8890,11 +8833,13 @@ void Player::_ApplyItemBonuses(Item* item, uint8 slot, bool apply)
                 UpdateStatBuffMod(STAT_INTELLECT);
                 break;
             case ITEM_MOD_BLOCK_VALUE:                      // Classic 1.60: added to the shield block value
-                m_classicBlockValueBonus += apply ? int32(val) : -int32(val);
+                if (sRuleset.Items().SpellHealingDamageAndBlockValueStats())
+                    m_classicBlockValueBonus += apply ? int32(val) : -int32(val);
                 break;
             case ITEM_MOD_SPELL_HEALING_DONE:               // Classic 1.60: "Increases healing done by up to X" (393 items, e.g. Truefaith Vestments)
             case ITEM_MOD_SPELL_DAMAGE_DONE:                // Classic 1.60: "... and damage done by up to Y for all magical spells" (322 items)
-                _ApplyClassicSpellHealingOrDamageMod(statType, int32(val), apply);
+                if (sRuleset.Items().SpellHealingDamageAndBlockValueStats())
+                    _ApplyClassicSpellHealingOrDamageMod(statType, int32(val), apply);
                 break;
             default:
                 if (statType >= ITEM_MOD_CLASSIC_PHYSICAL_DAMAGE_DONE && statType < ITEM_MOD_CLASSIC_END
@@ -8909,24 +8854,20 @@ void Player::_ApplyItemBonuses(Item* item, uint8 slot, bool apply)
         HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, float(armor), apply);
         m_classicItemArmor += apply ? float(armor) : -float(armor);
         if (proto->GetClass() == ITEM_CLASS_ARMOR && proto->GetSubClass() == ITEM_SUBCLASS_ARMOR_SHIELD)
-            SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::ShieldBlock), apply ? int32(GetClassicShieldBlockValue()) : 0);
+            SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::ShieldBlock), apply ? sRuleset.Items().ShieldBlock(*this, armor) : 0);
     }
 
-    // Classic 1.60 (WoW Forever): an armor item's ItemSparse QualityModifier is its green bonus armor, the "+60 Armor" line under Tree Bark
-    // Jacket's "44 Armor" (44 + 60 = its vanilla 104). The core read only the table armor, so 491 items in wowsims' item list lost it
-    // (Heavy Mithril Breastplate +90, Green Iron Hauberk +120). It counts as item armor, as ITEM_MOD_EXTRA_ARMOR does (wowsims/forever, MIT,
-    // tools/database/dbc/item.go GetStats; the tooltip of item 1486)
-    if (float const bonusArmor = proto->GetClassicBonusArmor())
+    // Classic 1.60 (WoW Forever): an armor item's green bonus armor (ItemRules::BonusArmor); it counts as item armor, as ITEM_MOD_EXTRA_ARMOR does
+    if (float const bonusArmor = sRuleset.Items().BonusArmor(*proto))
     {
         HandleStatFlatModifier(UNIT_MOD_ARMOR, TOTAL_VALUE, bonusArmor, apply);
         m_classicItemArmor += apply ? bonusArmor : -bonusArmor;
     }
 
-    // Classic 1.60 (WoW Forever): a caster weapon's implicit spell power, or healing and damage (ItemTemplate::GetClassicCasterPower,
-    // EV-0112); the client's tooltip shows it, the server never gave it
+    // Classic 1.60 (WoW Forever): a caster weapon's implicit spell power, or healing and damage (ItemRules::CasterPower, EV-0112)
     {
         int32 spellPower = 0, healing = 0, damage = 0;
-        proto->GetClassicCasterPower(itemLevel, spellPower, healing, damage);
+        sRuleset.Items().CasterPower(*proto, itemLevel, spellPower, healing, damage);
         if (spellPower)
             ApplySpellPowerBonus(spellPower, apply);
         if (healing)
@@ -9075,7 +9016,7 @@ void Player::_ApplyWeaponDamage(uint8 slot, Item* item, bool apply)
 
     float damage = 0.0f;
     float minDamage, maxDamage;
-    item->GetClassicWeaponDamage(this, minDamage, maxDamage);   // Classic 1.60: caster share and QualityModifier (EV-0097)
+    sRuleset.Items().WeaponDamage(*item, this, minDamage, maxDamage);   // forever: caster share and QualityModifier (EV-0097)
 
     if (minDamage > 0)
     {
@@ -9093,8 +9034,8 @@ void Player::_ApplyWeaponDamage(uint8 slot, Item* item, bool apply)
     if (proto->GetDelay() && !(shapeshift && shapeshift->CombatRoundTime))
         SetBaseAttackTime(attType, apply ? proto->GetDelay() : BASE_ATTACK_TIME);
 
-    // Classic 1.60: no weapon based attack power (retail adds weapon dps * 6 to the attack power of abilities)
-    int32 weaponBasedAttackPower = 0;
+    // forever: no weapon based attack power (retail adds weapon dps * 6 to the attack power of abilities)
+    int32 weaponBasedAttackPower = sRuleset.Melee().WeaponBasedAttackPower(*this, *item, apply);
     switch (attType)
     {
         case BASE_ATTACK:
@@ -9624,10 +9565,9 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
                 if (effectData->TriggerType != ITEM_SPELLTRIGGER_ON_PROC)
                     continue;
 
-                // Classic 1.60 (WoW Forever): in Cat or Bear Form only the paw's white swings roll the weapon's chance-on-hit spell; Cat Form
-                // specials rolled Rot-Covered Harpoon's Rot 0 times in 196 where 4.7 were expected (wowsims/forever, MIT, docs/evidence
-                // EV-0122)
-                if (damageInfo.GetSpellInfo() && IsInFeralForm())
+                // Classic 1.60 (WoW Forever): in Cat or Bear Form only the paw's white swings roll the weapon's chance-on-hit spell
+                // (ItemRules::FeralSpecialsSkipWeaponProcs, EV-0122)
+                if (damageInfo.GetSpellInfo() && IsInFeralForm() && sRuleset.Items().FeralSpecialsSkipWeaponProcs())
                     continue;
 
                 SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(effectData->SpellID, DIFFICULTY_NONE);
@@ -9645,7 +9585,7 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
                     uint32 WeaponSpeed = GetBaseAttackTime(damageInfo.GetAttackType());
                     chance = GetPPMProcChance(WeaponSpeed, proto->SpellPPMRate, spellInfo);
                 }
-                else if (chance > 100.0f || chance <= 0.0f)
+                else if (chance > 100.0f || (chance <= 0.0f && sRuleset.Items().UnsetWeaponProcChanceUsesWeaponRate()))
                     chance = GetWeaponProcChance();         // Classic 1.60: chance-on-hit spells with no chance in the data (Jang'thraze, Digmaster 5000, ...) use the weapon speed rate like vanilla
 
                 if (roll_chance(chance) && sScriptMgr->OnCastItemCombatSpell(this, damageInfo.GetVictim(), spellInfo, item))
@@ -9662,10 +9602,12 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
         if (!pEnchant)
             continue;
 
+        bool const scriptedWeaponImbues = sRuleset.Items().ScriptedWeaponImbues();
+
         // Windfury Weapon (vMaNGOS, Player::CastItemCombatSpell): 20% on a melee hit to gain the rank's Windfury Attack, which adds the extra
         // attack and the attack power for it; never on the extra attack itself. Done here on the imbue's enchantment, not through the
         // enchantment's own spell, which Forever points at a dummy aura (Windfury Weapon 439431) with no script.
-        if (e_slot == TEMP_ENCHANTMENT_SLOT)
+        if (scriptedWeaponImbues && e_slot == TEMP_ENCHANTMENT_SLOT)
         {
             if (uint32 windfuryAttack = ClassicWeaponImbue::WindfuryAttackForEnchant(enchant_id))
             {
@@ -9680,7 +9622,7 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
 
         // Flametongue Weapon: every hit with the imbued weapon casts the rank's Flametongue Weapon Proc on the target, which deals the
         // Fire damage by this weapon's speed. Same reason as Windfury: every rank's enchantment points at a dummy aura (436519).
-        if (uint32 flametongueProc = ClassicWeaponImbue::FlametongueProcForEnchant(enchant_id))
+        if (uint32 flametongueProc = scriptedWeaponImbues ? ClassicWeaponImbue::FlametongueProcForEnchant(enchant_id) : 0)
         {
             if (canTrigger && damageInfo.GetVictim()->IsAlive())
                 CastSpell(damageInfo.GetVictim(), flametongueProc, CastSpellExtraArgs(item));
@@ -9736,9 +9678,8 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
             if (FindCurrentSpellBySpellId(5938) && e_slot == TEMP_ENCHANTMENT_SLOT)
                 chance = 100.0f;
 
-            // Classic 1.60 (WoW Forever): Shadow Oil (enchant 25, Shadow Bolt 350026) procs at its 15% at most once every 10 s, a cooldown
-            // the client states nowhere (wowsims/forever, MIT, docs/evidence EV-0016)
-            Milliseconds const classicEnchantCooldown = pEnchant->ID == 25 ? 10s : 0ms;
+            // Classic 1.60 (WoW Forever): Shadow Oil procs at most once every 10 s (ItemRules::CombatEnchantProcCooldown, EV-0016)
+            Milliseconds const classicEnchantCooldown = sRuleset.Items().CombatEnchantProcCooldown(pEnchant->ID);
             if (classicEnchantCooldown > 0ms && GetSpellHistory()->HasCooldown(spellInfo->Id))
                 continue;
 
@@ -9766,7 +9707,7 @@ void Player::CastItemCombatSpell(DamageInfo const& damageInfo, Item* item, ItemT
 
                 // Classic 1.60 poisons (vMaNGOS Player::CastItemCombatSpell): each application uses a charge, the last one removes the poison.
                 // 14113 Improved Poisons: "gives Poison applications a $m2% chance to not consume a charge" (effect 1, dummy).
-                if (e_slot == TEMP_ENCHANTMENT_SLOT)
+                if (e_slot == TEMP_ENCHANTMENT_SLOT && sRuleset.Items().TemporaryEnchantProcsUseCharges())
                 {
                     uint32 const charges = item->GetEnchantmentCharges(TEMP_ENCHANTMENT_SLOT);
                     if (!charges)
@@ -10309,7 +10250,7 @@ uint8 Player::FindEquipSlot(Item const* item, uint8 slot, bool swap) const
                 slots = { BANK_SLOT_BAG_START + 0, BANK_SLOT_BAG_START + 1, BANK_SLOT_BAG_START + 2, BANK_SLOT_BAG_START + 3, BANK_SLOT_BAG_START + 4, BANK_SLOT_BAG_START + 5 };
             else if (item->GetTemplate()->GetClass() == ITEM_CLASS_CONTAINER && item->GetTemplate()->GetSubClass() == ITEM_SUBCLASS_REAGENT_CONTAINER)
                 slots[0] = REAGENT_BAG_SLOT_START;
-            else if (item->GetTemplate()->FitsReagentBagSlot())  // Classic 1.60 profession and soul bags: any bag slot or the reagent one
+            else if (sRuleset.Items().ProfessionBagsUseReagentBagSlot() && item->GetTemplate()->FitsReagentBagSlot())  // Classic 1.60 profession and soul bags: any bag slot or the reagent one
                 slots = { INVENTORY_SLOT_BAG_START + 0, INVENTORY_SLOT_BAG_START + 1, INVENTORY_SLOT_BAG_START + 2, INVENTORY_SLOT_BAG_START + 3, REAGENT_BAG_SLOT_START, NULL_SLOT };
             else
                 slots = { INVENTORY_SLOT_BAG_START + 0, INVENTORY_SLOT_BAG_START + 1, INVENTORY_SLOT_BAG_START + 2, INVENTORY_SLOT_BAG_START + 3, NULL_SLOT, NULL_SLOT };
@@ -10644,8 +10585,18 @@ bool Player::IsAmmoUsableWithRangedWeapon(ItemTemplate const* proto) const
     return weapon == ITEM_SUBCLASS_WEAPON_GUN ? proto->GetSubClass() == ITEM_SUBCLASS_BULLET : proto->GetSubClass() == ITEM_SUBCLASS_ARROW;
 }
 
+uint32 Player::GetAmmoId() const
+{
+    // the Classic ammo slot reuses ActivePlayerData::PvpMedals; the retail client has no ammo, PvpMedals keeps upstream's meaning
+    if (!ClassicOpcodes::IsClassicClient())
+        return 0;
+    return *m_activePlayerData->PvpMedals;
+}
+
 bool Player::SetAmmo(uint32 itemId)
 {
+    if (!ClassicOpcodes::IsClassicClient())
+        return itemId == 0;
     if (itemId)
     {
         ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId);
@@ -10661,6 +10612,8 @@ bool Player::SetAmmo(uint32 itemId)
 
 void Player::AutoSelectAmmo()
 {
+    if (!ClassicOpcodes::IsClassicClient())
+        return;
     // Without a client to choose its ammo, a player takes a stack that is drawn with a model, not the generic white-box display.
     bool const preferDrawable = m_preferDrawableAmmo;
     if (uint32 current = GetAmmoId())
@@ -11510,9 +11463,10 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
             return *res2;
 
         // Classic 1.60: a profession or soul bag may sit in the reagent bag slot too (ITEM_FLAG5_CLASSIC_FITS_REAGENT_BAG_SLOT)
+        uint32 const bagFamilySlotEnd = sRuleset.Items().ProfessionBagsUseReagentBagSlot() ? uint32(REAGENT_BAG_SLOT_END) : uint32(INVENTORY_SLOT_BAG_END);
         if (pProto->GetBagFamily())
         {
-            for (uint32 i = INVENTORY_SLOT_BAG_START; i < REAGENT_BAG_SLOT_END; i++)
+            for (uint32 i = INVENTORY_SLOT_BAG_START; i < bagFamilySlotEnd; i++)
             {
                 res = CanStoreItem_InBag(i, dest, pProto, count, true, false, pItem, bag, slot);
                 if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
@@ -11541,7 +11495,8 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
     // search free slot - special bag case
     if (pProto->GetBagFamily())
     {
-        for (uint32 i = INVENTORY_SLOT_BAG_START; i < REAGENT_BAG_SLOT_END; i++)
+        uint32 const bagFamilySlotEnd = sRuleset.Items().ProfessionBagsUseReagentBagSlot() ? uint32(REAGENT_BAG_SLOT_END) : uint32(INVENTORY_SLOT_BAG_END);
+        for (uint32 i = INVENTORY_SLOT_BAG_START; i < bagFamilySlotEnd; i++)
         {
             res = CanStoreItem_InBag(i, dest, pProto, count, false, false, pItem, bag, slot);
             if (Optional<InventoryResult> res2 = tryHandleBagStoreResult(res))
@@ -11571,10 +11526,9 @@ InventoryResult Player::CanStoreItem(uint8 bag, uint8 slot, ItemPosCountVec &des
 
     // search free slot
     // new bags can be directly equipped
-    // Classic 1.60 (WoW Forever, Blizzard notes of 2 November 2026): new bags are no longer equipped automatically; the player
-    // puts them on by hand. Classic.AutoEquipNewBags = 1 brings the old behaviour back. Bots still put new bags on themselves.
+    // Classic 1.60 (WoW Forever): new bags are put on by hand (ItemRules::AutoEquipNewBags). Bots still put new bags on themselves.
     if (!pItem && pProto->GetClass() == ITEM_CLASS_CONTAINER &&
-        (sWorld->getBoolConfig(CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS) || (GetSession() && GetSession()->IsBot())) &&
+        (sRuleset.Items().AutoEquipNewBags() || (GetSession() && GetSession()->IsBot())) &&
         (pProto->GetBonding() == BIND_NONE || pProto->GetBonding() == BIND_ON_ACQUIRE))
     {
         switch (pProto->GetSubClass())
@@ -12669,7 +12623,7 @@ Item* Player::EquipItem(uint16 pos, Item* pItem, bool update)
             // Classic 1.60: a weapon put in a hand starts that hand's swing from the beginning (vanilla; live's main hand does this, and its
             // off-hand starting at about 45% is reported as a bug: forever-bugs #126). Our timers kept running through the swap, so a swap
             // right after a swing gave a free early swing with the new weapon.
-            if (pProto && pProto->GetClass() == ITEM_CLASS_WEAPON)
+            if (pProto && pProto->GetClass() == ITEM_CLASS_WEAPON && sRuleset.Items().EquipRestartsSwingTimer())
             {
                 WeaponAttackType const attType = Player::GetAttackBySlot(slot, pProto->GetInventoryType());
                 if (attType != MAX_ATTACK)
@@ -14921,7 +14875,8 @@ void Player::ApplyEnchantment(Item* item, EnchantmentSlot slot, bool apply, bool
                             break;
                         case ITEM_MOD_SPELL_HEALING_DONE:   // Classic 1.60: "Healing Spells +$k1, Damage Spells +$k2" (8208, 8212, 8694 ...)
                         case ITEM_MOD_SPELL_DAMAGE_DONE:
-                            _ApplyClassicSpellHealingOrDamageMod(int32(enchant_spell_id), enchant_amount, apply);
+                            if (sRuleset.Items().SpellHealingDamageAndBlockValueStats())
+                                _ApplyClassicSpellHealingOrDamageMod(int32(enchant_spell_id), enchant_amount, apply);
                             break;
                         default:
                             // Classic 1.60: school damage, skill and penetration enchantments ("Holy Damage +$k1" 7646, "Lesser Flame" 8700,
@@ -15104,7 +15059,8 @@ static constexpr int32 CLASSIC_GOSSIP_OPTION_AUTO_BANK    = 2146000003;
 // (WorldSession::CanUseBank accepts such an innkeeper for the bank actions)
 static bool IsClassicPersonalBankingInnkeeper(Player const* player, Creature const* creature)
 {
-    return creature && creature->HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER) && !creature->HasNpcFlag(UNIT_NPC_FLAG_BANKER) && player->HasAura(1225493);
+    return sRuleset.SpellData().ClassicSpellData() && creature && creature->HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER)
+        && !creature->HasNpcFlag(UNIT_NPC_FLAG_BANKER) && player->HasAura(1225493);
 }
 
 void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQuests /*= false*/)
@@ -15168,6 +15124,8 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
                 {
                     // A class trainer offers training to its own class only (classic: another class saw no train option, only the
                     // trainer's talk). The trainer is the option's own, else the creature's, as when the option is picked.
+                    if (!sRuleset.Progression().ClassTrainerHidesOtherClasses())
+                        break;
                     uint32 trainerId = sObjectMgr->GetCreatureTrainerForGossipOption(creature->GetEntry(), menuId, gossipMenuItem.OrderIndex);
                     if (!trainerId)
                         trainerId = creature->GetTrainerId();
@@ -15180,6 +15138,8 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
                 {
                     // "I want to browse your goods" with nothing to sell opened no window at all (the shared fishing trainer menu 5665:
                     // Lee Brown in Elwynn and the other fishing trainers, Discord 2026-11-09). Shown only by an NPC that sells something.
+                    if (!sRuleset.Progression().VendorOptionNeedsItems())
+                        break;
                     VendorItemData const* items = sObjectMgr->GetNpcVendorItemList(creature->GetEntry());
                     if (!items || items->Empty())
                         canTalk = false;
@@ -15255,15 +15215,18 @@ void Player::PrepareGossipMenu(WorldObject* source, uint32 menuId, bool showQues
             return false;
         };
 
-        Trainer::Trainer const* ownTrainer = creature->GetTrainerId() ? sObjectMgr->GetTrainer(creature->GetTrainerId()) : nullptr;
-        if (creature->HasNpcFlag(UNIT_NPC_FLAG_TRAINER) && ownTrainer && (ownTrainer->GetClassMask() & GetClassMask())
-            && !hasOption(GossipOptionNpc::Trainer))
-            menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_TRAINER, menu.GetMenuItemCount(), GossipOptionNpc::Trainer, "Train me.", 0,
-                GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
+        if (ClassicOpcodes::IsClassicClient())
+        {
+            Trainer::Trainer const* ownTrainer = creature->GetTrainerId() ? sObjectMgr->GetTrainer(creature->GetTrainerId()) : nullptr;
+            if (creature->HasNpcFlag(UNIT_NPC_FLAG_TRAINER) && ownTrainer && (ownTrainer->GetClassMask() & GetClassMask())
+                && !hasOption(GossipOptionNpc::Trainer))
+                menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_TRAINER, menu.GetMenuItemCount(), GossipOptionNpc::Trainer, "Train me.", 0,
+                    GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
 
-        if (creature->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) && creature->GetVendorItems() && !hasOption(GossipOptionNpc::Vendor))
-            menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_VENDOR, menu.GetMenuItemCount(), GossipOptionNpc::Vendor, "Let me browse your goods.", 0,
-                GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
+            if (creature->HasNpcFlag(UNIT_NPC_FLAG_VENDOR) && creature->GetVendorItems() && !hasOption(GossipOptionNpc::Vendor))
+                menu.AddMenuItem(CLASSIC_GOSSIP_OPTION_AUTO_VENDOR, menu.GetMenuItemCount(), GossipOptionNpc::Vendor, "Let me browse your goods.", 0,
+                    GossipOptionFlags::None, {}, 0, 0, false, 0, "", {}, {}, menuId, menu.GetMenuItemCount());
+        }
 
         // Legacy perk Personal Banking 1225493: "All innkeepers can now also grant you access to your bank. This access has a $1261854d
         // cooldown." (1261854 is the cooldown aura, cast when the bank is opened this way)
@@ -15378,7 +15341,7 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
                 }
                 PlayerTalkClass->SendCloseGossip();
             }
-            else if (optionSpellId)
+            else if (optionSpellId && sRuleset.Progression().GossipOptionCastsItemSpell())
             {
                 // Options that hand out an item (quest reports and the like) carry the spell that makes it. Only spells
                 // that create an item are cast here, so options whose spell is just shown in the client stay as they were.
@@ -15388,6 +15351,11 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
             }
             break;
         case GossipOptionNpc::Vendor:
+            if (!ClassicOpcodes::IsClassicClient())
+            {
+                GetSession()->SendListInventory(guid);
+                break;
+            }
             PlayerTalkClass->SendCloseGossip();
             // Send NIOR only; don't send VendorInventory in the same flush.
             // The client's NIOR case 5 handler queues a UI event that sets
@@ -15420,8 +15388,8 @@ void Player::OnGossipSelect(WorldObject* source, int32 gossipOptionId, uint32 me
         {
             // Classic 1.60: vanilla menus point at sniffed trainers (and the added "Train me." option has no creature_trainer
             // row): fall back to the creature's trainer
-            uint32 trainerId = sObjectMgr->GetCreatureTrainerForGossipOption(source->GetEntry(), menuId, item->OrderIndex);
-            if (!trainerId)
+            uint32 trainerId = sObjectMgr->GetCreatureTrainerForGossipOption(source->GetEntry(), menuId, optionOrderIndex);
+            if (!trainerId && ClassicOpcodes::IsClassicClient())
                 if (Creature* trainerCreature = source->ToCreature())
                     trainerId = trainerCreature->GetTrainerId();
             GetSession()->SendTrainerList(source->ToCreature(), trainerId);
@@ -15596,6 +15564,7 @@ uint32 Player::GetGossipTextId(uint32 menuId, WorldObject* source)
 
     // Classic 1.60: a text whose conditions are met wins over an unconditioned one (vanilla content marks the
     // special case with conditions and leaves the default text without)
+    bool const conditionedTextWins = sRuleset.Progression().ConditionedGossipTextWins();
     bool conditionalText = false;
     for (GossipMenusContainer::const_iterator itr = menuBounds.first; itr != menuBounds.second; ++itr)
     {
@@ -15604,7 +15573,7 @@ uint32 Player::GetGossipTextId(uint32 menuId, WorldObject* source)
             continue;
 
         bool hasConditions = !itr->second.Conditions.IsEmpty();
-        if (conditionalText && !hasConditions)
+        if (conditionedTextWins && conditionalText && !hasConditions)
             continue;
 
         if (itr->second.Conditions.Meets(this, source))
@@ -16176,7 +16145,7 @@ bool Player::CanRewardQuest(Quest const* quest, LootItemType rewardType, uint32 
 void Player::AddQuest(Quest const* quest, Object* questGiver)
 {
     // Quests.LogSize: how many quests a player may hold (the server keeps up to MAX_QUEST_LOG_SIZE)
-    uint16 const logSize = uint16(std::min<uint32>(sWorld->getIntConfig(CONFIG_QUEST_LOG_SIZE), MAX_QUEST_LOG_SIZE));
+    uint16 const logSize = uint16(sRuleset.Progression().QuestLogSize());
     uint16 log_slot = 0;
     while (log_slot < logSize && GetQuestSlotQuestId(log_slot))
         ++log_slot;
@@ -16462,6 +16431,8 @@ void Player::RewardQuest(Quest const* quest, LootItemType rewardType, uint32 rew
                 RemoveCurrency(obj.ObjectID, obj.Amount, CurrencyDestroyReason::QuestTurnin);
                 break;
             case QUEST_OBJECTIVE_MONEY:                     // pay-money objective (e.g. quest 97179): the money is spent on turn-in
+                if (!sRuleset.Progression().QuestMoneyObjectiveSpentOnTurnIn())
+                    break;
                 ModifyMoney(-int64(obj.Amount));
                 objectiveMoneyPaid += uint64(obj.Amount);
                 break;
@@ -16866,7 +16837,7 @@ bool Player::SatisfyQuestMaxLevel(Quest const* qInfo, bool msg) const
 bool Player::SatisfyQuestLog(bool msg) const
 {
     // exist free slot (Quests.LogSize of them can be used)
-    uint32 const logSize = std::min<uint32>(sWorld->getIntConfig(CONFIG_QUEST_LOG_SIZE), MAX_QUEST_LOG_SIZE);
+    uint32 const logSize = sRuleset.Progression().QuestLogSize();
     for (uint32 log_slot = 0; log_slot < logSize; ++log_slot)
         if (!GetQuestSlotQuestId(log_slot))
             return true;
@@ -17266,7 +17237,7 @@ bool Player::GiveQuestSourceItem(Quest const* quest)
         // a gameobject, and their source item also names the quest as its start quest. Without the item check the
         // player never got the item and could not finish the quest.
         ItemTemplate const* itemTemplate = ASSERT_NOTNULL(sObjectMgr->GetItemTemplate(srcitem));
-        if (quest->GetQuestId() == itemTemplate->GetStartQuest() && HasItemCount(srcitem, 1, true))
+        if (quest->GetQuestId() == itemTemplate->GetStartQuest() && (!sRuleset.Progression().QuestSourceItemGivenWhenMissing() || HasItemCount(srcitem, 1, true)))
             return true;
 
         uint32 count = quest->GetSrcItemCount();
@@ -21564,7 +21535,7 @@ bool Player::Satisfy(AccessRequirement const* ar, uint32 target_map, TransferAbo
                     LevelMax = ar->levelMax;
             }
 
-            if (!sWorld->getBoolConfig(CONFIG_INSTANCE_IGNORE_ATTUNEMENT))
+            if (!sRuleset.Progression().InstanceAttunementIgnored())
             {
                 if (ar->item)
                 {
@@ -23899,8 +23870,11 @@ void Player::Whisper(std::string_view text, Language language, Player* target, b
     WorldPackets::Chat::Chat packet;
     packet.Initialize(CHAT_MSG_WHISPER, language, this, this, _text);
     // send the names too, the receiver may not have the sender in its name cache
-    packet.SenderName = GetName();
-    packet.TargetName = GetName();
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        packet.SenderName = GetName();
+        packet.TargetName = GetName();
+    }
     target->SendDirectMessage(packet.Write());
 
     // rest stuff shouldn't happen in case of addon message
@@ -23908,8 +23882,11 @@ void Player::Whisper(std::string_view text, Language language, Player* target, b
         return;
 
     packet.Initialize(CHAT_MSG_WHISPER_INFORM, language, target, target, _text);
-    packet.SenderName = target->GetName();
-    packet.TargetName = target->GetName();
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        packet.SenderName = target->GetName();
+        packet.TargetName = target->GetName();
+    }
     SendDirectMessage(packet.Write());
 
     RecentAllies::OnWhisper(this, target);
@@ -25417,7 +25394,11 @@ bool Player::BuyItemFromVendorSlot(ObjectGuid vendorguid, uint32 vendorslot, uin
             count = uint32(maxCount);
         }
         // whole numbers: part of a stack (arrows) rounds up instead of down to free, and full stacks cost exactly the stack price
-        price = (basePrice * count + pProto->GetBuyCount() - 1) / pProto->GetBuyCount();
+        bool const wholeCopperPrices = sRuleset.Items().VendorPricesRoundUp();
+        if (wholeCopperPrices)
+            price = (basePrice * count + pProto->GetBuyCount() - 1) / pProto->GetBuyCount();
+        else
+            price = uint64(buyPricePerItem * count); //it should not exceed MAX_MONEY_AMOUNT
 
         // reputation discount
         price = uint64(floor(price * GetReputationPriceDiscount(creature)));
@@ -25428,7 +25409,8 @@ bool Player::BuyItemFromVendorSlot(ObjectGuid vendorguid, uint32 vendorslot, uin
             price -= CalculatePct(price, priceMod);
 
         price = ApplyClassicLegacyPriceMod(price, 0);   // Legacy perk Bartering
-        price = std::max(uint64(1), price);              // discounts never make a priced item free
+        if (wholeCopperPrices)
+            price = std::max(uint64(1), price);          // discounts never make a priced item free
 
         if (!HasEnoughMoney(price))
         {
@@ -26827,7 +26809,8 @@ void Player::SendInitialPacketsAfterAddToMap()
     GetSession()->SendLoadCUFProfiles();
 
     // saved raid locks; the Classic client does not ask for them on its own
-    SendRaidInfo();
+    if (ClassicOpcodes::IsClassicClient())
+        SendRaidInfo();
 
     // Skip LOGINEFFECT for bots - visual effect requires client rendering
     // Bots don't send CMSG_CAST_SPELL ACKs, causing m_spellModTakingSpell assertion failures (Spell.cpp:603)
@@ -27205,7 +27188,7 @@ void Player::LearnSkillRewardedSpells(uint32 skillId, uint32 skillValue, Races r
         // Check race if set
         // Classic 1.60: Riding teaches every race's riding spell (Horse Riding, Mechanostrider Piloting... dummies under skill 762):
         // the mount items require that spell (ItemSparse.RequiredAbility), and any race may use any mount here (MountCapability hotfix)
-        if (!ability->RaceMask.IsEmpty() && !ability->RaceMask.HasRace(race) && skillId != SKILL_RIDING)
+        if (!ability->RaceMask.IsEmpty() && !ability->RaceMask.HasRace(race) && !(sRuleset.Progression().RidingTeachesAllRaces() && skillId == SKILL_RIDING))
             continue;
 
         // Check class if set
@@ -27608,7 +27591,7 @@ float Player::GetReputationPriceDiscount(FactionTemplateEntry const* factionTemp
     if (!factionTemplate || !factionTemplate->Faction)
         return 1.0f;
 
-    return Trinity::Reputation::PriceFactor(GetReputationRank(factionTemplate->Faction));
+    return sRuleset.Items().ReputationPriceFactor(GetReputationRank(factionTemplate->Faction));
 }
 
 Player* Player::GetTrader() const
@@ -27626,7 +27609,7 @@ bool Player::IsSpellFitByClassAndRace(uint32 spell_id, uint32 learnSpellDepth /*
     {
         // spells without skill line abilities of their own (trainer spells that only teach other spells) fit when every spell they teach fits
         // the depth limit stops learn spell loops
-        if (learnSpellDepth < 5)
+        if (sRuleset.Progression().TeachingSpellFitsByTaughtSpells() && learnSpellDepth < 5)
             if (SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE))
                 for (SpellEffectInfo const& spellEffectInfo : spellInfo->GetEffects())
                     if (spellEffectInfo.IsEffect(SPELL_EFFECT_LEARN_SPELL) && !IsSpellFitByClassAndRace(spellEffectInfo.TriggerSpell, learnSpellDepth + 1))
@@ -27661,7 +27644,7 @@ bool Player::IsSpellFitByClassAndRace(uint32 spell_id, uint32 learnSpellDepth /*
             // race/class masks on the SkillLineAbility itself pass. Allow
             // primary profession spells through when race+class masks
             // pass and only rcInfo is missing.
-            if (IsPrimaryProfessionSkill(_spell_idx->second->SkillLine))
+            if (sRuleset.Progression().PrimaryProfessionsWithoutRaceClassInfo() && IsPrimaryProfessionSkill(_spell_idx->second->SkillLine))
                 primaryProfFitsByMasks = true;
             continue;
         }
@@ -28048,7 +28031,7 @@ bool Player::CanNoReagentCast(SpellInfo const* spellInfo) const
 
     // Classic 1.60 Legacy perk Reagent Economy 1225503 (aura 215, its arena preparation effect is prevented by
     // classic_spell_legacy_reagent_economy): class abilities no longer require reagents purchasable from vendors
-    if (spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC && HasAura(1225503))
+    if (sRuleset.SpellData().ClassicSpellData() && spellInfo->SpellFamilyName != SPELLFAMILY_GENERIC && HasAura(1225503))
     {
         bool anyReagent = false;
         bool allFromVendors = true;
@@ -28121,7 +28104,7 @@ void Player::InitializeSelfResurrectionSpells()
         // Classic 1.60 (VMaNGOS Player.cpp): the passive ranks 20707, 20762..20765. The retail family flag (0x1000000) is not on them; the client
         // data has 0x4000000 in the second mask, so the flag check never matched and a Soulstone never resurrected.
         uint32 const dummyId = (*itr)->GetId();
-        if (dummyId == 20707 || (dummyId >= 20762 && dummyId <= 20765)
+        if (sRuleset.Progression().IsSoulstoneAura(dummyId)
             || ((*itr)->GetSpellInfo()->SpellFamilyName == SPELLFAMILY_WARLOCK && (*itr)->GetSpellInfo()->SpellFamilyFlags[1] & 0x1000000))
             spells[0] = 3026;
         // Twisting Nether                                  // prio: 2 (max)
@@ -28354,21 +28337,24 @@ void Player::UpdateAreaDependentAuras(uint32 newArea)
 
     // Classic 1.60: equip spells limited to some zones (Forsaken Weapons 1309369 of the Ruins of Lordaeron rewards: +2% speed in
     // Silverpine Forest and Hillsbrad Foothills) are removed above when leaving them; put them back when entering them
-    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    if (sRuleset.Items().ReappliesZoneLimitedEquipSpells())
     {
-        Item* item = m_items[slot];
-        if (!item || item->IsBroken())
-            continue;
-
-        for (ItemEffectEntry const* effect : item->GetEffects())
+        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
         {
-            if (effect->TriggerType != ITEM_SPELLTRIGGER_ON_EQUIP)
+            Item* item = m_items[slot];
+            if (!item || item->IsBroken())
                 continue;
 
-            SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(effect->SpellID, DIFFICULTY_NONE);
-            if (spellInfo && spellInfo->RequiredAreasID > 0 && !HasAura(spellInfo->Id)
-                && spellInfo->CheckLocation(GetMapId(), m_zoneUpdateId, newArea, this) == SPELL_CAST_OK)
-                ApplyEquipSpell(spellInfo, item, true);
+            for (ItemEffectEntry const* effect : item->GetEffects())
+            {
+                if (effect->TriggerType != ITEM_SPELLTRIGGER_ON_EQUIP)
+                    continue;
+
+                SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(effect->SpellID, DIFFICULTY_NONE);
+                if (spellInfo && spellInfo->RequiredAreasID > 0 && !HasAura(spellInfo->Id)
+                    && spellInfo->CheckLocation(GetMapId(), m_zoneUpdateId, newArea, this) == SPELL_CAST_OK)
+                    ApplyEquipSpell(spellInfo, item, true);
+            }
         }
     }
 
@@ -29939,7 +29925,8 @@ bool Player::CanSeeGossipOn(Creature const* creature) const
     // "talk to" objectives: an npc the player still has to speak with stays interactable even without a gossip menu or
     // a quest of its own (Exploring the Alliance: Mekkatorque and Magni have neither, so the bubble was stripped and the
     // objective could never be credited). HandleGossipHelloOpcode / HandleQuestgiverHelloOpcode give the credit.
-    if ((creature->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP) || creature->HasNpcFlag(UNIT_NPC_FLAG_QUESTGIVER)) && HasPendingTalkToObjective(creature->GetEntry()))
+    if (sRuleset.Progression().GossipHelloCreditsTalkTo()
+        && (creature->HasNpcFlag(UNIT_NPC_FLAG_GOSSIP) || creature->HasNpcFlag(UNIT_NPC_FLAG_QUESTGIVER)) && HasPendingTalkToObjective(creature->GetEntry()))
         return true;
 
     // for cases with questgiver/ender without gossip menus
@@ -30068,7 +30055,7 @@ void Player::SendTalentsInfoData()
     // Classic classes have a single specialization; a second group exists once the character owns a combat trait config
     // flagged SecondarySpec (bought from a class trainer). Talents themselves live in the trait configs.
     if (ChrSpecializationEntry const* spec = sDB2Manager.GetChrSpecializationByIndex(GetClass(), 0);
-        spec && !sDB2Manager.GetChrSpecializationByIndex(GetClass(), 1))
+        ClassicOpcodes::IsClassicClient() && spec && !sDB2Manager.GetChrSpecializationByIndex(GetClass(), 1))
     {
         if (packet.Info.TalentGroups.empty())
         {
@@ -31742,11 +31729,23 @@ PetStable& Player::GetOrInitPetStable()
     return *m_petStable;
 }
 
-void Player::AddPetToUpdateFields(PetStable::PetInfo const& pet, PetSaveMode slot, PetStableFlags /*flags*/)
+void Player::AddPetToUpdateFields(PetStable::PetInfo const& pet, PetSaveMode slot, PetStableFlags flags)
 {
-    // Classic 1.60 stable layout: client slot numbers and flags, the vanilla pet values the stable window shows
     auto ufStable = m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::PetStable, 0);
     auto ufPet = AddDynamicUpdateFieldValue(ufStable.ModifyValue(&UF::StableInfo::Pets));
+    if (!ClassicOpcodes::IsClassicClient())
+    {
+        ufPet.ModifyValue(&UF::StablePetInfo::PetSlot).SetValue(slot);
+        ufPet.ModifyValue(&UF::StablePetInfo::PetNumber).SetValue(pet.PetNumber);
+        ufPet.ModifyValue(&UF::StablePetInfo::CreatureID).SetValue(pet.CreatureId);
+        ufPet.ModifyValue(&UF::StablePetInfo::DisplayID).SetValue(pet.DisplayId);
+        ufPet.ModifyValue(&UF::StablePetInfo::ExperienceLevel).SetValue(pet.Level);
+        ufPet.ModifyValue(&UF::StablePetInfo::PetFlags).SetValue(flags);
+        ufPet.ModifyValue(&UF::StablePetInfo::Name).SetValue(pet.Name);
+        return;
+    }
+
+    // Classic 1.60 stable layout: client slot numbers and flags, the vanilla pet values the stable window shows
     ufPet.ModifyValue(&UF::StablePetInfo::PetSlot).SetValue(ToClassicStableSlot(slot));
     ufPet.ModifyValue(&UF::StablePetInfo::PetNumber).SetValue(pet.PetNumber);
     ufPet.ModifyValue(&UF::StablePetInfo::CreatureID).SetValue(pet.CreatureId);
@@ -31775,7 +31774,8 @@ void Player::UpdateStablePetLoyalty(uint32 petNumber, uint8 loyaltyLevel, int32 
         }
     }
 
-    if (!m_activePlayerData->PetStable.has_value())
+    // the loyalty values are Classic-only StablePetInfo fields
+    if (!ClassicOpcodes::IsClassicClient() || !m_activePlayerData->PetStable.has_value())
         return;
 
     int32 ufIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([petNumber](UF::StablePetInfo const& p) { return p.PetNumber == petNumber; });
@@ -31948,35 +31948,72 @@ void Player::SetPetSlot(uint32 petNumber, PetSaveMode dstPetSlot)
                 if (newActivePetIndex)
                     sess->GetPlayer()->GetPetStable()->SetCurrentActivePetIndex(*newActivePetIndex);
 
-                // Classic 1.60: the update fields hold the client slot numbers (0 = current pet, 1.. = stable), not the saved slot
-                int32 srcPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([srcPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(srcPetSlot); });
-                int32 dstPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([dstPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(dstPetSlot); });
-
-                // Classic 1.60: client slot numbers and flags; the moved pets show their saved values (official 70291: happiness
-                // is sent again when the pet is stabled)
-                auto updatePet = [this](int32 index, PetSaveMode slot, Optional<PetStable::PetInfo> const& info)
+                if (!ClassicOpcodes::IsClassicClient())
                 {
-                    auto petSetter = m_values.ModifyValue(&Player::m_activePlayerData)
-                        .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
-                        .ModifyValue(&UF::StableInfo::Pets, index);
+                    int32 srcPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([srcPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == uint32(srcPetSlot); });
+                    int32 dstPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([dstPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == uint32(dstPetSlot); });
 
-                    SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetSlot), ToClassicStableSlot(slot));
-                    SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), ClassicStablePetFlags(slot));
-                    if (info)
+                    auto updatePet = [this](int32 index, PetSaveMode slot)
                     {
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::ExperienceLevel), uint32(info->Level));
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Happiness), info->Mana);
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::LoyaltyLevel), info->LoyaltyLevel);
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Experience), info->Experience);
-                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::NextLevelExperience), Pet::GetHunterPetNextLevelExperience(info->Level));
-                    }
-                };
+                        PetStableFlags flagToAdd, flagToRemove;
+                        if (IsActivePetSlot(slot))
+                        {
+                            flagToAdd = PET_STABLE_ACTIVE;
+                            flagToRemove = PET_STABLE_INACTIVE;
+                        }
+                        else
+                        {
+                            flagToAdd = PET_STABLE_INACTIVE;
+                            flagToRemove = PET_STABLE_ACTIVE;
+                        }
 
-                if (srcPetIndex >= 0)
-                    updatePet(srcPetIndex, dstPetSlot, *dst);
+                        auto petSetter = m_values.ModifyValue(&Player::m_activePlayerData)
+                            .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
+                            .ModifyValue(&UF::StableInfo::Pets, index);
 
-                if (dstPetIndex >= 0)
-                    updatePet(dstPetIndex, srcPetSlot, *src);
+                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetSlot), slot);
+                        SetUpdateFieldFlagValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), flagToAdd);
+                        RemoveUpdateFieldFlagValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), flagToRemove);
+                    };
+
+                    if (srcPetIndex >= 0)
+                        updatePet(srcPetIndex, dstPetSlot);
+
+                    if (dstPetIndex >= 0)
+                        updatePet(dstPetIndex, srcPetSlot);
+                }
+                else
+                {
+                    // Classic 1.60: the update fields hold the client slot numbers (0 = current pet, 1.. = stable), not the saved slot
+                    int32 srcPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([srcPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(srcPetSlot); });
+                    int32 dstPetIndex = m_activePlayerData->PetStable->Pets.FindIndexIf([dstPetSlot](UF::StablePetInfo const& p) { return p.PetSlot == ToClassicStableSlot(dstPetSlot); });
+
+                    // Classic 1.60: client slot numbers and flags; the moved pets show their saved values (official 70291: happiness
+                    // is sent again when the pet is stabled)
+                    auto updatePet = [this](int32 index, PetSaveMode slot, Optional<PetStable::PetInfo> const& info)
+                    {
+                        auto petSetter = m_values.ModifyValue(&Player::m_activePlayerData)
+                            .ModifyValue(&UF::ActivePlayerData::PetStable, 0)
+                            .ModifyValue(&UF::StableInfo::Pets, index);
+
+                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetSlot), ToClassicStableSlot(slot));
+                        SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::PetFlags), ClassicStablePetFlags(slot));
+                        if (info)
+                        {
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::ExperienceLevel), uint32(info->Level));
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Happiness), info->Mana);
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::LoyaltyLevel), info->LoyaltyLevel);
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::Experience), info->Experience);
+                            SetUpdateFieldValue(petSetter.ModifyValue(&UF::StablePetInfo::NextLevelExperience), Pet::GetHunterPetNextLevelExperience(info->Level));
+                        }
+                    };
+
+                    if (srcPetIndex >= 0)
+                        updatePet(srcPetIndex, dstPetSlot, *dst);
+
+                    if (dstPetIndex >= 0)
+                        updatePet(dstPetIndex, srcPetSlot, *src);
+                }
 
                 sess->SendPetStableResult(StableResult::StableSuccess);
             }
@@ -33711,6 +33748,9 @@ int32 TraitMgr::PlayerDataAccessor::GetClassicTalentedStartLevel() const
     // advocaite/TrinityCore #150). Every entry granting the perk counts: the 5 rank node's curve gives 9..5 by rank, the
     // single rank nodes give a fixed 9, 8, 7, 6 or 5 (TraitDefinitionEffectPoints, Set); the lowest start level wins.
     static constexpr uint32 TalentedSpellId = 1225474;
+    if (!sRuleset.SpellData().ClassicSpellData())
+        return 0;
+
     int32 startLevel = 0;
     for (auto const& [configId, config] : _player->m_activePlayerData->TraitConfigs)
     {

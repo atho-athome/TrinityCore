@@ -16,6 +16,7 @@
  */
 
 #include "ItemPackets.h"
+#include "ClassicOpcodes.h"
 #include "PacketOperators.h"
 
 namespace WorldPackets::Item
@@ -24,6 +25,7 @@ void BuyBackItem::Read()
 {
     _worldPacket >> VendorGUID;
     _worldPacket >> Slot;
+    Slot = InventorySlotFromClient(Slot);
 }
 
 void BuyItem::Read()
@@ -196,6 +198,8 @@ void SplitItem::Read()
     _worldPacket >> ToPackSlot;
     _worldPacket >> ToSlot;
     _worldPacket >> Quantity;
+    InventoryPosFromClient(FromPackSlot, FromSlot);
+    InventoryPosFromClient(ToPackSlot, ToSlot);
 }
 
 void SwapInvItem::Read()
@@ -203,6 +207,8 @@ void SwapInvItem::Read()
     _worldPacket >> Inv;
     _worldPacket >> Slot2;
     _worldPacket >> Slot1;
+    Slot2 = InventorySlotFromClient(Slot2);
+    Slot1 = InventorySlotFromClient(Slot1);
 }
 
 void SwapItem::Read()
@@ -212,6 +218,8 @@ void SwapItem::Read()
     _worldPacket >> ContainerSlotA;
     _worldPacket >> SlotB;
     _worldPacket >> SlotA;
+    InventoryPosFromClient(ContainerSlotB, SlotB);
+    InventoryPosFromClient(ContainerSlotA, SlotA);
 }
 
 void AutoEquipItem::Read()
@@ -219,6 +227,7 @@ void AutoEquipItem::Read()
     _worldPacket >> Inv;
     _worldPacket >> PackSlot;
     _worldPacket >> Slot;
+    InventoryPosFromClient(PackSlot, Slot);
 }
 
 void AutoEquipItemSlot::Read()
@@ -226,6 +235,7 @@ void AutoEquipItemSlot::Read()
     _worldPacket >> Inv;
     _worldPacket >> Item;
     _worldPacket >> ItemDstSlot;
+    ItemDstSlot = InventorySlotFromClient(ItemDstSlot);
 }
 
 void AutoStoreBagItem::Read()
@@ -234,9 +244,19 @@ void AutoStoreBagItem::Read()
     // backpack slot 36 dropped on the bag in slot 30 came in as "item 36 of bag 30, store anywhere"), the item wasn't found, the
     // server sent nothing back and the game kept the item locked until a relog.
     _worldPacket >> Inv;
-    _worldPacket >> ContainerSlotA;
-    _worldPacket >> ContainerSlotB;
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        _worldPacket >> ContainerSlotA;
+        _worldPacket >> ContainerSlotB;
+    }
+    else
+    {
+        _worldPacket >> ContainerSlotB;
+        _worldPacket >> ContainerSlotA;
+    }
     _worldPacket >> SlotA;
+    InventoryPosFromClient(ContainerSlotA, SlotA);
+    ContainerSlotB = InventorySlotFromClient(ContainerSlotB);
 }
 
 void DestroyItem::Read()
@@ -244,6 +264,7 @@ void DestroyItem::Read()
     _worldPacket >> Count;
     _worldPacket >> ContainerId;
     _worldPacket >> SlotNum;
+    InventoryPosFromClient(ContainerId, SlotNum);
 }
 
 WorldPacket const* SellResponse::Write()
@@ -260,8 +281,9 @@ WorldPacket const* SellResponse::Write()
 WorldPacket const* ItemPushResult::Write()
 {
     _worldPacket << PlayerGUID;
-    _worldPacket << uint8(Slot);
-    _worldPacket << int32(SlotInBag);
+    _worldPacket << uint8(InventorySlotToClient(Slot));
+    // a slot in the backpack is a PlayerSlots value too (Slot is the bag, 255 = backpack; -1 = no slot)
+    _worldPacket << int32(Slot == 255 && SlotInBag >= 0 && SlotInBag < 255 ? InventorySlotToClient(uint8(SlotInBag)) : SlotInBag);
     _worldPacket << Item;
     _worldPacket << int32(ProxyItemID);
     _worldPacket << int32(Quantity);
@@ -305,6 +327,7 @@ void ReadItem::Read()
 {
     _worldPacket >> PackSlot;
     _worldPacket >> Slot;
+    InventoryPosFromClient(PackSlot, Slot);
 }
 
 WorldPacket const* ReadItemResultFailed::Write()

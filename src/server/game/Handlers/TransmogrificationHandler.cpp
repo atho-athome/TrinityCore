@@ -16,6 +16,7 @@
  */
 
 #include "WorldSession.h"
+#include "ClassicOpcodes.h"
 #include "CollectionMgr.h"
 #include "DB2Stores.h"
 #include "Item.h"
@@ -568,6 +569,13 @@ void WorldSession::HandleTransmogOutfitUpdateSlots(WorldPackets::Transmogrificat
         // 0.1.27 and again on 0.1.30 after the TransmogCost curve fix), and a refused save only plays the purchase sound and
         // keeps the old outfit. This is a single-player / friends realm, so the save is no longer refused: the price worked out
         // here is charged, and both numbers are logged so the difference can still be found.
+        if (cost != transmogOutfitUpdateSlots.Cost && !ClassicOpcodes::IsClassicClient())
+        {
+            TC_LOG_ERROR("entities.player.cheat", "{} WorldSession::HandleTransmogOutfitUpdateSlots - player sent invalid cost {}.",
+                GetPlayerInfo(), transmogOutfitUpdateSlots.Cost);
+            return;
+        }
+
         if (cost != transmogOutfitUpdateSlots.Cost)
             TC_LOG_WARN("entities.player", "{} WorldSession::HandleTransmogOutfitUpdateSlots - client price {} differs from server price {} "
                 "(level {}, outfit {}, {} slots), charging the server price.",
@@ -594,14 +602,19 @@ void WorldSession::HandleTransmogOutfitUpdateSlots(WorldPackets::Transmogrificat
     // Classic client (70707/70755): it never asks to wear an outfit (no equip outfit cast is sent when an outfit is picked
     // in the list), so an outfit was only shown when it already was the worn one. New characters wear none (id 0), so a
     // saved outfit never showed. Saving an outfit at the transmogrifier now also puts it on.
-    _player->EquipTransmogOutfit(transmogOutfitUpdateSlots.OutfitID, TransmogSituationTrigger::TransmogUpdate, {});
+    if (ClassicOpcodes::IsClassicClient())
+    {
+        _player->EquipTransmogOutfit(transmogOutfitUpdateSlots.OutfitID, TransmogSituationTrigger::TransmogUpdate, {});
 
-    // SMSG_UPDATE_OBJECT must be received by client before transmog packet for UI to properly update
-    Player::ValuesUpdateForPlayerWithMaskSender sendUpdateObject(_player);
-    sendUpdateObject.ActivePlayerMask.MarkChanged(&UF::ActivePlayerData::TransmogOutfits);
-    sendUpdateObject.ActivePlayerMask.MarkChanged(&UF::ActivePlayerData::TransmogMetadata);
-    sendUpdateObject.ActivePlayerMask.MarkChanged(&UF::ActivePlayerData::ViewedOutfit);
-    sendUpdateObject(_player);
+        // SMSG_UPDATE_OBJECT must be received by client before transmog packet for UI to properly update
+        Player::ValuesUpdateForPlayerWithMaskSender sendUpdateObject(_player);
+        sendUpdateObject.ActivePlayerMask.MarkChanged(&UF::ActivePlayerData::TransmogOutfits);
+        sendUpdateObject.ActivePlayerMask.MarkChanged(&UF::ActivePlayerData::TransmogMetadata);
+        sendUpdateObject.ActivePlayerMask.MarkChanged(&UF::ActivePlayerData::ViewedOutfit);
+        sendUpdateObject(_player);
+    }
+    else if (transmogOutfitUpdateSlots.OutfitID == _player->m_activePlayerData->TransmogMetadata->TransmogOutfitID)
+        _player->EquipTransmogOutfit(transmogOutfitUpdateSlots.OutfitID, TransmogSituationTrigger::TransmogUpdate, {});
 
     WorldPackets::Transmogrification::TransmogOutfitSlotsUpdated transmogOutfitSlotsUpdated;
     transmogOutfitSlotsUpdated.TransmogOutfitID = transmogOutfitUpdateSlots.OutfitID;

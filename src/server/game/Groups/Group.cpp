@@ -20,6 +20,7 @@
 #include "BattlegroundMgr.h"
 #include "BotGroupRules.h"
 #include "CharacterCache.h"
+#include "ClassicOpcodes.h"
 #include "DatabaseEnv.h"
 #include "DB2Stores.h"
 #include "Formulas.h"
@@ -35,10 +36,12 @@
 #include "MiscPackets.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "ProgressionRules.h"
 #include "RecentAllies.h"
 #include "PartyPackets.h"
 #include "Pet.h"
 #include "Player.h"
+#include "Ruleset.h"
 #include "UpdateData.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -164,7 +167,7 @@ bool Group::Create(Player* leader)
 
     // Classic 1.60 (vanilla): with shared boss loot a new group starts on group loot, as in vanilla; personal loot would make the
     // shared boss corpse free for all
-    if (sWorld->getBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT) && !isBGGroup() && !isBFGroup())
+    if (sRuleset.Progression().SharedCorpseLoot() && !isBGGroup() && !isBFGroup())
         m_lootMethod = GROUP_LOOT;
 
     m_lootThreshold = ITEM_QUALITY_UNCOMMON;
@@ -293,7 +296,7 @@ void Group::ConvertToLFG()
     m_groupFlags = GroupFlags(m_groupFlags | GROUP_FLAG_LFG | GROUP_FLAG_LFG_RESTRICTED);
     m_groupCategory = GROUP_CATEGORY_INSTANCE;
     // dungeon finder groups cannot change the method: group loot with shared boss loot (see Group::Create)
-    m_lootMethod = sWorld->getBoolConfig(CONFIG_LOOT_SHARED_ENCOUNTER_LOOT) ? GROUP_LOOT : PERSONAL_LOOT;
+    m_lootMethod = sRuleset.Progression().SharedCorpseLoot() ? GROUP_LOOT : PERSONAL_LOOT;
     if (!isBGGroup() && !isBFGroup())
     {
         CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_GROUP_TYPE);
@@ -348,32 +351,35 @@ void Group::ConvertToGroup()
     // A party has one sub group. A member the raid had put in another one (the 6th member goes to group 2 and stays there when
     // the raid is back to 5) did not count as in the party with the others after the change: party auras, totems and party
     // spells check the sub group. Everyone goes back to the first sub group, as AddMember does for a party.
-    CharacterDatabaseTransaction subGroupTrans = (!isBGGroup() && !isBFGroup()) ? CharacterDatabase.BeginTransaction() : nullptr;
-    for (MemberSlot& slot : m_memberSlots)
+    if (sRuleset.Progression().PartyFromRaidResetsSubGroups())
     {
-        if (!slot.group)
-            continue;
+        CharacterDatabaseTransaction subGroupTrans = (!isBGGroup() && !isBFGroup()) ? CharacterDatabase.BeginTransaction() : nullptr;
+        for (MemberSlot& slot : m_memberSlots)
+        {
+            if (!slot.group)
+                continue;
 
-        slot.group = 0;
+            slot.group = 0;
 
+            if (subGroupTrans)
+            {
+                CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_GROUP_MEMBER_SUBGROUP);
+                stmt->setUInt8(0, 0);
+                stmt->setUInt64(1, slot.guid.GetCounter());
+                subGroupTrans->Append(stmt);
+            }
+
+            if (Player* player = ObjectAccessor::FindConnectedPlayer(slot.guid))
+            {
+                if (player->GetGroup() == this)
+                    player->GetGroupRef().setSubGroup(0);
+                else
+                    player->GetOriginalGroupRef().setSubGroup(0);
+            }
+        }
         if (subGroupTrans)
-        {
-            CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_GROUP_MEMBER_SUBGROUP);
-            stmt->setUInt8(0, 0);
-            stmt->setUInt64(1, slot.guid.GetCounter());
-            subGroupTrans->Append(stmt);
-        }
-
-        if (Player* player = ObjectAccessor::FindConnectedPlayer(slot.guid))
-        {
-            if (player->GetGroup() == this)
-                player->GetGroupRef().setSubGroup(0);
-            else
-                player->GetOriginalGroupRef().setSubGroup(0);
-        }
+            CharacterDatabase.CommitTransaction(subGroupTrans);
     }
-    if (subGroupTrans)
-        CharacterDatabase.CommitTransaction(subGroupTrans);
 
     if (!isBGGroup() && !isBFGroup())
     {
@@ -550,7 +556,7 @@ bool Group::AddMember(Player* player)
     player->FailCriteria(CriteriaFailEvent::ModifyPartyStatus, 0);
 
     // Classic 1.60: group members do not get each other's party member fields (see Player::GetUpdateFieldFlagsFor)
-    if (false)
+    if (!ClassicOpcodes::IsClassicClient())
     {
         // Broadcast new player group member fields to rest of the group
         UpdateData groupData(player->GetMapId());

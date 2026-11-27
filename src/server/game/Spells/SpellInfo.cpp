@@ -16,7 +16,6 @@
  */
 
 #include "SpellInfo.h"
-#include "ClassicOpcodes.h"
 #include "Battleground.h"
 #include "Containers.h"
 #include "Corpse.h"
@@ -33,10 +32,13 @@
 #include "Pet.h"
 #include "Player.h"
 #include "Random.h"
-#include "ClassicRounding.h"
+#include "Ruleset.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
+#include "SpellDataRules.h"
+#include "SpellMechanicsRules.h"
 #include "SpellMgr.h"
+#include "SpellRules.h"
 #include "TraitMgr.h"
 #include "Vehicle.h"
 #include "World.h"
@@ -447,7 +449,7 @@ SpellEffectInfo::SpellEffectInfo(SpellInfo const* spellInfo, SpellEffectEntry co
     _spellInfo = spellInfo;
     EffectIndex = SpellEffIndex(_effect.EffectIndex);
     Effect = SpellEffects(_effect.Effect);
-    ApplyAuraName = AuraType(GetClassicAuraType(_effect.EffectAura));
+    ApplyAuraName = AuraType(sRuleset.SpellData().ClassicSpellData() ? GetClassicAuraType(_effect.EffectAura) : _effect.EffectAura);
     ApplyAuraPeriod = _effect.EffectAuraPeriod;
     BasePoints = _effect.EffectBasePoints;
     RealPointsPerLevel = _effect.EffectRealPointsPerLevel;
@@ -627,10 +629,9 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
     {
         float delta = fabs(scalingVariance * 0.5f);
         float valueVariance = frand(-delta, delta);
-        // Classic 1.60 (WoW Forever): a spell-school hit or heal rolls its whole amount, power included, once by +-Variance/2; the effect
-        // handler applies that roll after the bonuses (Spell::EffectSchoolDMG, EffectHeal, ...), so the base is not rolled here as well.
-        // A physical effect rolls its base only (wowsims/forever, MIT, docs/evidence EV-0106 and EV-0045, docs/rulings R-0033).
-        if (!variance || !ClassicRollsWholeAmount())
+        // SpellRules::VarianceRollsWholeAmount: a spell-school hit or heal rolls its whole amount once; the effect handler applies that
+        // roll after the bonuses (Spell::EffectSchoolDMG, EffectHeal, ...), so the base is not rolled here as well
+        if (!variance || !sRuleset.Spells().VarianceRollsWholeAmount() || !ClassicRollsWholeAmount())
             value += basePoints * valueVariance;
 
         if (variance)
@@ -648,7 +649,7 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
         // Classic 1.60 (vanilla): spells cast by a player's object (hunter traps: Explosive Trap, Immolation Trap) scale with the
         // owner's level
         Unit const* levelUnit = casterUnit;
-        if (!levelUnit && caster && caster->IsGameObject())
+        if (!levelUnit && caster && caster->IsGameObject() && sRuleset.SpellData().GameObjectSpellsUseOwnerLevel())
             levelUnit = caster->GetOwner();
 
         if (levelUnit && basePointsPerLevel != 0.0)
@@ -688,13 +689,16 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
 
     switch (Effect)
     {
-        // Classic 1.60 (WoW Forever): a hit's or heal's amount rounds up with a chance equal to its fraction (ClassicRounding.h, EV-0095)
+        // SpellRules::KeepsFractions: a hit's or heal's amount rounds by its fraction (RoundAmount)
         case SPELL_EFFECT_SCHOOL_DAMAGE:
         case SPELL_EFFECT_HEALTH_LEECH:
         case SPELL_EFFECT_HEAL:
         case SPELL_EFFECT_HEAL_MECHANICAL:
-            // a negative amount (a script's or row's deliberate one) keeps its sign: RoundByFraction answers 0 for anything below 1
-            value = value < 0.0 ? std::round(value) : ClassicRounding::RoundByFraction(value, rand_norm());
+            // a negative amount (a script's or row's deliberate one) keeps its sign: RoundAmount answers 0 for anything not above 0
+            if (sRuleset.Spells().KeepsFractions() && !(value < 0.0))
+                value = sRuleset.Spells().RoundAmount(value);
+            else
+                value = std::round(value);
             break;
         case SPELL_EFFECT_ENVIRONMENTAL_DAMAGE:
         case SPELL_EFFECT_WEAPON_DAMAGE_NOSCHOOL:
@@ -719,11 +723,12 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
         case SPELL_EFFECT_APPLY_AREA_AURA_SUMMONS:
             switch (ApplyAuraName)
             {
-                // Classic 1.60 (WoW Forever): a tick's amount keeps its fraction; each tick rounds it by the fraction
-                // (AuraEffect::HandlePeriodic*Tick, ClassicRounding.h, EV-0095)
+                // SpellRules::KeepsFractions: a tick's amount keeps its fraction; each tick rounds it (AuraEffect::HandlePeriodic*Tick)
                 case SPELL_AURA_PERIODIC_DAMAGE:
                 case SPELL_AURA_PERIODIC_HEAL:
                 case SPELL_AURA_PERIODIC_LEECH:
+                    if (!sRuleset.Spells().KeepsFractions())
+                        value = std::round(value);
                     break;
                 case SPELL_AURA_PERIODIC_HEALTH_FUNNEL:
                 case SPELL_AURA_PERIODIC_WEAPON_PERCENT_DAMAGE:
@@ -748,31 +753,9 @@ SpellEffectValue SpellEffectInfo::CalcValue(WorldObject const* caster /*= nullpt
     return std::clamp(value, MinValue, MaxValue);
 }
 
-// Classic 1.60: spells of players and of what they control (pets, totems, traps) use their base points as flat values.
-// So do the legacy creature spells: SpellEffect.db2 still carries their vanilla flat values (Molten Giant Smash 18944:
-// 900 +-20%), reading them as a percentage of the expected creature spell damage made them hit for many times that.
-// Only the spells new to Forever carry percentages (Living Storm Shock 1259652: 10 -> 16..18), all in the modern id range.
-static constexpr uint32 CLASSIC_FIRST_SCALED_SPELL_ID = 1000000;
-
 bool SpellEffectInfo::UsesClassicFlatBasePoints(WorldObject const* caster) const
 {
-    if (caster && caster->GetAffectingPlayer())
-        return true;
-
-    // Mana amounts are flat in the Forever data, new spells too: Debilitate 1240750 burns 200 mana and deals twice that, Drain
-    // Mana 1216501 takes 200, Arcane Megabomb 1213924 and EZ-Thro Mana Bomb 1269337 burn 1300 and 900, Mana Infusion 1219506
-    // gives 6000. Read as a percentage of the expected player mana, Debilitate burnt 4330 at level 31 and hit for up to 8660,
-    // many times a player's health (cod_full af53: one cast killed a level 33 priest for 7197).
-    if (GetScalingExpectedStat() == ExpectedStatType::PlayerMana)
-        return true;
-
-    // Some legacy creature spells were re-tuned to percentages in the Forever data: Vile Familiar Fireball 11921 carries
-    // 327.43 (~7 damage at level 4) and hit level 3 players for 300+ as a flat value. Vanilla flat values are whole numbers.
-    if (BasePoints != std::trunc(BasePoints))
-        return false;
-
-    // a Forever copy of a legacy spell carries the legacy spell's numbers (SpellMgr::LoadClassicCreatureSpellTwins)
-    return sSpellMgr->GetClassicValueSpellId(_spellInfo->Id) < CLASSIC_FIRST_SCALED_SPELL_ID;
+    return sRuleset.SpellData().UsesFlatBasePoints(*_spellInfo, *this, caster);
 }
 
 // Vanilla melee damage of a warrior-class creature at levels 1..63 (VMaNGOS creature_classlevelstats, class 1)
@@ -1018,13 +1001,21 @@ uint32 SpellEffectInfo::GetMissingTargetMask(bool srcSet /*= false*/, bool dstSe
     return effImplicitTargetMask;
 }
 
+static bool UsesUpstreamEmptyTargetData(SpellEffects effect);
+
 SpellEffectImplicitTargetTypes SpellEffectInfo::GetImplicitTargetType() const
 {
+    if (UsesUpstreamEmptyTargetData(Effect))
+        return EFFECT_IMPLICIT_TARGET_NONE;
+
     return _data[Effect].ImplicitTargetType;
 }
 
 SpellTargetObjectTypes SpellEffectInfo::GetUsedTargetObjectType() const
 {
+    if (UsesUpstreamEmptyTargetData(Effect))
+        return TARGET_OBJECT_TYPE_NONE;
+
     return _data[Effect].UsedTargetObjectType;
 }
 
@@ -1509,6 +1500,28 @@ uint32 GetClassicSealJudgement(uint32 sealSpellId)
 {
     auto itr = ClassicSealJudgements.find(sealSpellId);
     return itr != ClassicSealJudgements.end() ? itr->second : 0;
+}
+
+bool IsClassicSpellEffectDisabled(uint32 effect)
+{
+    switch (effect)
+    {
+        case SPELL_EFFECT_JUMP_DEST_3:
+        case SPELL_EFFECT_LOOT:
+        case SPELL_EFFECT_SALVAGE_ITEM:
+        case SPELL_EFFECT_RESURRECT_NEW:
+        case SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2:
+            return !sRuleset.SpellData().ClassicSpellData();
+        default:
+            return false;
+    }
+}
+
+// upstream has no target data for 175, 329 and 360 (189 and 295 keep theirs)
+static bool UsesUpstreamEmptyTargetData(SpellEffects effect)
+{
+    return (effect == SPELL_EFFECT_JUMP_DEST_3 || effect == SPELL_EFFECT_RESURRECT_NEW || effect == SPELL_EFFECT_ENCHANT_ITEM_TEMPORARY_2)
+        && IsClassicSpellEffectDisabled(effect);
 }
 
 SpellInfo::SpellInfo(SpellNameEntry const* spellName, ::Difficulty difficulty, SpellInfoLoadHelper const& data)
@@ -2099,7 +2112,7 @@ bool SpellInfo::IsAutoShot() const
 {
     // Classic 1.60: the fork checked Auto Shot by its id (75) before upstream switched to SpellFamilyFlags; the Classic client data is
     // not verified to carry the hunter family flag on 75, so the id keeps matching
-    return Id == 75 || (IsAffected(SPELLFAMILY_HUNTER, { 0x1 }) && IsAutoRepeatRangedSpell());
+    return (Id == 75 && sRuleset.SpellData().ClassicSpellData()) || (IsAffected(SPELLFAMILY_HUNTER, { 0x1 }) && IsAutoRepeatRangedSpell());
 }
 
 bool SpellInfo::IsRangedWeaponSpell() const
@@ -2275,8 +2288,9 @@ bool SpellInfo::IsAuraExclusiveBySpecificWith(SpellInfo const* spellInfo) const
         case SPELL_SPECIFIC_WARRIOR_ENRAGE:
         case SPELL_SPECIFIC_MAGE_ARCANE_BRILLANCE:
         case SPELL_SPECIFIC_PRIEST_DIVINE_SPIRIT:
-        case SPELL_SPECIFIC_TRACKER: // Classic: one form of tracking at a time (Find Herbs and Find Minerals included)
             return spellSpec1 == spellSpec2;
+        case SPELL_SPECIFIC_TRACKER: // Classic: one form of tracking at a time (Find Herbs and Find Minerals included)
+            return sRuleset.SpellData().ClassicSpellData() && spellSpec1 == spellSpec2;
         case SPELL_SPECIFIC_FOOD:
             return spellSpec2 == SPELL_SPECIFIC_FOOD
                 || spellSpec2 == SPELL_SPECIFIC_FOOD_AND_DRINK;
@@ -2717,10 +2731,11 @@ SpellCastResult SpellInfo::CheckTarget(WorldObject const* caster, WorldObject co
         return SPELL_FAILED_TARGET_AURASTATE;
 
     if (unitTarget->HasAuraType(SPELL_AURA_PREVENT_RESURRECTION) && !HasAttribute(SPELL_ATTR7_BYPASS_NO_RESURRECT_AURA))
-        if (HasEffect(SPELL_EFFECT_SELF_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT_NEW))
+        if (HasEffect(SPELL_EFFECT_SELF_RESURRECT) || HasEffect(SPELL_EFFECT_RESURRECT)
+            || (HasEffect(SPELL_EFFECT_RESURRECT_NEW) && !IsClassicSpellEffectDisabled(SPELL_EFFECT_RESURRECT_NEW)))
             return SPELL_FAILED_TARGET_CANNOT_BE_RESURRECTED;
 
-    if (HasAttribute(SPELL_ATTR8_ENFORCE_IN_COMBAT_RESSURECTION_LIMIT) && sWorld->getBoolConfig(CONFIG_INSTANCE_COMBAT_RES_LIMIT))
+    if (HasAttribute(SPELL_ATTR8_ENFORCE_IN_COMBAT_RESSURECTION_LIMIT) && sRuleset.SpellMechanics().EnforcesCombatResurrectionLimit())
         if (Map* map = caster->GetMap())
             if (InstanceMap* iMap = map->ToInstanceMap())
                 if (InstanceScript* instance = iMap->GetInstanceScript())
@@ -2919,7 +2934,7 @@ void SpellInfo::_LoadAuraState()
     _auraState = [this]()->AuraStateType
     {
         // Classic 1.60: an active seal is what Judgement (20271, CasterAuraState 5) needs
-        if (IsClassicPaladinSeal(Id))
+        if (sRuleset.SpellData().ClassicSpellData() && IsClassicPaladinSeal(Id))
             return AURA_STATE_MARKED;
 
         // Faerie Fire (Feral)
@@ -2947,14 +2962,24 @@ void SpellInfo::_LoadAuraState()
                 if (effect.IsAura(SPELL_AURA_MOD_STUN) || effect.IsAura(SPELL_AURA_MOD_ROOT) || effect.IsAura(SPELL_AURA_MOD_ROOT_2))
                     return AURA_STATE_FROZEN;
 
+        if (sRuleset.SpellData().ClassicSpellData())
+        {
+            switch (Id)
+            {
+                case 1310726: // Expose Prey (Classic 1.60): "allow an activation of Mongoose Bite", as after a dodge
+                    return AURA_STATE_DEFENSIVE;
+                case 402975: // Victorious, Classic 1.60: Victory Rush 402927 needs caster aura state 10 (32216 isn't in the 70707 client)
+                    return AURA_STATE_VICTORIOUS;
+                default:
+                    break;
+            }
+        }
+
         switch (Id)
         {
             case 1064: // Dazed
                 return AURA_STATE_DAZED;
-            case 1310726: // Expose Prey (Classic 1.60): "allow an activation of Mongoose Bite", as after a dodge
-                return AURA_STATE_DEFENSIVE;
             case 32216: // Victorious
-            case 402975: // Victorious, Classic 1.60: Victory Rush 402927 needs caster aura state 10 (32216 isn't in the 70707 client)
                 return AURA_STATE_VICTORIOUS;
             case 71465: // Divine Surge
             case 50241: // Evasive Charges
@@ -3014,7 +3039,7 @@ void SpellInfo::_LoadSpellSpecific()
 {
     _spellSpecific = [this]()->SpellSpecificType
     {
-        if (IsClassicPaladinSeal(Id))
+        if (sRuleset.SpellData().ClassicSpellData() && IsClassicPaladinSeal(Id))
             return SPELL_SPECIFIC_SEAL;
 
         switch (SpellFamilyName)
@@ -3078,12 +3103,12 @@ void SpellInfo::_LoadSpellSpecific()
                 // family flags 18(Molten), 25(Frost/Ice), 28(Mage)
                 // Classic: bit 18 is also on Arcane Missiles, Counterspell, Polymorph, Sleep and Arcane Explosion, so only a
                 // positive aura that isn't a channel counts (Arcane Missiles removed Frost Armor, Polymorph lost its own group)
-                if ((SpellFamilyFlags[0] & 0x12040000) && IsPositive() && !IsChanneled())
+                if ((SpellFamilyFlags[0] & 0x12040000) && (!sRuleset.SpellData().ClassicSpellData() || (IsPositive() && !IsChanneled())))
                     return SPELL_SPECIFIC_MAGE_ARMOR;
 
                 // Arcane brillance and Arcane intelect (normal check fails because of flags difference)
                 // Classic: Fury of Ragnaros and Arcane Might carry the same flag but raise damage, not intellect
-                if ((SpellFamilyFlags[0] & 0x400) && HasAura(SPELL_AURA_MOD_STAT))
+                if ((SpellFamilyFlags[0] & 0x400) && (!sRuleset.SpellData().ClassicSpellData() || HasAura(SPELL_AURA_MOD_STAT)))
                     return SPELL_SPECIFIC_MAGE_ARCANE_BRILLANCE;
 
                 if ((SpellFamilyFlags[0] & 0x1000000) && GetEffect(EFFECT_0).IsAura(SPELL_AURA_MOD_CONFUSE))
@@ -3104,16 +3129,22 @@ void SpellInfo::_LoadSpellSpecific()
                 // per Warlock can be active on any one target", while every Curse says "Only one Curse per Warlock": a Bane and a
                 // Curse of the same warlock stand on one target together. They still dispel as curses, so the IDs are listed here
                 // (all spells whose client description carries the Bane line, plus Bane of Havoc) before the curse check below.
-                switch (Id)
+                if (sRuleset.SpellData().ClassicSpellData())
                 {
-                    case 980: case 1014: case 6217: case 11711: case 11712: case 11713: // Bane of Agony, ranks 1-6
-                    case 603:                                                         // Bane of Doom
-                    case 1225228:                                                     // Bane of Havoc (Forever)
-                    case 80240:                                                       // Bane of Havoc (Cataclysm)
-                        return SPELL_SPECIFIC_BANE;
-                    default:
-                        break;
+                    switch (Id)
+                    {
+                        case 980: case 1014: case 6217: case 11711: case 11712: case 11713: // Bane of Agony, ranks 1-6
+                        case 603:                                                         // Bane of Doom
+                        case 1225228:                                                     // Bane of Havoc (Forever)
+                        case 80240:                                                       // Bane of Havoc (Cataclysm)
+                            return SPELL_SPECIFIC_BANE;
+                        default:
+                            break;
+                    }
                 }
+                // Warlock (Bane of Doom | Bane of Agony | Bane of Havoc)
+                else if (Id == 603 || Id ==  980 || Id == 80240)
+                    return SPELL_SPECIFIC_BANE;
 
                 // only warlock curses have this
                 if (Dispel == DISPEL_CURSE)
@@ -3145,17 +3176,20 @@ void SpellInfo::_LoadSpellSpecific()
                 // Classic 1.60 (70532 SpellClassOptions): Monkey 0x80000 and Hawk 0x100000 in word 0, Viper 0x40000 in word 1;
                 // Aspect of the Wild and Aspect of the Falcon have no family flags. No other hunter spell uses these flags.
                 // Without this every one of them stacked with any other aspect, as in vanilla they never did.
-                if (SpellFamilyFlags & flag128(0x00180000, 0x00040000, 0x00000000, 0x00000000))
-                    return SPELL_SPECIFIC_ASPECT;
-
-                switch (Id)
+                if (sRuleset.SpellData().ClassicSpellData())
                 {
-                    case 20043:  // Aspect of the Wild, rank 1
-                    case 20190:  // Aspect of the Wild, rank 2
-                    case 469145: // Aspect of the Falcon
+                    if (SpellFamilyFlags & flag128(0x00180000, 0x00040000, 0x00000000, 0x00000000))
                         return SPELL_SPECIFIC_ASPECT;
-                    default:
-                        break;
+
+                    switch (Id)
+                    {
+                        case 20043:  // Aspect of the Wild, rank 1
+                        case 20190:  // Aspect of the Wild, rank 2
+                        case 469145: // Aspect of the Falcon
+                            return SPELL_SPECIFIC_ASPECT;
+                        default:
+                            break;
+                    }
                 }
 
                 break;
@@ -3170,12 +3204,12 @@ void SpellInfo::_LoadSpellSpecific()
                 // Greater Blessings and Protection, Freedom, Salvation and Sacrifice included, and every judgement debuff is one
                 // per paladin on a target. Without this one paladin kept Might, Wisdom and Kings (or Light, Wisdom and the
                 // Crusader judgements) on the same target at once.
-                if ((SpellFamilyFlags[0] & 0x10000100) && HasEffect(SPELL_EFFECT_APPLY_AURA))
+                if (sRuleset.SpellData().ClassicSpellData() && (SpellFamilyFlags[0] & 0x10000100) && HasEffect(SPELL_EFFECT_APPLY_AURA))
                     return SPELL_SPECIFIC_BLESSING;
 
                 // Judgement debuffs are the auras put on the enemy; the caster's own proc auras (25752, 25757, 25942) share the
                 // bits. Going by the target keeps this independent of the positivity pass and of the aura's base points.
-                if (SpellFamilyFlags[0] & 0x20180000)
+                if (sRuleset.SpellData().ClassicSpellData() && (SpellFamilyFlags[0] & 0x20180000))
                     for (SpellEffectInfo const& effect : GetEffects())
                         if (effect.IsEffect(SPELL_EFFECT_APPLY_AURA) && effect.TargetA.GetTarget() == TARGET_UNIT_TARGET_ENEMY)
                             return SPELL_SPECIFIC_JUDGEMENT;
@@ -3185,7 +3219,7 @@ void SpellInfo::_LoadSpellSpecific()
 
                 // Native Classic aura ranks have different family flags from
                 // retail; use the existing per-caster aura exclusivity rule.
-                if (HasAttribute(SPELL_ATTR15_UNK13)
+                if (sRuleset.SpellData().ClassicSpellData() && HasAttribute(SPELL_ATTR15_UNK13)
                     && (HasEffect(SPELL_EFFECT_APPLY_AREA_AURA_PARTY)
                         || HasEffect(SPELL_EFFECT_APPLY_AREA_AURA_RAID)))
                 {
@@ -3205,7 +3239,7 @@ void SpellInfo::_LoadSpellSpecific()
                     }
                 }
 
-                // Retail aura identifiers retain their existing behavior.
+                // only paladin auras have this (for paladin class family); the retail aura ids keep their existing behaviour
                 switch (Id)
                 {
                     case 465:    // Devotion Aura
@@ -3273,73 +3307,76 @@ void SpellInfo::_LoadSpellDiminishInfo()
         if (HasAura(SPELL_AURA_MOD_TAUNT))
             return DIMINISHING_TAUNT;
 
-        // Classic 1.60 (vanilla, VMaNGOS SpellEntry::GetDiminishingReturnsGroup): a few explicit spells, everything else by mechanic
-        switch (Id)
+        if (sRuleset.SpellData().ClassicDiminishing())
         {
-            case 408: case 8643:                                        // Kidney Shot
-                return DIMINISHING_KIDNEY_SHOT;
-            case 2094:                                                  // Blind
-                return DIMINISHING_NONE;
-            case 3355: case 14308: case 14309:                          // Freezing Trap Effect
-                return DIMINISHING_FREEZE;
-            case 5782: case 6213: case 6215:                            // Fear
-            case 5484: case 17928:                                      // Howl of Terror
-            case 6358:                                                  // Seduction
-                return DIMINISHING_WARLOCK_FEAR;
-            case 1715: case 7372: case 7373:                            // Hamstring: duration limit only
-                return DIMINISHING_LIMITONLY;
-            case 8056: case 8058: case 10472: case 10473:               // Frost Shock: counts as a root
-                return DIMINISHING_ROOT;
-            case 7922:                                                  // Charge Stun
-            case 20253: case 20614: case 20615:                         // Intercept Stun
-                return DIMINISHING_STUN;
-            case 12355:                                                 // Impact
-            case 18093:                                                 // Pyroclasm
-            case 5530:                                                  // Mace Stun Effect
-            case 12798:                                                 // Revenge Stun
-            case 19410:                                                 // Improved Concussive Shot
-            case 15269:                                                 // Blackout
-            case 16922:                                                 // Starfire Stun
-            case 15283:                                                 // Stunning Blow (weapon proc)
-            case 56:                                                    // Stun (weapon proc)
-                return DIMINISHING_TRIGGER_STUN;
-            case 12494:                                                 // Frostbite
-            case 23694:                                                 // Improved Hamstring
-            case 19229:                                                 // Improved Wing Clip
-            case 19185:                                                 // Entrapment
-            case 19306: case 20909: case 20910:                         // Counterattack (WoW Forever launch notes 2026-11-03: proc roots diminish)
-                return DIMINISHING_TRIGGER_ROOT;
-            default:
-                break;
-        }
+            // Classic 1.60 (vanilla, VMaNGOS SpellEntry::GetDiminishingReturnsGroup): a few explicit spells, everything else by mechanic
+            switch (Id)
+            {
+                case 408: case 8643:                                        // Kidney Shot
+                    return DIMINISHING_KIDNEY_SHOT;
+                case 2094:                                                  // Blind
+                    return DIMINISHING_NONE;
+                case 3355: case 14308: case 14309:                          // Freezing Trap Effect
+                    return DIMINISHING_FREEZE;
+                case 5782: case 6213: case 6215:                            // Fear
+                case 5484: case 17928:                                      // Howl of Terror
+                case 6358:                                                  // Seduction
+                    return DIMINISHING_WARLOCK_FEAR;
+                case 1715: case 7372: case 7373:                            // Hamstring: duration limit only
+                    return DIMINISHING_LIMITONLY;
+                case 8056: case 8058: case 10472: case 10473:               // Frost Shock: counts as a root
+                    return DIMINISHING_ROOT;
+                case 7922:                                                  // Charge Stun
+                case 20253: case 20614: case 20615:                         // Intercept Stun
+                    return DIMINISHING_STUN;
+                case 12355:                                                 // Impact
+                case 18093:                                                 // Pyroclasm
+                case 5530:                                                  // Mace Stun Effect
+                case 12798:                                                 // Revenge Stun
+                case 19410:                                                 // Improved Concussive Shot
+                case 15269:                                                 // Blackout
+                case 16922:                                                 // Starfire Stun
+                case 15283:                                                 // Stunning Blow (weapon proc)
+                case 56:                                                    // Stun (weapon proc)
+                    return DIMINISHING_TRIGGER_STUN;
+                case 12494:                                                 // Frostbite
+                case 23694:                                                 // Improved Hamstring
+                case 19229:                                                 // Improved Wing Clip
+                case 19185:                                                 // Entrapment
+                case 19306: case 20909: case 20910:                         // Counterattack (WoW Forever launch notes 2026-11-03: proc roots diminish)
+                    return DIMINISHING_TRIGGER_ROOT;
+                default:
+                    break;
+            }
 
-        uint64 const mechanics = GetAllEffectsMechanicMask() | (Mechanic ? (UI64LIT(1) << Mechanic) : UI64LIT(0));
-        auto has = [mechanics](Mechanics m) { return (mechanics & (UI64LIT(1) << m)) != 0; };
-        if (has(MECHANIC_STUN))
-            return DIMINISHING_STUN;
-        if (has(MECHANIC_SLEEP))
-            return DIMINISHING_SLEEP;
-        if (has(MECHANIC_POLYMORPH))
-            return DIMINISHING_POLYMORPH;
-        if (has(MECHANIC_ROOT))
-            return DIMINISHING_ROOT;
-        if (has(MECHANIC_FEAR))
-            return DIMINISHING_FEAR;
-        if (has(MECHANIC_CHARM))
-            return DIMINISHING_CHARM;
-        if (has(MECHANIC_SILENCE))
-            return DIMINISHING_SILENCE;
-        if (has(MECHANIC_DISARM))
-            return DIMINISHING_DISARM;
-        if (has(MECHANIC_FREEZE))
-            return DIMINISHING_FREEZE;
-        if (has(MECHANIC_KNOCKOUT) || has(MECHANIC_SAPPED))
-            return DIMINISHING_KNOCKOUT;
-        if (has(MECHANIC_BANISH))
-            return DIMINISHING_BANISH;
-        if (has(MECHANIC_HORROR))
-            return DIMINISHING_HORROR;
-        return DIMINISHING_NONE;
+            uint64 const mechanics = GetAllEffectsMechanicMask() | (Mechanic ? (UI64LIT(1) << Mechanic) : UI64LIT(0));
+            auto has = [mechanics](Mechanics m) { return (mechanics & (UI64LIT(1) << m)) != 0; };
+            if (has(MECHANIC_STUN))
+                return DIMINISHING_STUN;
+            if (has(MECHANIC_SLEEP))
+                return DIMINISHING_SLEEP;
+            if (has(MECHANIC_POLYMORPH))
+                return DIMINISHING_POLYMORPH;
+            if (has(MECHANIC_ROOT))
+                return DIMINISHING_ROOT;
+            if (has(MECHANIC_FEAR))
+                return DIMINISHING_FEAR;
+            if (has(MECHANIC_CHARM))
+                return DIMINISHING_CHARM;
+            if (has(MECHANIC_SILENCE))
+                return DIMINISHING_SILENCE;
+            if (has(MECHANIC_DISARM))
+                return DIMINISHING_DISARM;
+            if (has(MECHANIC_FREEZE))
+                return DIMINISHING_FREEZE;
+            if (has(MECHANIC_KNOCKOUT) || has(MECHANIC_SAPPED))
+                return DIMINISHING_KNOCKOUT;
+            if (has(MECHANIC_BANISH))
+                return DIMINISHING_BANISH;
+            if (has(MECHANIC_HORROR))
+                return DIMINISHING_HORROR;
+            return DIMINISHING_NONE;
+        }
 
         // retail TrinityCore groups (not used in Classic)
         switch (Id)
@@ -3743,7 +3780,7 @@ void SpellInfo::_LoadSpellDiminishInfo()
     auto diminishingLimitDurationCompute = [this]() -> int32
     {
         // Classic 1.60 (vanilla, VMaNGOS): no PvP duration cap, only the diminishing steps
-        if (Id)
+        if (sRuleset.SpellData().ClassicDiminishing() && Id)
             return 0;
 
         // Explicit diminishing duration
@@ -4159,6 +4196,15 @@ void SpellInfo::ApplyAllSpellImmunitiesTo(Unit* target, SpellEffectInfo const& s
         target->ApplySpellImmune(Id, IMMUNITY_OTHER, otherImmuneMask, apply);
 }
 
+// SpellMechanicsRules::DispelImmunityMatchesDispelMask (upstream: the aura's dispel type must equal the immunity value)
+static bool MatchesDispelImmunity(SpellInfo const* auraSpellInfo, uint32 dispelImmunity)
+{
+    if (sRuleset.SpellMechanics().DispelImmunityMatchesDispelMask())
+        return (auraSpellInfo->GetDispelMask() & dispelImmunity) != 0;
+
+    return auraSpellInfo->Dispel == dispelImmunity;
+}
+
 bool SpellInfo::CanSpellProvideImmunityAgainstAura(SpellInfo const* auraSpellInfo) const
 {
     if (!auraSpellInfo)
@@ -4183,7 +4229,7 @@ bool SpellInfo::CanSpellProvideImmunityAgainstAura(SpellInfo const* auraSpellInf
                 return true;
 
         if (uint32 dispelImmunity = immuneInfo->DispelImmuneMask)
-            if ((auraSpellInfo->GetDispelMask() & dispelImmunity) != 0)
+            if (MatchesDispelImmunity(auraSpellInfo, dispelImmunity))
                 return true;
 
         bool immuneToAllEffects = true;
@@ -4243,7 +4289,7 @@ bool SpellInfo::CanSpellEffectProvideImmunityAgainstAuraEffect(SpellEffectInfo c
     }
 
     if (uint32 dispelImmunity = immuneInfo->DispelImmuneMask)
-        if ((auraSpellInfo->GetDispelMask() & dispelImmunity) != 0)
+        if (MatchesDispelImmunity(auraSpellInfo, dispelImmunity))
             return true;
 
     if (immuneInfo->AuraTypeImmune.find(auraEffectInfo.ApplyAuraName) != immuneInfo->AuraTypeImmune.end())
@@ -4364,7 +4410,7 @@ uint32 SpellInfo::CalcCastTime(Spell* spell /*= nullptr*/) const
         spell->GetCaster()->ModSpellCastTime(this, castTime, spell);
 
     // Classic 1.60: ranged-slot spells with a cast time keep the extra half second the fork had (upstream removed it in 8b54039f30)
-    if (ClassicOpcodes::IsClassicClient())
+    if (sRuleset.SpellData().AddsRangedSlotCastTime())
         if (HasAttribute(SPELL_ATTR0_USES_RANGED_SLOT) && !IsAutoRepeatRangedSpell() && !HasAttribute(SPELL_ATTR9_COOLDOWN_IGNORES_RANGED_WEAPON))
             castTime += 500;
 
@@ -4404,7 +4450,7 @@ Optional<SpellPowerCost> SpellInfo::CalcPowerCost(SpellPowerEntry const* power, 
         return {};
 
     // Classic 1.60 Legacy perk The Quick and the Dead 1225500: helpful spells and abilities cost no resources after being resurrected
-    if (Player const* player = unitCaster->ToPlayer(); player && IsPositive() && player->HasClassicFreeHelpfulSpells())
+    if (Player const* player = unitCaster->ToPlayer(); player && sRuleset.SpellData().ClassicSpellData() && IsPositive() && player->HasClassicFreeHelpfulSpells())
         return {};
 
     // Spell drain all exist power on cast (Only paladin lay of Hands)
@@ -5230,9 +5276,17 @@ bool _isPositiveEffectImpl(SpellInfo const* spellInfo, SpellEffectInfo const& ef
                 if (bp < 0 || bpScalePerLevel < 0) //TODO: What if both are 0? Should it be a buff or debuff?
                     return false;
                 break;
+            case SPELL_AURA_MOD_MELEE_SLOW_NO_STACK:    // Classic 1.60 (was MOD_MELEE_HASTE_2): checked by target and bp, as before the merge
+                if (sRuleset.SpellData().ClassicSpellData())
+                {
+                    if (!_isPositiveTarget(effect) || bp < 0)
+                        return false;
+                }
+                else if (bp < 0 || bpScalePerLevel < 0)
+                    return false;
+                break;
             case SPELL_AURA_MOD_ATTACKSPEED:            // some buffs have negative bp, check both target and bp
             case SPELL_AURA_MOD_MELEE_HASTE:
-            case SPELL_AURA_MOD_MELEE_SLOW_NO_STACK:    // Classic 1.60 (was MOD_MELEE_HASTE_2): checked by target and bp, as before the merge
             case SPELL_AURA_MOD_MELEE_HASTE_NO_REGEN:   // Classic 1.60 Thunder Clap: -20% attack speed on enemies
             case SPELL_AURA_MOD_DAMAGE_DONE:
             case SPELL_AURA_MOD_RESISTANCE:
@@ -5376,8 +5430,11 @@ bool _isPositiveEffectImpl(SpellInfo const* spellInfo, SpellEffectInfo const& ef
                     case SpellModOp::Period:
                     case SpellModOp::PowerCostOnMiss:
                     case SpellModOp::StartCooldown:
-                    case SpellModOp::ProcCooldown:          // Classic 1.60 Moonkin Form (24858): -50% proc cooldown
                         if (bp > 0)
+                            return false;
+                        break;
+                    case SpellModOp::ProcCooldown:          // Classic 1.60 Moonkin Form (24858): -50% proc cooldown
+                        if (sRuleset.SpellData().ClassicSpellData() ? bp > 0 : bp < 0) // retail: the default rule below
                             return false;
                         break;
                     case SpellModOp::Cooldown:

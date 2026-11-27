@@ -21,6 +21,7 @@
 #include "BattlegroundScore.h"
 #include "BattlegroundScript.h"
 #include "ChatTextBuilder.h"
+#include "ClassicOpcodes.h"
 #include "Config.h"
 #include "Creature.h"
 #include "CreatureTextMgr.h"
@@ -44,7 +45,9 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "ReputationMgr.h"
+#include "Ruleset.h"
 #include "SpellAuras.h"
 #include "StringFormat.h"
 #include "TemporarySummon.h"
@@ -778,23 +781,13 @@ void Battleground::EndBattleground(Team winner)
 
     // Classic 1.60: vanilla marks of honor (VMaNGOS battleground_template, patch 1.12) replace the retail random / holiday
     // battleground completion honor on the classic maps
-    struct ClassicMarkSpells { uint32 MapId; uint32 Win; uint32 Lose; };
-    static constexpr ClassicMarkSpells ClassicMarks[] =
-    {
-        { 30,  24955, 24954 },                              // Alterac Valley Mark of Honor 20560
-        { 489, 24951, 24950 },                              // Warsong Gulch Mark of Honor 20558
-        { 529, 24953, 24952 }                               // Arathi Basin Mark of Honor 20559
-    };
-    ClassicMarkSpells const* classicMarks = nullptr;
-    for (ClassicMarkSpells const& marks : ClassicMarks)
-        if (marks.MapId == GetBgMap()->GetId())
-            classicMarks = &marks;
+    Trinity::Rules::ProgressionRules::BattlegroundMarks const* classicMarks = sRuleset.Progression().GetBattlegroundMarks(GetBgMap()->GetId());
 
     // Classic 1.60: PvP rank. The rank is the renown track of faction 2800 "PvP Rank Points" (renown currency 3473, rank 1 at 750
     // points ... rank 14 at 24750 in all, RenownThresholdCurveID 103650). Battlegrounds are the main source of rank points on the
     // official realm; nothing in the client data pays them (no spell or quest reward), so the server gives them when a battle ends.
     static constexpr uint32 ClassicPvPRankFactionID = 2800;
-    FactionEntry const* classicPvPRankFaction = isBattleground() ? sFactionStore.LookupEntry(ClassicPvPRankFactionID) : nullptr;
+    FactionEntry const* classicPvPRankFaction = isBattleground() && sRuleset.Progression().HasRenownPvPRank() ? sFactionStore.LookupEntry(ClassicPvPRankFactionID) : nullptr;
     int32 const classicRankPointsWin = sConfigMgr->GetIntDefault("Classic.PvPRank.PointsBattlegroundWin", 250);
     int32 const classicRankPointsLoss = sConfigMgr->GetIntDefault("Classic.PvPRank.PointsBattlegroundLoss", 100);
 
@@ -1020,7 +1013,7 @@ void Battleground::RemovePlayerAtLeave(ObjectGuid guid, bool Transport, bool Sen
 
             // close the match state opened at the start on every way out (leave, kick, teleport away, the leave after the scoreboard);
             // the client keeps its PvP match (restricted addon environment) active until told otherwise and the chat box stays broken
-            if (SendPacket && player->GetSession() && !player->GetSession()->IsBot())
+            if (SendPacket && player->GetSession() && !player->GetSession()->IsBot() && ClassicOpcodes::IsClassicClient())
                 player->SendDirectMessage(WorldPackets::Battleground::PVPMatchSetState(WorldPackets::Battleground::PVPMatchState::Inactive).Write());
 
             if (SendPacket && bgQueueTypeId)
@@ -1147,7 +1140,8 @@ void Battleground::AddPlayer(Player* player, BattlegroundQueueTypeId queueId)
     if (!isInBattleground)
     {
         UpdatePlayersCountByTeam(team, false);                  // +1 player
-        RaiseInvitedCountTo(team, GetPlayersCountByTeam(team));
+        if (sRuleset.Progression().BattlegroundCountsPlayersInsideAsInvited())
+            RaiseInvitedCountTo(team, GetPlayersCountByTeam(team));
         PlayerScores[player->GetGUID()] = new BattlegroundScore(player->GetGUID(), player->GetBGTeam(), _pvpStatIds);
     }
 
@@ -1340,7 +1334,8 @@ uint32 Battleground::GetFreeSlotsForTeam(Team team) const
     if (GetStatus() == STATUS_WAIT_JOIN && sWorld->getIntConfig(CONFIG_BATTLEGROUND_INVITATION_TYPE) == BG_QUEUE_INVITATION_TYPE_NO_BALANCE)
         // players already inside count too: the invited counter only holds the pending invitations (WSG 2026-10-11: 12 Alliance inside a
         // 10-a-side match, because 4 invited left 6 'free')
-        return PhysicalRoom(std::max(GetInvitedCount(team), GetPlayersCountByTeam(team)), GetMaxPlayersPerTeam());
+        return PhysicalRoom(sRuleset.Progression().BattlegroundCountsPlayersInsideAsInvited()
+            ? std::max(GetInvitedCount(team), GetPlayersCountByTeam(team)) : GetInvitedCount(team), GetMaxPlayersPerTeam());
 
     // if BG is already started or CONFIG_BATTLEGROUND_INVITATION_TYPE != BG_QUEUE_INVITATION_TYPE_NO_BALANCE, do not allow to join too much players of one faction
     uint32 otherTeamInvitedCount;
@@ -1364,18 +1359,21 @@ uint32 Battleground::GetFreeSlotsForTeam(Team team) const
     }
     if (GetStatus() == STATUS_IN_PROGRESS || GetStatus() == STATUS_WAIT_JOIN)
         return BalancedFreeSlots(thisTeamInvitedCount, otherTeamInvitedCount, thisTeamPlayersCount, otherTeamPlayersCount,
-            GetMaxPlayersPerTeam(), GetMinPlayersPerTeam());
+            GetMaxPlayersPerTeam(), GetMinPlayersPerTeam(), sRuleset.Progression().BattlegroundCountsPlayersInsideAsInvited());
     return 0;
 }
 
 uint32 Battleground::BalancedFreeSlots(uint32 thisTeamInvitedCount, uint32 otherTeamInvitedCount, uint32 thisTeamPlayersCount, uint32 otherTeamPlayersCount,
-    uint32 maxPlayersPerTeam, uint32 minPlayersPerTeam)
+    uint32 maxPlayersPerTeam, uint32 minPlayersPerTeam, bool playersInsideCountAsInvited /*= true*/)
 {
     // A player already inside was invited once: the invited counter only counts queue invitations, so a player who arrived another way
     // (the bots' direct ports, a claimed running match) was missing from it. AB 2026-10-11 had 10 Alliance and 4 Horde inside with invited
     // counters of 1 and 0, so only one Horde bot at a time was allowed in. The players inside count as invited.
-    thisTeamInvitedCount  = std::max(thisTeamInvitedCount, thisTeamPlayersCount);
-    otherTeamInvitedCount = std::max(otherTeamInvitedCount, otherTeamPlayersCount);
+    if (playersInsideCountAsInvited)
+    {
+        thisTeamInvitedCount  = std::max(thisTeamInvitedCount, thisTeamPlayersCount);
+        otherTeamInvitedCount = std::max(otherTeamInvitedCount, otherTeamPlayersCount);
+    }
     {
         // difference based on ppl invited (not necessarily entered battle)
         // default: allow 0
@@ -1646,7 +1644,8 @@ void Battleground::RewardXPAtKill(Player* killer, Player* victim)
     // Honor from a battleground kill must not depend on Battleground.GiveXPForKills - that switch only
     // decides whether kills also grant XP (see KillRewarder::_RewardPlayer). Before, the whole reward
     // call was skipped when it was off, so a battleground kill paid no honor and counted no HK.
-    if (killer && victim)
+    // Without battleground kill honor (BattlegroundKillsGiveHonor) the kill only rewards XP, behind the switch.
+    if ((sRuleset.Progression().BattlegroundKillsGiveHonor() || sWorld->getBoolConfig(CONFIG_BG_XP_FOR_KILL)) && killer && victim)
     {
         Player* killers[] = { killer };
         KillRewarder(Trinity::IteratorPair(std::begin(killers), std::end(killers)), victim, true).Reward();

@@ -113,7 +113,7 @@ namespace WorldPackets
                 int64 Cod = 0;
                 std::string Target;
                 // Classic 1.60: length caps from upstream, but no hyperlink rejection: the fork accepted links in mail before the merge
-                // and it is not verified that the Classic client never sends them
+                // and it is not verified that the Classic client never sends them (retail: SendMail::Read rejects them as upstream)
                 String<256> Subject;
                 String<2000> Body;
                 std::vector<MailAttachment> Attachments;

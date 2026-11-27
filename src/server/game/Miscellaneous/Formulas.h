@@ -22,6 +22,8 @@
 #include "GameTables.h"
 #include "Map.h"
 #include "Player.h"
+#include "ProgressionRules.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SharedDefines.h"
 #include "World.h"
@@ -67,18 +69,9 @@ namespace Trinity
 
     namespace XP
     {
-        // Classic 1.60 (vanilla, VMaNGOS Formulas.h): gray at level 5 and below, L - 5 - L / 10 up to 39, then L - 1 - L / 5
-        // (level 60: 47 and below is gray)
         inline uint8 GetGrayLevel(uint8 pl_level)
         {
-            uint8 level;
-
-            if (pl_level <= 5)
-                level = 0;
-            else if (pl_level <= 39)
-                level = pl_level - 5 - pl_level / 10;
-            else
-                level = pl_level - 1 - pl_level / 5;
+            uint8 level = sRuleset.Progression().GrayLevel(pl_level);
 
             sScriptMgr->OnGrayLevelCalculation(level, pl_level);
             return level;
@@ -105,32 +98,7 @@ namespace Trinity
 
         inline uint8 GetZeroDifference(uint8 pl_level)
         {
-            uint8 diff;
-
-            if (pl_level < 8)                               // Classic 1.60 (vanilla): 5 below level 8 (retail: below 4)
-                diff = 5;
-            else if (pl_level < 10)
-                diff = 6;
-            else if (pl_level < 12)
-                diff = 7;
-            else if (pl_level < 16)
-                diff = 8;
-            else if (pl_level < 20)
-                diff = 9;
-            else if (pl_level < 30)
-                diff = 11;
-            else if (pl_level < 40)
-                diff = 12;
-            else if (pl_level < 45)
-                diff = 13;
-            else if (pl_level < 50)
-                diff = 14;
-            else if (pl_level < 55)
-                diff = 15;
-            else if (pl_level < 60)
-                diff = 16;
-            else
-                diff = 17;
+            uint8 diff = sRuleset.Progression().ZeroDifference(pl_level);
 
             sScriptMgr->OnZeroDifferenceCalculation(diff, pl_level);
             return diff;
@@ -138,33 +106,7 @@ namespace Trinity
 
         inline uint32 BaseGain(uint8 pl_level, uint8 mob_level)
         {
-            uint32 baseGain;
-
-            // Classic 1.60 (vanilla, VMaNGOS Formulas.h): mobs of the player's level or higher give the player's base (5 * level + 45)
-            // * (1 + 0.05 * diff, at most 4); lower mobs give (ZD + mob - player) / ZD of the player's base.
-            // Classic.ForeverKillXp: lower mobs give it of the LOWER MOB's own base instead. The Azeroth project (Sakhwoow/WoWForever,
-            // GPL-2) reports that 97 of 146 official Forever sniffed kills match this and 57 the vanilla one; the kills are not published.
-            float const playerBase = pl_level * 5.0f + 45.0f;
-            float const lowerMobBase = sWorld->getBoolConfig(CONFIG_CLASSIC_FOREVER_KILL_XP) ? mob_level * 5.0f + 45.0f : playerBase;
-            if (mob_level >= pl_level)
-            {
-                uint8 nLevelDiff = mob_level - pl_level;
-                if (nLevelDiff > 4)
-                    nLevelDiff = 4;
-
-                baseGain = uint32(round(playerBase * (1 + 0.05f * nLevelDiff)));
-            }
-            else
-            {
-                uint8 gray_level = GetGrayLevel(pl_level);
-                if (mob_level > gray_level)
-                {
-                    uint8 ZD = GetZeroDifference(pl_level);
-                    baseGain = uint32(round(lowerMobBase * (ZD + mob_level - pl_level) / float(ZD)));
-                }
-                else
-                    baseGain = 0;
-            }
+            uint32 baseGain = sRuleset.Progression().KillBaseGain(pl_level, mob_level);
 
             if (sWorld->getIntConfig(CONFIG_MIN_CREATURE_SCALED_XP_RATIO) && pl_level != mob_level)
             {
@@ -177,14 +119,10 @@ namespace Trinity
             return baseGain;
         }
 
-        // Classic 1.60 (WoW Forever hotfixes of November 13 and 14 2026): nobody in a party gets kill experience in a 5 player dungeon
-        // while its highest level member is more than 12 levels above the enemy, so a level 60 can't carry low characters through a
-        // dungeon for experience (a level 60 still blocks a level 47 enemy, not a level 48 one). Open world and raids are not affected.
-        inline constexpr uint8 DungeonCarryLevelGap = 12;
-
-        inline constexpr bool BlocksDungeonCarry(uint8 maxPartyLevel, uint8 victimLevel)
+        // nobody in a party gets kill experience in a 5 player dungeon while its highest level member is too far above the enemy
+        inline bool BlocksDungeonCarry(uint8 maxPartyLevel, uint8 victimLevel)
         {
-            return maxPartyLevel > victimLevel + DungeonCarryLevelGap;
+            return sRuleset.Progression().BlocksDungeonCarry(maxPartyLevel, victimLevel);
         }
 
         inline uint32 Gain(Player* player, Unit* u, bool isBattleGround = false)
@@ -200,23 +138,7 @@ namespace Trinity
 
                 if (gain && creature)
                 {
-                    // Classic 1.60: no retail "lower expansion creature" 10% xp rule: every vanilla creature is expansion 0,
-                    // so it cut all kill xp from level 30 on
-
-                    if (creature->IsElite())
-                    {
-                        // Classic 1.60 (vanilla, VMaNGOS): elites give 2.5x in 5 player dungeons, 2x elsewhere (raids included)
-                        if (u->GetMap()->IsNonRaidDungeon())
-                            xpMod *= 2.5f;
-                        else
-                            xpMod *= 2.0f;
-                    }
-
-                    // Classic 1.60: kill experience in 5 player dungeons (Rate.XP.DungeonKill), as a share of the Classic Era value
-                    // this formula gives. Blizzard (Kaivax, November 10 2026): the November 8 hotfix "took dungeon kill XP from 40%
-                    // of the values in Classic Era to 60%", so the default is 0.6
-                    if (u->GetMap()->IsNonRaidDungeon())
-                        xpMod *= sWorld->getRate(RATE_XP_DUNGEON_KILL);
+                    sRuleset.Progression().ApplyCreatureKillXpMods(*player, *creature, gain, xpMod);
 
                     xpMod *= creature->GetCreatureTemplate()->ModExperience;
                 }

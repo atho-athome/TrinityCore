@@ -17,6 +17,7 @@
 
 #include "GameUtilitiesService.h"
 #include "BattlenetRpcErrorCodes.h"
+#include "ClientBuildInfo.h"
 #include "DatabaseEnv.h"
 #include "Hash.h"
 #include "Log.h"
@@ -120,6 +121,8 @@ uint32 GameUtilities::HandleClientRequest(Session* session,
         case Trinity::HashFnv1a<>::GetHash("Command_FetchBleepProxiesRequest_v1"sv):
             return GetBleepProxies(session, params, responseValues);
         case Trinity::HashFnv1a<>::GetHash("Command_SuperDistrictListRequest_v1"sv):
+            if (!ClientBuild::IsClassicBuild(session->GetBuild()))
+                break;  // Classic only: a retail client gets upstream's answer to an unknown command
             return GetSuperDistrictList(session, params, responseValues);
         default:
             break;
@@ -139,7 +142,7 @@ uint32 GameUtilities::HandleGetAllValuesForAttribute(Session const* session, std
     switch (Trinity::HashFnv1a<>::GetHash(command))
     {
         case Trinity::HashFnv1a<>::GetHash("Command_RealmListRequest_v1"sv):
-            for (std::string& subRegion : sRealmList->GetSubRegions())
+            for (std::string& subRegion : sRealmList->GetSubRegions(session->GetBuild()))
                 responseValues.emplace_back(std::move(subRegion));
             return ERROR_OK;
         default:
@@ -158,6 +161,33 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
     if (!subRegion || !std::holds_alternative<std::string>(*subRegion))
         return ERROR_UTIL_SERVER_UNKNOWN_REALM;
 
+    // retail client: upstream
+    if (!ClientBuild::IsClassicBuild(session->GetBuild()))
+    {
+        if (LastPlayedCharacterInfo const* lastPlayerChar = session->GetLastPlayedCharacter(std::get<std::string>(*subRegion)))
+        {
+            std::string realmEntryJson = sRealmList->GetRealmEntryJSON(lastPlayerChar->RealmId, session->GetBuild(), session->GetGameAccountInfo()->SecurityLevel);
+            if (realmEntryJson.empty())
+                return ERROR_UTIL_SERVER_FAILED_TO_SERIALIZE_RESPONSE;
+
+            std::vector<uint8> guidData(sizeof(lastPlayerChar->CharacterGUID));
+            std::memcpy(guidData.data(), &lastPlayerChar->CharacterGUID, sizeof(lastPlayerChar->CharacterGUID));
+
+            ::JSON::RealmList::UtilityInfo utilityInfo;
+            utilityInfo.set_realmpermissions(0x200);
+
+            std::vector<uint8> utilityInfoJson = CompressJson("JSONUtilityInfo:" + ::JSON::Serialize(utilityInfo));
+
+            responseValues.emplace_back("Param_RealmEntry"sv, CompressJson("JamJSONRealmEntry:" + realmEntryJson));
+            responseValues.emplace_back("Param_CharacterName"sv, lastPlayerChar->CharacterName);
+            responseValues.emplace_back("Param_CharacterGUID"sv, std::move(guidData));
+            responseValues.emplace_back("Param_LastPlayedTime"sv, int64(lastPlayerChar->LastPlayedTime));
+            responseValues.emplace_back("Param_UtilityInfo"sv, std::move(utilityInfoJson));
+        }
+
+        return ERROR_OK;
+    }
+
     // Classic (1.60+): with a ruleset picked (Param_ContentSetIDFilter = its season) the answer must be that ruleset's realm, and the last
     // character played there. The client always asks for the super realm sub-region (70-1-70), so look the character up by that realm.
     LastPlayedCharacterInfo const* lastPlayerChar = session->GetLastPlayedCharacter(std::get<std::string>(*subRegion));
@@ -173,7 +203,7 @@ uint32 GameUtilities::GetLastCharPlayed(Session const* session,
 
         if (filterContentSet >= 0)
             if (Optional<Battlenet::RealmHandle> rulesetRealm = sRealmList->GetRealmIdForContentSet(uint32(filterContentSet)))
-                lastPlayerChar = session->GetLastPlayedCharacter(rulesetRealm->GetSubRegionAddress());
+                lastPlayerChar = session->GetLastPlayedCharacter(rulesetRealm->GetSubRegionAddress(true));
     }
 
     // GetRealmEntryJSON is empty for an offline realm (or a build / security level mismatch). Do not answer with the last played realm then:

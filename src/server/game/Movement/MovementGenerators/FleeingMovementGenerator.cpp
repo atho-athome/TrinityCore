@@ -19,10 +19,12 @@
 #include "ClassicFleeAngle.h"
 #include "Creature.h"
 #include "CreatureAI.h"
+#include "CreatureRules.h"
 #include "MoveSpline.h"
 #include "MoveSplineInit.h"
 #include "ObjectAccessor.h"
 #include "PathGenerator.h"
+#include "Ruleset.h"
 
 #define MIN_QUIET_DISTANCE ClassicFleeAngle::MinQuietDistance
 #define MAX_QUIET_DISTANCE ClassicFleeAngle::MaxQuietDistance
@@ -179,18 +181,41 @@ void FleeingMovementGenerator::GetPoint(Unit* owner, Position& position) const
         casterAngle = frand(0.0f, 2.0f * float(M_PI));
     }
 
-    float distance;
-    if (casterDistance < MIN_QUIET_DISTANCE)
-        distance = frand(0.4f, 1.3f) * (MIN_QUIET_DISTANCE - casterDistance);
-    else if (casterDistance > MAX_QUIET_DISTANCE)
-        distance = frand(0.4f, 1.0f) * (MAX_QUIET_DISTANCE - MIN_QUIET_DISTANCE);
-    else // we are inside quiet range
-        distance = frand(0.6f, 1.2f) * (MAX_QUIET_DISTANCE - MIN_QUIET_DISTANCE);
+    if (sRuleset.Creatures().FleeStepsInWorldAngle())
+    {
+        float distance;
+        if (casterDistance < MIN_QUIET_DISTANCE)
+            distance = frand(0.4f, 1.3f) * (MIN_QUIET_DISTANCE - casterDistance);
+        else if (casterDistance > MAX_QUIET_DISTANCE)
+            distance = frand(0.4f, 1.0f) * (MAX_QUIET_DISTANCE - MIN_QUIET_DISTANCE);
+        else // we are inside quiet range
+            distance = frand(0.6f, 1.2f) * (MAX_QUIET_DISTANCE - MIN_QUIET_DISTANCE);
 
-    // Classic 1.60: casterAngle is a world angle (attacker -> unit); the step is chosen in world terms (away when near, back toward
-    // the attacker when far) and handed over relative to the unit's facing, which is what MovePositionToFirstCollision expects.
-    float const worldAngle = ClassicFleeAngle::StepWorldAngle(casterDistance, casterAngle, frand(-1.0f, 1.0f), frand(0.0f, 2.0f * float(M_PI)));
-    owner->MovePositionToFirstCollision(position, distance, ClassicFleeAngle::ToFacingRelative(worldAngle, owner->GetOrientation()));
+        // Classic 1.60: casterAngle is a world angle (attacker -> unit); the step is chosen in world terms (away when near, back toward
+        // the attacker when far) and handed over relative to the unit's facing, which is what MovePositionToFirstCollision expects.
+        float const worldAngle = ClassicFleeAngle::StepWorldAngle(casterDistance, casterAngle, frand(-1.0f, 1.0f), frand(0.0f, 2.0f * float(M_PI)));
+        owner->MovePositionToFirstCollision(position, distance, ClassicFleeAngle::ToFacingRelative(worldAngle, owner->GetOrientation()));
+        return;
+    }
+
+    float distance, angle;
+    if (casterDistance < MIN_QUIET_DISTANCE)
+    {
+        distance = frand(0.4f, 1.3f) * (MIN_QUIET_DISTANCE - casterDistance);
+        angle = casterAngle + frand(-float(M_PI) / 8.0f, float(M_PI) / 8.0f);
+    }
+    else if (casterDistance > MAX_QUIET_DISTANCE)
+    {
+        distance = frand(0.4f, 1.0f) * (MAX_QUIET_DISTANCE - MIN_QUIET_DISTANCE);
+        angle = -casterAngle + frand(-float(M_PI) / 4.0f, float(M_PI) / 4.0f);
+    }
+    else // we are inside quiet range
+    {
+        distance = frand(0.6f, 1.2f) * (MAX_QUIET_DISTANCE - MIN_QUIET_DISTANCE);
+        angle = frand(0.0f, 2.0f * float(M_PI));
+    }
+
+    owner->MovePositionToFirstCollision(position, distance, angle);
 }
 
 //---- TimedFleeingMovementGenerator

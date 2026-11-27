@@ -22,12 +22,16 @@
 
 namespace PetScaling
 {
-    inline float FamilyScale(CreatureFamilyEntry const& family, uint8 level)
+    /// overWholeRange false: upstream's formula, the level past MinScaleLevel divided by MaxScaleLevel instead of the level range
+    inline float FamilyScale(CreatureFamilyEntry const& family, uint8 level, bool overWholeRange = true)
     {
         if (level >= family.MaxScaleLevel)
             return family.MaxScale;
         if (level <= family.MinScaleLevel)
             return family.MinScale;
+
+        if (!overWholeRange)
+            return family.MinScale + float(level - family.MinScaleLevel) / family.MaxScaleLevel * (family.MaxScale - family.MinScale);
 
         return family.MinScale + float(level - family.MinScaleLevel) / (family.MaxScaleLevel - family.MinScaleLevel) * (family.MaxScale - family.MinScale);
     }

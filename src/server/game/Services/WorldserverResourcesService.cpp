@@ -17,6 +17,7 @@
 
 #include "WorldserverResourcesService.h"
 #include "BattlenetRpcErrorCodes.h"
+#include "ClassicOpcodes.h"
 #include "Log.h"
 
 Battlenet::Services::ResourcesService::ResourcesService(WorldSession* session) : BaseService(session)
@@ -28,8 +29,12 @@ Battlenet::Services::ResourcesService::ResourcesService(WorldSession* session) :
 // because it downloads the file from Blizzard's depot. So only the handle the official beta returns (sniff 1.60.1.70291, 2026-10-09)
 // is sent, for the request it answers; anything else stays unanswered as before.
 uint32 Battlenet::Services::ResourcesService::HandleGetContentHandle(resources::v1::ContentHandleRequest const* request, ContentHandle* response,
-    std::function<void(ServiceBase*, uint32, ::google::protobuf::Message const*)>& /*continuation*/)
+    std::function<void(ServiceBase*, uint32, ::google::protobuf::Message const*)>& continuation)
 {
+    // retail client: unimplemented, as upstream
+    if (!ClassicOpcodes::IsClassicClient())
+        return BaseService::HandleGetContentHandle(request, response, continuation);
+
     TC_LOG_DEBUG("session.rpc", "{} ResourcesService.GetContentHandle({})", GetCallerInfo(), request->ShortDebugString());
 
     static uint8 const OfficialHash[32] =
