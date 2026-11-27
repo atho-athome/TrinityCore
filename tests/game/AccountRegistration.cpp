@@ -115,5 +115,5 @@ TEST_CASE("Client variant by major version", "[ClientBuild]")
     STATIC_REQUIRE(ClientBuild::IsClassicVersion(1));
     STATIC_REQUIRE(!ClientBuild::IsClassicVersion(11));
     STATIC_REQUIRE(!ClientBuild::IsClassicVersion(12));
-    REQUIRE(!ClientBuild::IsClassicBuild(0));   // no build_info row: retail (upstream) behaviour
+    REQUIRE(ClientBuild::IsClassicBuild(0));    // no build_info row: the old Classic-only behaviour
 }

@@ -200,7 +200,8 @@ Info const* GetBuildInfo(uint32 build)
 bool IsClassicBuild(uint32 build)
 {
     Info const* buildInfo = GetBuildInfo(build);
-    return buildInfo && IsClassicVersion(buildInfo->MajorVersion);
+    // a build without a build_info row keeps the old (Classic-only) behaviour
+    return !buildInfo || IsClassicVersion(buildInfo->MajorVersion);
 }
 
 uint32 GetMinorMajorBugfixVersionForBuild(uint32 build)

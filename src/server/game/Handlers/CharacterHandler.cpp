@@ -803,6 +803,10 @@ bool WorldSession::MeetsChrCustomizationReq(ChrCustomizationReqEntry const* req,
 // client shows. A choice the race, class or anything else rules out is left for the appearance check to refuse.
 uint32 WorldSession::NormalizeDependentChoices(Races race, Classes playerClass, UF::ChrCustomizationChoice* customizations, std::size_t count) const
 {
+    // retail checks the choices as sent, like upstream
+    if (!ClassicOpcodes::IsClassicClient())
+        return 0;
+
     Trinity::IteratorPair<UF::ChrCustomizationChoice const*> const selected(customizations, customizations + count);
     auto meetsReq = [&](uint32 reqId, bool checkDependentChoices)
     {

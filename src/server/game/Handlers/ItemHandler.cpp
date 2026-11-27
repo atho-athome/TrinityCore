@@ -1617,7 +1617,8 @@ void WorldSession::HandleSortAccountBankBags(WorldPackets::Item::SortAccountBank
 void WorldSession::HandleSortBags(WorldPackets::Item::SortBags& /*sortBags*/)
 {
     // the client only asks for the clean up, the slots are moved on the server and the client follows the item updates
-    if (_player->IsAlive())
+    // (Classic only: retail keeps upstream's placeholder that only finishes the clean up)
+    if (ClassicOpcodes::IsClassicClient() && _player->IsAlive())
     {
         BagSorter sorter(_player);
         sorter.Sort();
