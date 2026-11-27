@@ -777,6 +777,18 @@ WorldPacket const* GuildBankQueryResults::Write()
     return &_worldPacket;
 }
 
+namespace
+{
+// player inventory position of the guild bank packets: no ContainerSlot means the backpack/equipment (INVENTORY_SLOT_BAG_0)
+void PlayerSlotFromClient(Optional<uint8>& containerSlot, uint8& containerItemSlot)
+{
+    if (containerSlot)
+        WorldPackets::Item::InventoryPosFromClient(*containerSlot, containerItemSlot);
+    else
+        containerItemSlot = WorldPackets::Item::InventorySlotFromClient(containerItemSlot);
+}
+}
+
 void AutoGuildBankItem::Read()
 {
     _worldPacket >> Banker;
@@ -787,6 +799,8 @@ void AutoGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void StoreGuildBankItem::Read()
@@ -799,6 +813,8 @@ void StoreGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SwapItemWithGuildBankItem::Read()
@@ -811,6 +827,8 @@ void SwapItemWithGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SwapGuildBankItemWithGuildBankItem::Read()
@@ -842,6 +860,8 @@ void MergeItemWithGuildBankItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SplitItemToGuildBank::Read()
@@ -855,6 +875,8 @@ void SplitItemToGuildBank::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void MergeGuildBankItemWithItem::Read()
@@ -868,6 +890,8 @@ void MergeGuildBankItemWithItem::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void SplitGuildBankItemToInventory::Read()
@@ -881,6 +905,8 @@ void SplitGuildBankItemToInventory::Read()
 
     if (ContainerSlot)
         _worldPacket >> *ContainerSlot;
+
+    PlayerSlotFromClient(ContainerSlot, ContainerItemSlot);
 }
 
 void AutoStoreGuildBankItem::Read()

@@ -114,6 +114,7 @@ void UseEquipmentSet::Read()
         _worldPacket >> Items[i].Item;
         _worldPacket >> Items[i].ContainerSlot;
         _worldPacket >> Items[i].Slot;
+        WorldPackets::Item::InventoryPosFromClient(Items[i].ContainerSlot, Items[i].Slot);
     }
 
     _worldPacket >> GUID;

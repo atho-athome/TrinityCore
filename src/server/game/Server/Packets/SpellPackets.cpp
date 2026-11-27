@@ -322,6 +322,7 @@ void UseItem::Read()
     _worldPacket >> Slot;
     _worldPacket >> CastItem;
     _worldPacket >> Cast;
+    WorldPackets::Item::InventoryPosFromClient(PackSlot, Slot);
 }
 
 WorldPacket const* SpellPrepare::Write()
@@ -896,6 +897,7 @@ void OpenItem::Read()
 {
     _worldPacket >> Slot;
     _worldPacket >> PackSlot;
+    WorldPackets::Item::InventoryPosFromClient(PackSlot, Slot);
 }
 
 ByteBuffer& operator<<(ByteBuffer& data, SpellChannelStartInterruptImmunities const& interruptImmunities)

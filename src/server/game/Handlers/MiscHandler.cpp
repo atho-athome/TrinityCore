@@ -24,6 +24,7 @@
 #include "CellImpl.h"
 #include "CharacterPackets.h"
 #include "Chat.h"
+#include "ClassicOpcodes.h"
 #include "CinematicMgr.h"
 #include "ClientConfigPackets.h"
 #include "Common.h"
@@ -851,6 +852,10 @@ void WorldSession::HandleSetActionButtonOpcode(WorldPackets::Spells::SetActionBu
 
     // Classic 1.60.1.70009 has 360 action buttons, the server stores MAX_ACTION_BUTTONS
     if (packet.Index >= MAX_ACTION_BUTTONS)
+        return;
+
+    // retail keeps upstream's 180 buttons; slots above that are never sent back to it
+    if (!ClassicOpcodes::IsClassicClient() && packet.Index >= WorldPackets::Spells::UpdateActionButtons::RetailNumActionButtons)
         return;
 
     if (!packet.Action)

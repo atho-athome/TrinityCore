@@ -879,7 +879,7 @@ TEST_CASE("Protocol packets: retail writes upstream's layout", "[Ruleset][Protoc
         CHECK(classic.size() == 20);
         REQUIRE(retail.size() == 13);
         CHECK(retail[0] == 0x08);
-        CHECK(retail[1] == 0x08);
+        CHECK(retail[1] == 0x10); // 000010 000001 0 + padding
         CHECK(retail[2] == 1);
         CHECK(retail[6] == 2);
         CHECK(retail[10] == 'A');
