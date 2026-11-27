@@ -37,10 +37,12 @@
 #include "Player.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellCastRequest.h"
+#include "SpellDataRules.h"
 #include "SpellMgr.h"
 #include "SpellPackets.h"
 #include "TemporarySummon.h"
@@ -438,7 +440,10 @@ void WorldSession::HandleTotemDestroyed(WorldPackets::Totem::TotemDestroyed& tot
         return;
 
     Creature* totem = ObjectAccessor::GetCreature(*_player, _player->m_SummonSlot[slotId]);
-    if (totem && totem->IsTotem() && (totemDestroyed.TotemGUID.IsEmpty() || totem->GetGUID() == totemDestroyed.TotemGUID))
+    // Classic 1.60: a guardian in a totem slot shows its icon below the portrait as well (the hunter's Summoned Hawks, see
+    // classic_spell_hun_summon_hawk_dive) and is dismissed with a right-click on it (Blizzard hotfix 25 November 2026)
+    bool const dismissable = totem && (totem->IsTotem() || (sRuleset.SpellData().ClassicSpellData() && totem->IsGuardian()));
+    if (dismissable && (totemDestroyed.TotemGUID.IsEmpty() || totem->GetGUID() == totemDestroyed.TotemGUID))
         totem->DespawnOrUnsummon();
 }
 

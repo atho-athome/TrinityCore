@@ -115,7 +115,18 @@ class classic_spell_ground_area_damage : public AuraScript
 
         GuidUnorderedSet targets;
         for (AreaTrigger* areaTrigger : caster->GetAreaTriggers(spellInfo->Id))
+        {
+            // Blizzard hotfix 25 November 2026: "Hurricane now correctly lands its final hit." The area trigger has the duration of the
+            // channel, and the last tick runs when the aura reaches 0. Map::Update updates the area trigger in the cell visit of every
+            // nearby player, so when another player was updated before the caster in that map update, the area trigger expired and left
+            // the world (and its inside units) before the caster's aura ran its last tick, and that tick hit nobody (in groups, the 10th
+            // Hurricane tick, the 8th Blizzard tick). A channel removes its area trigger when the aura ends (HandleRemove), so it is
+            // kept 1 sec past the aura; checked on every tick, but only changed once (SetDuration sends the new duration).
+            if (spellInfo->IsChanneled() && areaTrigger->GetDuration() >= 0 && areaTrigger->GetDuration() < GetDuration() + 500)
+                areaTrigger->SetDuration(GetDuration() + 1000);
+
             targets.insert(areaTrigger->GetInsideUnits().begin(), areaTrigger->GetInsideUnits().end());
+        }
 
         for (ObjectGuid const& guid : targets)
         {

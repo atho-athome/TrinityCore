@@ -92,6 +92,8 @@ enum ClassicWarlockDruidTalentSpells
     SPELL_CWD_ECLIPSE                       = 408248,
     SPELL_CWD_ECLIPSE_BUFF                  = 408255,
     SPELL_CWD_DREAMSTATE                    = 408258,
+    SPELL_CWD_MOON_AND_STARS                = 16821,    // was Improved Moonfire
+    SPELL_CWD_MOONKIN_FORM_DAMAGE           = 9977501,  // serverside: SPELL_AURA_MOD_DAMAGE_PERCENT_DONE arcane + nature 10%
     SPELL_CWD_DREAMSTATE_BUFF               = 408261,
     SPELL_CWD_KING_OF_THE_JUNGLE            = 417046,
     SPELL_CWD_KING_OF_THE_JUNGLE_ENERGIZE   = 417045,
@@ -120,6 +122,7 @@ enum ClassicWarlockDruidTalentMisc
     NPC_CWD_FELGUARD                        = 213450,
 
     CWD_STARFIRE_FAMILY_FLAG_0              = 0x4,      // druid SpellFamilyFlags[0] bit of every Starfire rank
+    CWD_WRATH_FAMILY_FLAG_0                 = 0x1,      // druid SpellFamilyFlags[0] bit of every Wrath rank
 };
 
 namespace ClassicTalentsWarlockDruid
@@ -1351,7 +1354,7 @@ class classic_talent_dru_form_talents : public AuraScript
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_CWD_THICK_HIDE_ARMOR, SPELL_CWD_FUROR_RAGE, SPELL_CWD_LEADER_OF_THE_PACK_AURA,
-            SPELL_CWD_HEART_OF_THE_WILD_BEAR, SPELL_CWD_HEART_OF_THE_WILD_CAT, SPELL_CWD_FERAL_SWIFTNESS_CAT });
+            SPELL_CWD_HEART_OF_THE_WILD_BEAR, SPELL_CWD_HEART_OF_THE_WILD_CAT, SPELL_CWD_FERAL_SWIFTNESS_CAT, SPELL_CWD_MOONKIN_FORM_DAMAGE });
     }
 
     void HandleApply(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/)
@@ -1373,12 +1376,17 @@ class classic_talent_dru_form_talents : public AuraScript
         }
         else if (form == FORM_CAT_FORM)
             ClassicFurorCat::EnteredCatForm(druid);
+        // Blizzard, Balance talent adjustments 25 November 2026: "Moonkin Form now also increases Arcane and Nature damage done by 10%
+        // while in that form." The client spell has no effect for it; the serverside aura is hidden (passive, no client spell).
+        else if (form == FORM_MOONKIN_FORM)
+            druid->CastSpell(druid, SPELL_CWD_MOONKIN_FORM_DAMAGE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
     }
 
     void HandleRemove(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/)
     {
         Unit* druid = GetTarget();
         druid->RemoveAurasDueToSpell(SPELL_CWD_THICK_HIDE_ARMOR);
+        druid->RemoveAurasDueToSpell(SPELL_CWD_MOONKIN_FORM_DAMAGE);
         UpdatePredatoryStrikes(druid, true);
         // the unit already stands in the next form (or none) when this runs
         UpdateLeaderOfThePack(druid, druid->GetShapeshiftForm());
@@ -1664,8 +1672,75 @@ class classic_talent_dru_blood_frenzy : public AuraScript
 // 408248 - Eclipse: "Your Wrath spell reduces the cast time of your next $s3 Starfire spells by ${$m2/-1000}.2 sec. Stores up to $408255u
 // charges. Lasts $408255d." Each Wrath hit adds $s3 stacks of 408255 (max stack 4, the buff effect 0 is the per charge cast time change
 // in ms, multiplied by the stacks: "Your next $m2 Starfire casts have ${$w1/$w2/1000}.1 sec reduced cast time").
+// Blizzard, Balance talent adjustments 25 November 2026: "Eclipse now also increases the critical strike chance of Wrath by 7/13/20% at
+// all times." Our client data has no effect for it (all four effects are dummies); while the talent is known the player has a flat
+// critical strike chance spell modifier on Wrath (class flag 0x1) of the talent rank's value. The client gets the modifier as well.
 class classic_talent_dru_eclipse : public AuraScript
 {
+public:
+    ~classic_talent_dru_eclipse()
+    {
+        delete _wrathCritMod;
+    }
+
+private:
+    static int32 GetWrathCritChance(Player const* player)
+    {
+        static constexpr int32 WrathCritByRank[] = { 7, 13, 20 };
+        Optional<PlayerSpellTrait> trait = player->GetTraitInfoForSpell(SPELL_CWD_ECLIPSE);
+        int32 const rank = trait ? int32(trait->Rank) : 1;
+        return WrathCritByRank[std::clamp(rank, 1, 3) - 1];
+    }
+
+    void UpdateWrathCrit()
+    {
+        Player* player = GetUnitOwner()->ToPlayer();
+        if (!player)
+            return;
+
+        int32 const value = GetWrathCritChance(player);
+        if (_wrathCritMod && _wrathCritMod->value == value)
+            return;
+
+        RemoveWrathCrit();
+        SpellFlatModifierByClassMask* mod = new SpellFlatModifierByClassMask(SpellModOp::CritChance, GetId(), GetAura(),
+            flag128(CWD_WRATH_FAMILY_FLAG_0, 0, 0, 0));
+        mod->value = value;
+        _wrathCritMod = mod;
+        player->AddSpellMod(_wrathCritMod, true);
+    }
+
+    void RemoveWrathCrit()
+    {
+        if (!_wrathCritMod)
+            return;
+
+        if (Player* player = GetUnitOwner()->ToPlayer())
+            player->AddSpellMod(_wrathCritMod, false);
+
+        delete _wrathCritMod;
+        _wrathCritMod = nullptr;
+    }
+
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        UpdateWrathCrit();
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        RemoveWrathCrit();
+    }
+
+    // a rank learned or unlearned without the aura being applied again
+    void HandleHeartbeat()
+    {
+        if (_wrathCritMod)
+            UpdateWrathCrit();
+    }
+
+    SpellFlatModifierByClassMask* _wrathCritMod = nullptr;
+
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_CWD_ECLIPSE_BUFF });
@@ -1716,6 +1791,9 @@ class classic_talent_dru_eclipse : public AuraScript
     {
         DoCheckProc += AuraCheckProcFn(classic_talent_dru_eclipse::CheckProc);
         OnEffectProc += AuraEffectProcFn(classic_talent_dru_eclipse::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+        AfterEffectApply += AuraEffectApplyFn(classic_talent_dru_eclipse::HandleApply, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
+        AfterEffectRemove += AuraEffectRemoveFn(classic_talent_dru_eclipse::HandleRemove, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
+        OnHeartbeat += AuraHeartbeatFn(classic_talent_dru_eclipse::HandleHeartbeat);
     }
 };
 
@@ -1805,6 +1883,88 @@ class classic_talent_dru_eclipse_starfire : public SpellScript
     }
 
     bool _usesCharge = false;
+};
+
+// 16821 - Moon and Stars (was Improved Moonfire; Blizzard, Balance talent adjustments 25 November 2026): "also grants Starfire a 50/100%
+// chance not to lose casting time when the Druid takes damage." The client data only has the Moonfire effects. While the talent is
+// known the player has a pushback resist spell modifier on Starfire (class flag 0x4) whose value is 0; for every damage the druid takes
+// while casting Starfire, classic_unit_dru_moon_and_stars rolls the rank's chance (50% per rank) and sets it to 100 (no pushback, see
+// Spell::Delayed) or back to 0. Unit::DealDamage runs the script hook before it delays the cast. The client does not predict the
+// pushback (it moves the cast bar on SMSG_SPELL_DELAYED), so the modifier is not sent to it.
+class classic_talent_dru_moon_and_stars : public AuraScript
+{
+public:
+    ~classic_talent_dru_moon_and_stars()
+    {
+        delete _pushbackMod;
+    }
+
+    // called for each damage taken while casting Starfire
+    void RollPushback(Player const* player)
+    {
+        if (!_pushbackMod)
+            return;
+
+        Optional<PlayerSpellTrait> trait = player->GetTraitInfoForSpell(SPELL_CWD_MOON_AND_STARS);
+        int32 const rank = std::clamp(trait ? int32(trait->Rank) : 1, 1, 2);
+        _pushbackMod->value = roll_chance(50 * rank) ? 100 : 0;
+    }
+
+private:
+    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        Player* player = GetTarget()->ToPlayer();
+        if (!player || _pushbackMod)
+            return;
+
+        SpellFlatModifierByClassMask* mod = new SpellFlatModifierByClassMask(SpellModOp::ResistPushback, GetId(), GetAura(),
+            flag128(CWD_STARFIRE_FAMILY_FLAG_0, 0, 0, 0));
+        mod->value = 0;
+        _pushbackMod = mod;
+        player->AddSpellMod(_pushbackMod, true);
+    }
+
+    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    {
+        if (!_pushbackMod)
+            return;
+
+        if (Player* player = GetTarget()->ToPlayer())
+            player->AddSpellMod(_pushbackMod, false);
+
+        delete _pushbackMod;
+        _pushbackMod = nullptr;
+    }
+
+    void Register() override
+    {
+        AfterEffectApply += AuraEffectApplyFn(classic_talent_dru_moon_and_stars::HandleApply, EFFECT_0, SPELL_AURA_ADD_FLAT_MODIFIER, AURA_EFFECT_HANDLE_REAL);
+        AfterEffectRemove += AuraEffectRemoveFn(classic_talent_dru_moon_and_stars::HandleRemove, EFFECT_0, SPELL_AURA_ADD_FLAT_MODIFIER, AURA_EFFECT_HANDLE_REAL);
+    }
+
+    SpellFlatModifierByClassMask* _pushbackMod = nullptr;
+};
+
+class classic_unit_dru_moon_and_stars : public UnitScript
+{
+public:
+    classic_unit_dru_moon_and_stars() : UnitScript("classic_unit_dru_moon_and_stars") { }
+
+    void OnDamage(Unit* /*attacker*/, Unit* victim, uint32& damage) override
+    {
+        Player* druid = victim ? victim->ToPlayer() : nullptr;
+        if (!damage || !druid || druid->GetClass() != CLASS_DRUID)
+            return;
+
+        Spell const* spell = druid->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        if (!spell || spell->getState() != SPELL_STATE_PREPARING || spell->GetSpellInfo()->SpellFamilyName != SPELLFAMILY_DRUID
+            || !(spell->GetSpellInfo()->SpellFamilyFlags[0] & CWD_STARFIRE_FAMILY_FLAG_0))
+            return;
+
+        if (Aura* talent = druid->GetAura(SPELL_CWD_MOON_AND_STARS, druid->GetGUID()))
+            if (classic_talent_dru_moon_and_stars* script = talent->GetScript<classic_talent_dru_moon_and_stars>())
+                script->RollPushback(druid);
+    }
 };
 
 // 408258 - Dreamstate: "Your damaging non-periodic spell critical strikes grant you $m1% of your mana regeneration while casting for
@@ -2433,6 +2593,8 @@ void AddSC_classic_talents_warlock_druid()
     RegisterSpellScript(classic_talent_dru_eclipse_buff);
     RegisterSpellScript(classic_talent_dru_eclipse_starfire);
     RegisterSpellScript(classic_talent_dru_dreamstate);
+    RegisterSpellScript(classic_talent_dru_moon_and_stars);
+    new classic_unit_dru_moon_and_stars();
     RegisterSpellScript(classic_talent_dru_king_of_the_jungle);
     RegisterSpellScript(classic_spell_dru_ferocious_bite);
     RegisterSpellScript(classic_spell_dru_frenzied_regeneration);

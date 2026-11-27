@@ -4279,6 +4279,31 @@ void SpellMgr::LoadSpellInfoCorrections()
             spellInfo->AttributesEx12 |= SPELL_ATTR12_CAN_PROC_FROM_SUPPRESSED_CASTER_PROCS;
         });
 
+        // Forever druid Genesis (1223081): "Increases the periodic damage and healing of your spells and abilities by $s1%." Blizzard hotfix
+        // 25 November 2026: "Fixed a bug where Genesis was not increasing the damage of Hurricane or the healing of Tranquility." The
+        // periodic damage and healing modifier (effect 0) lacked their druid class flags: Tranquility 0x80 (its periodic heal is the
+        // spell's own area aura) and Hurricane 0x400000 (classic_spell_ground_area_damage applies the periodic modifier with Hurricane's
+        // spell). No other druid spell has these flags.
+        ApplySpellFix({ 1223081 }, [](SpellInfo* spellInfo)
+        {
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->SpellClassMask[0] |= 0x00400080;
+            });
+        });
+
+        // Forever druid Improved Wrath (16814) is now Starlight Wrath (Blizzard, Balance talent adjustments 25 November 2026): "also
+        // reduces the cast time of Starfire by 0.1/0.2/0.3/0.4/0.5 seconds". Effect 0 is the flat cast time modifier of Wrath (-100 ms
+        // per rank, class flag 0x1); Starfire (0x4) joins it, so its cast time drops by the same 0.1 sec per rank. The tooltip and the
+        // name are the client's (they still read Improved Wrath until Blizzard's client data reaches us).
+        ApplySpellFix({ 16814 }, [](SpellInfo* spellInfo)
+        {
+            ApplySpellEffectFix(spellInfo, EFFECT_0, [](SpellEffectInfo* spellEffectInfo)
+            {
+                spellEffectInfo->SpellClassMask[0] |= 0x00000004;
+            });
+        });
+
         // Forever priest Holy Binding: the self heal (1328570) generates no threat, as its talent says
         ApplySpellFix({ 1328570 }, [](SpellInfo* spellInfo)
         {

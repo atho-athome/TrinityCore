@@ -33,6 +33,8 @@
 #include "Pet.h"
 #include "Player.h"
 #include "Random.h"
+#include "Ruleset.h"
+#include "ScriptedCreature.h"
 #include "Spell.h"
 #include "StringFormat.h"
 #include "World.h"
@@ -42,6 +44,9 @@
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 #include "SpellScript.h"
+#include "SpellDataRules.h"
+#include "TemporarySummon.h"
+#include "TotemPackets.h"
 #include "Unit.h"
 #include <atomic>
 #include <mutex>
@@ -1873,6 +1878,204 @@ class classic_spell_hun_summon_hawk : public SpellScript
 };
 
 /*######
+## Summon Hawk: the hawks
+######*/
+
+enum ClassicHunterSummonedHawk
+{
+    SPELL_HUNTER_SUMMON_HAWK_DIVE               = 1312639,  // trigger missile of the talent's ranks: dummy on the enemy
+    SPELL_HUNTER_SUMMON_HAWK_1                  = 1293248,  // summon 264850, SummonProperties 6837 (slot 2)
+    SPELL_HUNTER_SUMMON_HAWK_2                  = 1312637,  // summon 264850, SummonProperties 6838 (slot 3)
+    SPELL_HUNTER_HAWK_AVOIDANCE                 = 415431,   // the hawk's own aura (its SmartAI cast it on reset)
+    SPELL_HUNTER_DISMISS_PET                    = 2641,
+
+    NPC_HUNTER_SUMMONED_HAWK                    = 264850,
+    DATA_HUNTER_HAWK_DIVE_TARGET                = 1,
+};
+
+// Summon Hawk (1293241, "Command a hawk to dive-bomb your targeted enemy ... and continues to attack for $1293248d. Only $s3 hawks can be
+// active at a time.") The ranks' effect 1 is a trigger missile of 1312639, a dummy on the enemy that nothing handled: no hawk ever came.
+// The two summon spells of the client data put the hawk (264850, 18 sec) into the owner's summon slots 2 and 3, which the client shows
+// below the portrait like totems (Blizzard hotfix 25 November 2026: "You can now also dismiss Summoned Hawks by right-clicking their icon
+// below your character portrait", WorldSession::HandleTotemDestroyed). A dive takes a free slot, or replaces the hawk with the least time
+// left. Only the Classic client data has these spells.
+class classic_spell_hun_summon_hawk_dive : public SpellScript
+{
+    bool Validate(SpellInfo const* /*spellInfo*/) override
+    {
+        return ValidateSpellEffect({ { SPELL_HUNTER_SUMMON_HAWK_1, EFFECT_0 }, { SPELL_HUNTER_SUMMON_HAWK_2, EFFECT_0 } });
+    }
+
+    static int32 GetSummonSlot(uint32 spellId)
+    {
+        SpellInfo const* spellInfo = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+        SummonPropertiesEntry const* properties = spellInfo ? sSummonPropertiesStore.LookupEntry(spellInfo->GetEffect(EFFECT_0).MiscValueB) : nullptr;
+        return properties && properties->Slot > 0 && properties->Slot < MAX_TOTEM_SLOT ? properties->Slot : -1;
+    }
+
+    void HandleDummy(SpellEffIndex /*effIndex*/)
+    {
+        Player* hunter = GetCaster()->ToPlayer();
+        Unit* target = GetHitUnit();
+        if (!hunter || !target)
+            return;
+
+        uint32 summonSpellId = 0;
+        int32 summonSlot = -1;
+        Milliseconds leastTimeLeft = Milliseconds::max();
+        for (uint32 spellId : { SPELL_HUNTER_SUMMON_HAWK_1, SPELL_HUNTER_SUMMON_HAWK_2 })
+        {
+            int32 const slot = GetSummonSlot(spellId);
+            if (slot < 0)
+                continue;
+
+            Creature* hawk = hunter->m_SummonSlot[slot].IsEmpty() ? nullptr : ObjectAccessor::GetCreature(*hunter, hunter->m_SummonSlot[slot]);
+            Milliseconds const timeLeft = hawk && hawk->IsAlive() && hawk->IsSummon() ? hawk->ToTempSummon()->GetTimer() : Milliseconds::zero();
+            if (timeLeft < leastTimeLeft)
+            {
+                leastTimeLeft = timeLeft;
+                summonSpellId = spellId;
+                summonSlot = slot;
+            }
+        }
+
+        if (!summonSpellId)
+            return;
+
+        hunter->CastSpell(target, summonSpellId, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell()));
+
+        Creature* hawk = ObjectAccessor::GetCreature(*hunter, hunter->m_SummonSlot[summonSlot]);
+        if (!hawk || hawk->GetEntry() != NPC_HUNTER_SUMMONED_HAWK || !hawk->IsSummon())
+            return;
+
+        // the icon below the portrait: a guardian in a totem slot gets no SMSG_TOTEM_CREATED of its own (Totem::InitStats only)
+        WorldPackets::Totem::TotemCreated totemCreated;
+        totemCreated.Totem = hawk->GetGUID();
+        totemCreated.Slot = uint8(summonSlot - SUMMON_SLOT_TOTEM);
+        totemCreated.Duration = hawk->ToTempSummon()->GetTimer();
+        totemCreated.SpellID = int32(summonSpellId);
+        hunter->SendDirectMessage(totemCreated.Write());
+
+        if (hawk->AI())
+            hawk->AI()->SetGUID(target->GetGUID(), DATA_HUNTER_HAWK_DIVE_TARGET);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(classic_spell_hun_summon_hawk_dive::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
+// 264850 - Hawk (Summon Hawk). Blizzard hotfix 25 November 2026: "Summoned Hawks will now attack the target they are summoned on even if
+// your pet is set to Passive" and "will now attack your current target if not actively attacking". The hawk is a guardian, not the pet:
+// it ignores the pet's react state, attacks the dive target while it lives, then the owner's target, and otherwise follows the owner.
+struct classic_npc_hun_summoned_hawk : public ScriptedAI
+{
+    classic_npc_hun_summoned_hawk(Creature* creature) : ScriptedAI(creature) { }
+
+    void Reset() override
+    {
+        DoCastSelf(SPELL_HUNTER_HAWK_AVOIDANCE, true);
+    }
+
+    void SetGUID(ObjectGuid const& guid, int32 id) override
+    {
+        if (id != DATA_HUNTER_HAWK_DIVE_TARGET)
+            return;
+
+        _diveTarget = guid;
+        if (Unit* target = ObjectAccessor::GetUnit(*me, guid); CanAttackTarget(target))
+            AttackStart(target);
+    }
+
+    void UpdateAI(uint32 /*diff*/) override
+    {
+        Unit* owner = me->GetOwner();
+        if (!owner)
+            return;
+
+        Unit* victim = me->GetVictim();
+        if (CanAttackTarget(victim))
+            return;
+
+        if (Unit* next = SelectNextTarget(owner))
+        {
+            AttackStart(next);
+            return;
+        }
+
+        if (victim)
+            me->AttackStop();
+
+        if (me->GetMotionMaster()->GetCurrentMovementGeneratorType() != FOLLOW_MOTION_TYPE)
+            me->GetMotionMaster()->MoveFollow(owner, PET_FOLLOW_DIST, me->GetFollowAngle());
+    }
+
+    void EnterEvadeMode(EvadeReason /*why*/) override
+    {
+        // no home to go to: back to the owner (the next update picks a target again)
+        me->AttackStop();
+        if (Unit* owner = me->GetOwner())
+            me->GetMotionMaster()->MoveFollow(owner, PET_FOLLOW_DIST, me->GetFollowAngle());
+    }
+
+private:
+    bool CanAttackTarget(Unit const* target) const
+    {
+        Unit const* owner = me->GetOwner();
+        return target && owner && target->IsAlive() && me->IsValidAttackTarget(target) && owner->IsValidAttackTarget(target)
+            && target->IsWithinDistInMap(owner, 60.0f);
+    }
+
+    Unit* SelectNextTarget(Unit* owner) const
+    {
+        if (Unit* dive = ObjectAccessor::GetUnit(*me, _diveTarget); CanAttackTarget(dive))
+            return dive;
+
+        if (Unit* ownerVictim = owner->GetVictim(); CanAttackTarget(ownerVictim))
+            return ownerVictim;
+
+        // the owner's current target, once the owner fights (Auto Shot alone sets no victim)
+        if (Player* player = owner->ToPlayer())
+            if (Unit* selected = player->GetSelectedUnit(); selected && player->IsInCombatWith(selected) && CanAttackTarget(selected))
+                return selected;
+
+        return nullptr;
+    }
+
+    ObjectGuid _diveTarget;
+};
+
+// 2641 - Dismiss Pet. Blizzard hotfix 25 November 2026: "Dismiss Pet will now also dismiss Summoned Hawks." Dismiss Pet is in the retail
+// client data too; the script does nothing outside the Classic spell data.
+class classic_spell_hun_dismiss_pet_hawks : public SpellScript
+{
+    bool Load() override
+    {
+        return sRuleset.SpellData().ClassicSpellData() && GetCaster()->IsPlayer();
+    }
+
+    void HandleAfterCast()
+    {
+        Unit* hunter = GetCaster();
+        for (uint8 slot = SUMMON_SLOT_TOTEM; slot < MAX_TOTEM_SLOT; ++slot)
+        {
+            if (hunter->m_SummonSlot[slot].IsEmpty())
+                continue;
+
+            if (Creature* hawk = ObjectAccessor::GetCreature(*hunter, hunter->m_SummonSlot[slot]))
+                if (hawk->GetEntry() == NPC_HUNTER_SUMMONED_HAWK && hawk->IsSummon())
+                    hawk->ToTempSummon()->UnSummon();
+        }
+    }
+
+    void Register() override
+    {
+        AfterCast += SpellCastFn(classic_spell_hun_dismiss_pet_hawks::HandleAfterCast);
+    }
+};
+
+/*######
 ## Damage done talents without a client aura effect
 ######*/
 
@@ -2234,6 +2437,9 @@ void AddSC_classic_talents_warrior_rogue_hunter()
     RegisterSpellScript(classic_spell_hun_readiness);
     RegisterSpellScript(classic_spell_hun_refocus);
     RegisterSpellScript(classic_spell_hun_summon_hawk);
+    RegisterSpellScript(classic_spell_hun_summon_hawk_dive);
+    RegisterCreatureAI(classic_npc_hun_summoned_hawk);
+    RegisterSpellScript(classic_spell_hun_dismiss_pet_hawks);
     new classic_unit_hun_rapid_killing();
     RegisterSpellScript(classic_spell_hun_expose_prey);
     RegisterSpellScript(classic_spell_hun_mongoose_bite);
