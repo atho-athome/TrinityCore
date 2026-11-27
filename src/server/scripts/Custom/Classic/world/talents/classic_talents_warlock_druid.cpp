@@ -26,6 +26,8 @@
 #include "Pet.h"
 #include "Player.h"
 #include "Random.h"
+#include "Ruleset.h"
+#include "SpellDataRules.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
@@ -92,9 +94,7 @@ enum ClassicWarlockDruidTalentSpells
     SPELL_CWD_ECLIPSE                       = 408248,
     SPELL_CWD_ECLIPSE_BUFF                  = 408255,
     SPELL_CWD_DREAMSTATE                    = 408258,
-    SPELL_CWD_MOON_AND_STARS                = 16821,    // was Improved Moonfire
-    SPELL_CWD_MOONKIN_FORM_DAMAGE           = 9977501,  // serverside: SPELL_AURA_MOD_DAMAGE_PERCENT_DONE arcane + nature 10%
-    SPELL_CWD_DREAMSTATE_BUFF               = 408261,
+    SPELL_CWD_INNERVATE_SELF                = 456195,  // Innervate, self only (same effects as 29166)
     SPELL_CWD_KING_OF_THE_JUNGLE            = 417046,
     SPELL_CWD_KING_OF_THE_JUNGLE_ENERGIZE   = 417045,
     SPELL_CWD_REND_AND_TEAR                 = 1223246,
@@ -122,7 +122,6 @@ enum ClassicWarlockDruidTalentMisc
     NPC_CWD_FELGUARD                        = 213450,
 
     CWD_STARFIRE_FAMILY_FLAG_0              = 0x4,      // druid SpellFamilyFlags[0] bit of every Starfire rank
-    CWD_WRATH_FAMILY_FLAG_0                 = 0x1,      // druid SpellFamilyFlags[0] bit of every Wrath rank
 };
 
 namespace ClassicTalentsWarlockDruid
@@ -1354,7 +1353,7 @@ class classic_talent_dru_form_talents : public AuraScript
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_CWD_THICK_HIDE_ARMOR, SPELL_CWD_FUROR_RAGE, SPELL_CWD_LEADER_OF_THE_PACK_AURA,
-            SPELL_CWD_HEART_OF_THE_WILD_BEAR, SPELL_CWD_HEART_OF_THE_WILD_CAT, SPELL_CWD_FERAL_SWIFTNESS_CAT, SPELL_CWD_MOONKIN_FORM_DAMAGE });
+            SPELL_CWD_HEART_OF_THE_WILD_BEAR, SPELL_CWD_HEART_OF_THE_WILD_CAT, SPELL_CWD_FERAL_SWIFTNESS_CAT });
     }
 
     void HandleApply(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/)
@@ -1376,17 +1375,12 @@ class classic_talent_dru_form_talents : public AuraScript
         }
         else if (form == FORM_CAT_FORM)
             ClassicFurorCat::EnteredCatForm(druid);
-        // Blizzard, Balance talent adjustments 25 November 2026: "Moonkin Form now also increases Arcane and Nature damage done by 10%
-        // while in that form." The client spell has no effect for it; the serverside aura is hidden (passive, no client spell).
-        else if (form == FORM_MOONKIN_FORM)
-            druid->CastSpell(druid, SPELL_CWD_MOONKIN_FORM_DAMAGE, CastSpellExtraArgs(TRIGGERED_FULL_MASK));
     }
 
     void HandleRemove(AuraEffect const* aurEff, AuraEffectHandleModes /*mode*/)
     {
         Unit* druid = GetTarget();
         druid->RemoveAurasDueToSpell(SPELL_CWD_THICK_HIDE_ARMOR);
-        druid->RemoveAurasDueToSpell(SPELL_CWD_MOONKIN_FORM_DAMAGE);
         UpdatePredatoryStrikes(druid, true);
         // the unit already stands in the next form (or none) when this runs
         UpdateLeaderOfThePack(druid, druid->GetShapeshiftForm());
@@ -1511,9 +1505,10 @@ class classic_talent_dru_feral_swiftness : public AuraScript
     }
 };
 
-// 16850 - Improved Starfire: "Reduces the cast time of your Starfire spell by $s1 sec and gives you a $s2% chance to stun the target for 3 sec."
-// Effect 0 is the cast time modifier; effect 1 is a proc trigger spell (stun 16922) with a proc chance of 100 and the talent rank in its amount,
-// so it stunned on every Starfire that reached it, or never. The chance is rolled here (Starfire: druid family flag 0x4).
+// 16850 - Improved Starfire: "Your Starfire spell has a $s2% chance to stun the target for $16922d." (2 ranks, 8/15%; Blizzard hotfix
+// push 114344 made effect 0, the former cast time modifier, a dummy.) Effect 1 is a proc trigger spell (stun 16922) with a proc chance of
+// 100 and the talent rank's chance in its amount, so it stunned on every Starfire that reached it, or never. The chance is rolled here
+// (Starfire: druid family flag 0x4).
 class classic_spell_dru_improved_starfire : public AuraScript
 {
     bool CheckProc(ProcEventInfo& eventInfo)
@@ -1673,74 +1668,10 @@ class classic_talent_dru_blood_frenzy : public AuraScript
 // charges. Lasts $408255d." Each Wrath hit adds $s3 stacks of 408255 (max stack 4, the buff effect 0 is the per charge cast time change
 // in ms, multiplied by the stacks: "Your next $m2 Starfire casts have ${$w1/$w2/1000}.1 sec reduced cast time").
 // Blizzard, Balance talent adjustments 25 November 2026: "Eclipse now also increases the critical strike chance of Wrath by 7/13/20% at
-// all times." Our client data has no effect for it (all four effects are dummies); while the talent is known the player has a flat
-// critical strike chance spell modifier on Wrath (class flag 0x1) of the talent rank's value. The client gets the modifier as well.
+// all times." Blizzard's hotfix push 114344 adds it as effect 4 (flat critical strike chance modifier on Wrath, class flag 0x1, curve
+// 7/13/20 by rank), so the aura handles it.
 class classic_talent_dru_eclipse : public AuraScript
 {
-public:
-    ~classic_talent_dru_eclipse()
-    {
-        delete _wrathCritMod;
-    }
-
-private:
-    static int32 GetWrathCritChance(Player const* player)
-    {
-        static constexpr int32 WrathCritByRank[] = { 7, 13, 20 };
-        Optional<PlayerSpellTrait> trait = player->GetTraitInfoForSpell(SPELL_CWD_ECLIPSE);
-        int32 const rank = trait ? int32(trait->Rank) : 1;
-        return WrathCritByRank[std::clamp(rank, 1, 3) - 1];
-    }
-
-    void UpdateWrathCrit()
-    {
-        Player* player = GetUnitOwner()->ToPlayer();
-        if (!player)
-            return;
-
-        int32 const value = GetWrathCritChance(player);
-        if (_wrathCritMod && _wrathCritMod->value == value)
-            return;
-
-        RemoveWrathCrit();
-        SpellFlatModifierByClassMask* mod = new SpellFlatModifierByClassMask(SpellModOp::CritChance, GetId(), GetAura(),
-            flag128(CWD_WRATH_FAMILY_FLAG_0, 0, 0, 0));
-        mod->value = value;
-        _wrathCritMod = mod;
-        player->AddSpellMod(_wrathCritMod, true);
-    }
-
-    void RemoveWrathCrit()
-    {
-        if (!_wrathCritMod)
-            return;
-
-        if (Player* player = GetUnitOwner()->ToPlayer())
-            player->AddSpellMod(_wrathCritMod, false);
-
-        delete _wrathCritMod;
-        _wrathCritMod = nullptr;
-    }
-
-    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
-    {
-        UpdateWrathCrit();
-    }
-
-    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
-    {
-        RemoveWrathCrit();
-    }
-
-    // a rank learned or unlearned without the aura being applied again
-    void HandleHeartbeat()
-    {
-        if (_wrathCritMod)
-            UpdateWrathCrit();
-    }
-
-    SpellFlatModifierByClassMask* _wrathCritMod = nullptr;
-
     bool Validate(SpellInfo const* /*spellInfo*/) override
     {
         return ValidateSpellInfo({ SPELL_CWD_ECLIPSE_BUFF });
@@ -1791,9 +1722,6 @@ private:
     {
         DoCheckProc += AuraCheckProcFn(classic_talent_dru_eclipse::CheckProc);
         OnEffectProc += AuraEffectProcFn(classic_talent_dru_eclipse::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
-        AfterEffectApply += AuraEffectApplyFn(classic_talent_dru_eclipse::HandleApply, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL_OR_REAPPLY_MASK);
-        AfterEffectRemove += AuraEffectRemoveFn(classic_talent_dru_eclipse::HandleRemove, EFFECT_0, SPELL_AURA_DUMMY, AURA_EFFECT_HANDLE_REAL);
-        OnHeartbeat += AuraHeartbeatFn(classic_talent_dru_eclipse::HandleHeartbeat);
     }
 };
 
@@ -1885,114 +1813,61 @@ class classic_talent_dru_eclipse_starfire : public SpellScript
     bool _usesCharge = false;
 };
 
-// 16821 - Moon and Stars (was Improved Moonfire; Blizzard, Balance talent adjustments 25 November 2026): "also grants Starfire a 50/100%
-// chance not to lose casting time when the Druid takes damage." The client data only has the Moonfire effects. While the talent is
-// known the player has a pushback resist spell modifier on Starfire (class flag 0x4) whose value is 0; for every damage the druid takes
-// while casting Starfire, classic_unit_dru_moon_and_stars rolls the rank's chance (50% per rank) and sets it to 100 (no pushback, see
-// Spell::Delayed) or back to 0. Unit::DealDamage runs the script hook before it delays the cast. The client does not predict the
-// pushback (it moves the cast bar on SMSG_SPELL_DELAYED), so the modifier is not sent to it.
-class classic_talent_dru_moon_and_stars : public AuraScript
+// 29166 - Innervate, for 408258 - Dreamstate (replaces Moonfury; Blizzard, Balance talent adjustments 25 November 2026, hotfix push
+// 114344): "When you cast Innervate on a target other than yourself, you are also granted $s1% of its effect." The talent
+// aura is a dummy (20/40/60/80/100% by rank), so when the druid's Innervate hits someone else the druid gets an Innervate of that share
+// of both effects (effect 0: mana regeneration while casting, effect 1: mana regeneration).
+// Stacking with an Innervate the druid already has: no Blizzard source states it (forum thread 2430194 "Dreamstate: 5 points for one
+// outcome is excessive" has no blue post on it; push 114344 has no separate Dreamstate buff, the share is Innervate 29166 itself, whose
+// buff now shows its points, SpellMisc 335766 AURA_POINTS_ON_CLIENT). So it follows the Classic stacking rule for two Innervates from two
+// druids: 29166 has no CumulativeAura, no DOT_STACKING_RULE and no periodic effect, so Aura::CanStackWith never keeps two of them on one
+// target (same spell, IsRankOf), whatever the caster; the newer one replaces the older. The share is such a second Innervate, but it is
+// weaker, and replacing a stronger Innervate (another druid's full one, or the druid's own) with it would cost the druid mana for using
+// the talent. So the share is only cast when no Innervate the druid has (29166 or the self-only 456195, any caster) is stronger; a stronger
+// one is kept with its remaining duration. An equally strong one is replaced, i.e. refreshed, exactly as a second druid's Innervate of the
+// same strength would refresh it (closest to the original, where the share is a plain Innervate 29166). No two Innervates ever stack.
+class classic_talent_dru_dreamstate : public SpellScript
 {
-public:
-    ~classic_talent_dru_moon_and_stars()
+    bool Load() override
     {
-        delete _pushbackMod;
+        return sRuleset.SpellData().ClassicSpellData() && GetCaster()->IsPlayer();
     }
 
-    // called for each damage taken while casting Starfire
-    void RollPushback(Player const* player)
+    bool Validate(SpellInfo const* spellInfo) override
     {
-        if (!_pushbackMod)
-            return;
-
-        Optional<PlayerSpellTrait> trait = player->GetTraitInfoForSpell(SPELL_CWD_MOON_AND_STARS);
-        int32 const rank = std::clamp(trait ? int32(trait->Rank) : 1, 1, 2);
-        _pushbackMod->value = roll_chance(50 * rank) ? 100 : 0;
+        return ValidateSpellInfo({ SPELL_CWD_DREAMSTATE }) && ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } });
     }
 
-private:
-    void HandleApply(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
+    void HandleAfterHit()
     {
-        Player* player = GetTarget()->ToPlayer();
-        if (!player || _pushbackMod)
+        Unit* druid = GetCaster();
+        Unit* target = GetHitUnit();
+        if (!target || target == druid)
             return;
 
-        SpellFlatModifierByClassMask* mod = new SpellFlatModifierByClassMask(SpellModOp::ResistPushback, GetId(), GetAura(),
-            flag128(CWD_STARFIRE_FAMILY_FLAG_0, 0, 0, 0));
-        mod->value = 0;
-        _pushbackMod = mod;
-        player->AddSpellMod(_pushbackMod, true);
-    }
-
-    void HandleRemove(AuraEffect const* /*aurEff*/, AuraEffectHandleModes /*mode*/)
-    {
-        if (!_pushbackMod)
+        AuraEffect const* dreamstate = druid->GetAuraEffect(SPELL_CWD_DREAMSTATE, EFFECT_0, druid->GetGUID());
+        if (!dreamstate || dreamstate->GetAmount() <= 0)
             return;
 
-        if (Player* player = GetTarget()->ToPlayer())
-            player->AddSpellMod(_pushbackMod, false);
+        SpellEffectValue const pct = dreamstate->GetAmount();
+        SpellEffectValue const regenWhileCasting = CalculatePct(GetSpellInfo()->GetEffect(EFFECT_0).CalcValue(druid), pct);
+        SpellEffectValue const regen = CalculatePct(GetSpellInfo()->GetEffect(EFFECT_1).CalcValue(druid), pct);
+        for (uint32 innervate : { GetSpellInfo()->Id, uint32(SPELL_CWD_INNERVATE_SELF) })
+        {
+            auto range = druid->GetAppliedAuras().equal_range(innervate);
+            for (auto itr = range.first; itr != range.second; ++itr)
+                if (AuraEffect const* existing = itr->second->GetBase()->GetEffect(EFFECT_1))
+                    if (existing->GetAmount() > regen)
+                        return;
+        }
 
-        delete _pushbackMod;
-        _pushbackMod = nullptr;
+        druid->CastSpell(druid, GetSpellInfo()->Id, CastSpellExtraArgs(TRIGGERED_FULL_MASK).SetTriggeringSpell(GetSpell())
+            .AddSpellMod(SPELLVALUE_BASE_POINT0, regenWhileCasting).AddSpellMod(SPELLVALUE_BASE_POINT1, regen));
     }
 
     void Register() override
     {
-        AfterEffectApply += AuraEffectApplyFn(classic_talent_dru_moon_and_stars::HandleApply, EFFECT_0, SPELL_AURA_ADD_FLAT_MODIFIER, AURA_EFFECT_HANDLE_REAL);
-        AfterEffectRemove += AuraEffectRemoveFn(classic_talent_dru_moon_and_stars::HandleRemove, EFFECT_0, SPELL_AURA_ADD_FLAT_MODIFIER, AURA_EFFECT_HANDLE_REAL);
-    }
-
-    SpellFlatModifierByClassMask* _pushbackMod = nullptr;
-};
-
-class classic_unit_dru_moon_and_stars : public UnitScript
-{
-public:
-    classic_unit_dru_moon_and_stars() : UnitScript("classic_unit_dru_moon_and_stars") { }
-
-    void OnDamage(Unit* /*attacker*/, Unit* victim, uint32& damage) override
-    {
-        Player* druid = victim ? victim->ToPlayer() : nullptr;
-        if (!damage || !druid || druid->GetClass() != CLASS_DRUID)
-            return;
-
-        Spell const* spell = druid->GetCurrentSpell(CURRENT_GENERIC_SPELL);
-        if (!spell || spell->getState() != SPELL_STATE_PREPARING || spell->GetSpellInfo()->SpellFamilyName != SPELLFAMILY_DRUID
-            || !(spell->GetSpellInfo()->SpellFamilyFlags[0] & CWD_STARFIRE_FAMILY_FLAG_0))
-            return;
-
-        if (Aura* talent = druid->GetAura(SPELL_CWD_MOON_AND_STARS, druid->GetGUID()))
-            if (classic_talent_dru_moon_and_stars* script = talent->GetScript<classic_talent_dru_moon_and_stars>())
-                script->RollPushback(druid);
-    }
-};
-
-// 408258 - Dreamstate: "Your damaging non-periodic spell critical strikes grant you $m1% of your mana regeneration while casting for
-// $408261d." (408261: SPELL_AURA_MOD_MANA_REGEN_INTERRUPT)
-class classic_talent_dru_dreamstate : public AuraScript
-{
-    bool Validate(SpellInfo const* /*spellInfo*/) override
-    {
-        return ValidateSpellInfo({ SPELL_CWD_DREAMSTATE_BUFF });
-    }
-
-    bool CheckProc(ProcEventInfo& eventInfo)
-    {
-        DamageInfo* damageInfo = eventInfo.GetDamageInfo();
-        return eventInfo.GetSpellInfo() && damageInfo && damageInfo->GetDamage() && (eventInfo.GetHitMask() & PROC_HIT_CRITICAL)
-            && !(eventInfo.GetTypeMask() & PROC_FLAG_DEAL_HARMFUL_PERIODIC);
-    }
-
-    void HandleProc(AuraEffect const* aurEff, ProcEventInfo& /*eventInfo*/)
-    {
-        PreventDefaultAction();
-        GetTarget()->CastSpell(GetTarget(), SPELL_CWD_DREAMSTATE_BUFF, CastSpellExtraArgs(aurEff).AddSpellBP0(aurEff->GetAmount()));
-    }
-
-    void Register() override
-    {
-        DoCheckProc += AuraCheckProcFn(classic_talent_dru_dreamstate::CheckProc);
-        OnEffectProc += AuraEffectProcFn(classic_talent_dru_dreamstate::HandleProc, EFFECT_0, SPELL_AURA_DUMMY);
+        AfterHit += SpellHitFn(classic_talent_dru_dreamstate::HandleAfterHit);
     }
 };
 
@@ -2593,8 +2468,6 @@ void AddSC_classic_talents_warlock_druid()
     RegisterSpellScript(classic_talent_dru_eclipse_buff);
     RegisterSpellScript(classic_talent_dru_eclipse_starfire);
     RegisterSpellScript(classic_talent_dru_dreamstate);
-    RegisterSpellScript(classic_talent_dru_moon_and_stars);
-    new classic_unit_dru_moon_and_stars();
     RegisterSpellScript(classic_talent_dru_king_of_the_jungle);
     RegisterSpellScript(classic_spell_dru_ferocious_bite);
     RegisterSpellScript(classic_spell_dru_frenzied_regeneration);
