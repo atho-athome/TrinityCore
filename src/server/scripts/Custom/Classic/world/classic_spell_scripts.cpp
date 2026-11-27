@@ -233,6 +233,77 @@ class classic_spell_heal_injured_druid : public SpellScript
     }
 };
 
+// 1225291 - Nullify (Nullifying Ward 238449, WoW Forever quest 88812 Reclaiming Ravencrest): "nullify the 3 Naga Power Stones near
+// Ravencrest Monument". The client spell is a dummy on the caster without a spell focus and the 1.60 client has no power stone object or
+// area trigger, so the server checks the spot: within 15 yd of a stone (Wowhead Forever comment coordinates, see the world SQL of the
+// quest) it fills that stone's objective (StorageIndex 2-4, area trigger objectives with ObjectID -1 that no area trigger credits).
+class classic_spell_nullify_naga_power_stone : public SpellScript
+{
+    static constexpr uint32 QUEST_RECLAIMING_RAVENCREST = 88812;
+    static constexpr uint32 MAP_KALIMDOR = 1;
+    static constexpr float STONE_RANGE = 15.0f;
+
+    static int32 FindStone(Unit const* caster)
+    {
+        static Position const stones[] =
+        {
+            { 2731.34f, -6628.90f, 101.47f },   // First Power Stone
+            { 2589.33f, -6857.09f, 119.61f },   // Second Power Stone
+            { 2264.73f, -6623.83f, 125.32f },   // Third Power Stone
+        };
+        if (caster->GetMapId() != MAP_KALIMDOR)
+            return -1;
+        for (int32 i = 0; i < int32(std::size(stones)); ++i)
+            if (caster->GetExactDist2d(stones[i]) <= STONE_RANGE)
+                return i;
+        return -1;
+    }
+
+    static QuestObjective const* GetStoneObjective(Player const* player, int32 stone)
+    {
+        Quest const* quest = sObjectMgr->GetQuestTemplate(QUEST_RECLAIMING_RAVENCREST);
+        if (!quest || stone < 0 || player->GetQuestStatus(QUEST_RECLAIMING_RAVENCREST) != QUEST_STATUS_INCOMPLETE)
+            return nullptr;
+        for (QuestObjective const& obj : quest->Objectives)
+            if (obj.Type == QUEST_OBJECTIVE_AREATRIGGER && obj.StorageIndex == 2 + stone)
+                return &obj;
+        return nullptr;
+    }
+
+    SpellCastResult CheckCast()
+    {
+        Player* player = GetCaster()->ToPlayer();
+        if (!player)
+            return SPELL_FAILED_DONT_REPORT;
+        QuestObjective const* obj = GetStoneObjective(player, FindStone(player));
+        if (!obj || player->GetQuestObjectiveData(*obj) > 0)
+            return SPELL_FAILED_NOT_HERE;
+        return SPELL_CAST_OK;
+    }
+
+    void HandleDummy(SpellEffIndex /*effIndex*/)
+    {
+        Player* player = GetCaster()->ToPlayer();
+        if (!player)
+            return;
+        QuestObjective const* obj = GetStoneObjective(player, FindStone(player));
+        if (!obj || player->GetQuestObjectiveData(*obj) > 0)
+            return;
+
+        player->SetQuestObjectiveData(*obj, 1);
+        player->SendQuestUpdateAddCreditSimple(*obj);
+        if (player->CanCompleteQuest(QUEST_RECLAIMING_RAVENCREST))
+            player->CompleteQuest(QUEST_RECLAIMING_RAVENCREST);
+        player->UpdateVisibleObjectInteractions(true, false, false, true);
+    }
+
+    void Register() override
+    {
+        OnCheckCast += SpellCheckCastFn(classic_spell_nullify_naga_power_stone::CheckCast);
+        OnEffectHitTarget += SpellEffectFn(classic_spell_nullify_naga_power_stone::HandleDummy, EFFECT_0, SPELL_EFFECT_DUMMY);
+    }
+};
+
 // Classic 1.60 (WoW Forever) profession books: Mining for Dummies (247840, 1245608), Wild Harvest (247841, 1245609), Pelt Collecting for
 // Beginners (247846, 1245610). "Increases your <profession> skill by $m1. Cannot raise <profession> skill over $m2. You will learn
 // <profession> if it is not already trained and you do not already know two other professions." Both effects are dummies.
@@ -3001,6 +3072,7 @@ void AddSC_classic_spell_scripts()
     RegisterSpellScript(classic_spell_profession_book);
     RegisterSpellScript(classic_spell_ground_area_damage);
     RegisterSpellScript(classic_spell_heal_injured_druid);
+    RegisterSpellScript(classic_spell_nullify_naga_power_stone);
     RegisterSpellScript(classic_spell_item_savory_deviate_delight);
     RegisterSpellScript(classic_spell_item_mind_control_cap);
     RegisterSpellScript(classic_spell_gen_gadgetzan_transporter_backfire);
