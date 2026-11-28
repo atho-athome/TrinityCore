@@ -2768,6 +2768,7 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                 player->GetSession()->DoLootReleaseAll();
 
             GameObjectTemplate const* info = GetGOInfo();
+            bool const chestLootCreated = !m_loot && info->GetLootId();
             if (!m_loot && info->GetLootId())
             {
                 if (info->GetLootId())
@@ -2846,14 +2847,40 @@ void GameObject::Use(Unit* user, bool ignoreCastInProgress /*= false*/)
                 if (spellCaster && info->chest.spell)
                     spellCaster->CastSpell(nullptr, info->chest.spell, spellArgs);
 
+                // Forever: a chest without loot (e.g. Bloodsail Trunk 639870, quest 95322 "Bloodsail Trunk examined") counts for the
+                // GAMEOBJECT quest objectives of its first use by each player
+                if (sRuleset.Progression().ChestOpenGivesQuestObjectiveCredit())
+                    player->KillCreditGO(info->entry, GetGUID());
+
                 AddUniqueUse(player);
             }
 
             // Classic: a chest someone else opened first still shows its remaining items, and the quest items this player needs,
             // to the next player who opens it. The loot was filled for the first opener only, so later players got an empty window
             // (Discord 2026-10-27: quest objects and treasure chests sometimes give nothing).
+            bool const laterOpener = m_loot && !m_loot->HasAllowedLooter(player->GetGUID());
             if (sRuleset.Progression().ChestShowsLootToLaterOpeners() && m_loot && !m_loot->HasAllowedLooter(player->GetGUID()))
                 m_loot->FillNotNormalLootFor(player);
+
+            // Forever: opening a chest with loot counts for GAMEOBJECT quest objectives on its entry (upstream credits goobers only),
+            // once per player and chest loot: when the loot is created, for every looter of it at group reward distance; later, for an
+            // opener who has just become a looter of it.
+            if (sRuleset.Progression().ChestOpenGivesQuestObjectiveCredit() && m_loot)
+            {
+                if (chestLootCreated)
+                {
+                    if (Group* group = player->GetGroup())
+                    {
+                        for (GroupReference const& itr : group->GetMembers())
+                            if (itr.GetSource()->IsAtGroupRewardDistance(this) && m_loot->HasAllowedLooter(itr.GetSource()->GetGUID()))
+                                itr.GetSource()->KillCreditGO(info->entry, GetGUID());
+                    }
+                    else
+                        player->KillCreditGO(info->entry, GetGUID());
+                }
+                else if (laterOpener && m_loot->HasAllowedLooter(player->GetGUID()))
+                    player->KillCreditGO(info->entry, GetGUID());
+            }
 
             if (getLootState() != GO_ACTIVATED)
                 SetLootState(GO_ACTIVATED, player);

@@ -223,6 +223,10 @@ namespace Trinity::Rules
         virtual bool TrapPlayerCastBySelf() const = 0;
         /// true if a chest someone else opened first fills the quest and free for all items of a later opener who is not a looter yet
         virtual bool ChestShowsLootToLaterOpeners() const = 0;
+        /// true if opening a chest (type 3) counts for the opener's quest objectives of type GAMEOBJECT on that entry, as using a
+        /// goober does (with loot: group members at reward distance when the chest loot is created; without loot: each player's
+        /// first use); false: only goobers give that credit
+        virtual bool ChestOpenGivesQuestObjectiveCredit() const = 0;
         /// true if a control zone's capture time is computed in float and stops at minTime above maxSuperiority; false: the upstream
         /// linear formula (uint32 minTime - maxTime, extrapolated past maxSuperiority)
         virtual bool ControlZoneCaptureTimeCapped() const = 0;

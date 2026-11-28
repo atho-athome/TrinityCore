@@ -106,6 +106,7 @@ namespace Trinity::Rules
         bool ChestsOpenSeveralTimes() const override;
         bool TrapPlayerCastBySelf() const override;
         bool ChestShowsLootToLaterOpeners() const override;
+        bool ChestOpenGivesQuestObjectiveCredit() const override;
         bool ControlZoneCaptureTimeCapped() const override;
         bool FreeForAllLootCountsUnlootedItems() const override;
         bool InstanceAttunementIgnored() const override;

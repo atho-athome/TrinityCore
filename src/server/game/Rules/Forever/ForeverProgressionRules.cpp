@@ -618,6 +618,13 @@ namespace Trinity::Rules
         return true;
     }
 
+    // WoW Forever: quests such as 95322 "Get the Goods" (Bloodsail Trunk 639870, a type 3 chest without loot) have a GAMEOBJECT objective
+    // on a chest; opening it counts for that objective
+    bool ForeverProgressionRules::ChestOpenGivesQuestObjectiveCredit() const
+    {
+        return true;
+    }
+
     // the capture time stays between the zone's min and max time
     bool ForeverProgressionRules::ControlZoneCaptureTimeCapped() const
     {

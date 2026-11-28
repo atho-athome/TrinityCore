@@ -530,6 +530,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailProgressionRules::ChestOpenGivesQuestObjectiveCredit() const
+    {
+        return false;
+    }
+
     bool RetailProgressionRules::ControlZoneCaptureTimeCapped() const
     {
         return false;
