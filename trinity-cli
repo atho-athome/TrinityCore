@@ -998,6 +998,17 @@ ${C_B}Setup steps (setup runs these)${C_0}
   hosts [IP]               add "IP <portal name>" to /etc/hosts (needs sudo)
   account create <email> <password> [gm level 0-3]
 
+${C_B}Data${C_0} (read only: Forever community data and checks against this core, see tools/forever_data/README.md)
+  data schema list         every data command, its options and its output (add --text for a short list)
+  data fdb ...             ForeverDB.net addon data: fdb status | update | quest | npc | loot | vendor | ids | ...
+  data wh ...              Wowhead Forever crawl: wh status | quest | npc | object | item | ids | import | todo
+  data qdb ...             QuestieDB Forever (lookup only): qdb update | status | quest | npc | object | ids
+  data wcdb ...            WarcraftDB Forever (lookup only, cached, 3 s/request): wcdb fetch | quest | npc | object
+  data check ...           compare with the core (world DB of \$INSTALL_DIR/etc/worldserver.conf, client data):
+                             check quest | npc | loot | texts-de | gaps | show | sources, e.g.
+                             data check quest 97185 --text, data check npc --all --save,
+                             data check sources quest 97185 --text (one entity from all sources side by side)
+
 ${C_B}Other${C_0}
   launcher                 what players enter in the WoW Forever launcher (address, portal, key, region group, CA)
   doctor                   check the setup and say what is missing
@@ -1010,6 +1021,16 @@ ${C_B}Options${C_0}
 
 Every setting can also be given as an environment variable, e.g. INSTALL_DIR=/srv/forever ./trinity-cli build
 EOF
+}
+
+# data: tools/forever_data (Python standard library, read only). The checks read the worldserver.conf of the
+# install folder unless WORLDSERVER_CONF or --conf names another one.
+cmd_data() {
+    command -v python3 >/dev/null || die "python3 is needed for the data commands"
+    if [[ -z "${WORLDSERVER_CONF:-}" && -f "$INSTALL_DIR/etc/worldserver.conf" ]]; then
+        export WORLDSERVER_CONF="$INSTALL_DIR/etc/worldserver.conf"
+    fi
+    exec python3 -I "$TC_SRC/tools/forever_data/forever_data.py" "$@"
 }
 
 cmd_settings() {
@@ -1036,7 +1057,8 @@ main() {
     local cmd="${1:-help}" k
     [[ $# -gt 0 ]] && shift
     # Folders and the database login from the environment are kept for the next runs (JOBS etc. are one-off)
-    if [[ $cmd != help && $cmd != -h && $cmd != --help && $cmd != settings ]]; then
+    # (not for the read-only data command)
+    if [[ $cmd != help && $cmd != -h && $cmd != --help && $cmd != settings && $cmd != data ]]; then
         for k in BUILD_DIR INSTALL_DIR DB_HOST DB_PORT DB_USER DB_PASS DB_PREFIX MYSQL_ADMIN; do
             [[ -n "${ENV_SET[$k]+x}" ]] && save_setting "$k" "${ENV_SET[$k]}"
         done
@@ -1063,6 +1085,7 @@ main() {
         launcher|info)    cmd_launcher ;;
         setup)            cmd_setup "$@" ;;
         settings)         cmd_settings ;;
+        data)             cmd_data "$@" ;;
         help|-h|--help)   cmd_help ;;
         *) printf 'unknown command: %s\n\n' "$cmd" >&2; cmd_help >&2; exit 2 ;;
     esac
