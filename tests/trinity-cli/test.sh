@@ -216,6 +216,17 @@ kill %1 2>/dev/null; rm -f "$INSTALL_DIR/run/worldserver.pid"
 out=$(cli --dry-run start bnet)
 expect_contains "bnetserver does not start without the login certificate" "$out" "./trinity-cli cert"
 
+cli --dry-run start gateway >/dev/null
+expect_status "the gateway does not start without its config" 1 $?
+touch "$INSTALL_DIR/etc/gateway.toml"
+out=$(cli --dry-run start gateway)
+expect_contains "the gateway starts in a screen session with its config as the argument" "$out" \
+    "$SESSION_PREFIX-forevercore-gateway" "./forevercore-gateway $INSTALL_DIR/etc/gateway.toml"
+out=$(cli --dry-run start)
+if [[ "$out" != *forevercore-gateway* ]]; then ok "start all leaves out a gateway that is not installed"
+else fail "start all leaves out a gateway that is not installed" "$out"; fi
+rm -f "$INSTALL_DIR/etc/gateway.toml"
+
 reset
 cli start world >/dev/null
 expect_status "start without config says what to do" 1 $?
@@ -226,19 +237,23 @@ if command -v screen >/dev/null; then
     # stand-ins: worldserver quits on "server shutdown" from its console, bnetserver on a signal
     printf '#!/bin/bash\npwd > started_in\nwhile read -r l; do [[ $l == "server shutdown"* ]] && exit 0; done\n' > "$INSTALL_DIR/bin/worldserver"
     printf '#!/bin/bash\nsleep 300\n' > "$INSTALL_DIR/bin/bnetserver"
-    chmod +x "$INSTALL_DIR/bin/worldserver" "$INSTALL_DIR/bin/bnetserver"
+    printf '#!/bin/bash\necho "$@" > ../gateway_args\nsleep 300\n' > "$INSTALL_DIR/bin/forevercore-gateway"
+    touch "$INSTALL_DIR/etc/gateway.toml"
+    chmod +x "$INSTALL_DIR/bin/worldserver" "$INSTALL_DIR/bin/bnetserver" "$INSTALL_DIR/bin/forevercore-gateway"
 
     cli start >/dev/null
     sleep 1
     out=$(cli status)
     expect_contains "status shows both servers running after start" "$out" "worldserver  running" "bnetserver   running"
+    expect_contains "start all also starts an installed gateway" "$out" "forevercore-gateway running"
+    expect_contains "the gateway gets its config" "$(cat "$INSTALL_DIR/gateway_args" 2>/dev/null)" "$INSTALL_DIR/etc/gateway.toml"
     expect_contains "the server runs in its bin folder" "$(cat "$INSTALL_DIR/bin/started_in" 2>/dev/null)" "$INSTALL_DIR/bin"
     out=$(cli start world)
     expect_contains "starting a running server only says so" "$out" "already running"
 
     cli stop >/dev/null
     out=$(cli status)
-    expect_contains "stop stops both" "$out" "worldserver  stopped" "bnetserver   stopped"
+    expect_contains "stop stops both" "$out" "worldserver  stopped" "bnetserver   stopped" "forevercore-gateway stopped"
     expect_true "no screen sessions are left behind" bash -c "! screen -ls | grep -q '$SESSION_PREFIX-'"
     screen -ls 2>/dev/null | grep -o "[0-9]*\.$SESSION_PREFIX-[a-z]*" | xargs -r -I{} screen -S {} -X quit
 else

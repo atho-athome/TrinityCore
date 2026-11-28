@@ -775,21 +775,32 @@ cmd_setup() {
 # ---------------------------------------------------------------------------
 STOP_TIMEOUT="${STOP_TIMEOUT:-120}"
 
-# server_name <world|bnet|worldserver|bnetserver>
+GATEWAY=forevercore-gateway
+
+# server_name <world|bnet|gateway|worldserver|bnetserver|forevercore-gateway>
 server_name() {
     case "$1" in
         world|worldserver) echo worldserver ;;
         bnet|bnetserver|auth) echo bnetserver ;;
-        *) die "unknown server '$1' (world or bnet)" ;;
+        gateway|gw|wireguard|"$GATEWAY") echo "$GATEWAY" ;;
+        *) die "unknown server '$1' (world, bnet or gateway)" ;;
     esac
 }
 
-# servers_for <world|bnet|all|"">: the servers in start order (worldserver first, it creates the realm)
+# the WireGuard gateway for launcher players is optional: it belongs to "all" once it is installed with its config
+gateway_installed() { [[ -x "$INSTALL_DIR/bin/$GATEWAY" && -f "$INSTALL_DIR/etc/gateway.toml" ]]; }
+
+# servers_for <world|bnet|gateway|all|"">: the servers in start order (worldserver first, it creates the realm)
 servers_for() {
     case "${1:-all}" in
-        all) echo worldserver bnetserver ;;
+        all) echo worldserver bnetserver; if gateway_installed; then echo "$GATEWAY"; fi ;;
         *)   server_name "$1" ;;
     esac
+}
+
+# conf_of <server>: its config file
+conf_of() {
+    if [[ $1 == "$GATEWAY" ]]; then echo "$INSTALL_DIR/etc/gateway.toml"; else echo "$INSTALL_DIR/etc/$1.conf"; fi
 }
 
 session_of() { echo "$SESSION_PREFIX-$1"; }
@@ -800,13 +811,19 @@ server_pid() {
     pf="$(pidfile_of "$1")"
     [[ -f "$pf" ]] || return 1
     pid="$(cat "$pf")"
-    # alive, and still the server (not another program that got the pid after a crash)
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == "$1" ]] && echo "$pid"
+    # alive, and still the server (not another program that got the pid after a crash); comm is cut to 15 characters
+    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == "${1:0:15}" ]] && echo "$pid"
 }
 
 start_server() {
-    local name="$1" bin="$INSTALL_DIR/bin" conf="$INSTALL_DIR/etc/$1.conf" session pid
+    local name="$1" bin="$INSTALL_DIR/bin" conf session pid
+    conf="$(conf_of "$name")"
     session="$(session_of "$name")"
+    if [[ $name == "$GATEWAY" ]]; then
+        # built in the launcher repository (gateway/), see its README
+        [[ -x "$bin/$name" || $DRY_RUN -eq 1 ]] || die "$bin/$name not found. Copy the gateway built from the launcher repository there"
+        [[ -f "$conf" ]] || die "$conf not found. Write it from the gateway's example config (gateway/README.md of the launcher)"
+    fi
     [[ -x "$bin/$name" || $DRY_RUN -eq 1 ]] || die "$bin/$name not found. Build first: ./trinity-cli build"
     [[ -f "$conf" ]] || die "$conf not found. Write the configs first: ./trinity-cli config"
     if [[ $name == bnetserver && ! ( -f "$bin/forever.cert.pem" && -f "$bin/forever.key.pem" ) ]]; then
@@ -823,20 +840,25 @@ start_server() {
         warn "extract it with ./trinity-cli extract <client folder> (or copy dbc, gt, maps, vmaps, cameras there)"
     fi
 
-    step "Starting $name (console: ./trinity-cli console ${name%server})"
+    local short="${name%server}"
+    [[ $name == "$GATEWAY" ]] && short=gateway
+    step "Starting $name (console: ./trinity-cli console $short)"
     local pf
     pf="$(pidfile_of "$name")"
     [[ $DRY_RUN -eq 1 ]] || mkdir -p "$INSTALL_DIR/run" "$INSTALL_DIR/logs"
+    # the servers take "-c <config>", the gateway its config as the only argument
+    local flag=-c
+    [[ $name == "$GATEWAY" ]] && flag=""
     # bash -c '... exec': the pid written is the server's own pid
     # shellcheck disable=SC2016
     run screen -dmS "$session" -L -Logfile "$INSTALL_DIR/logs/$name-console.log" \
-        bash -c 'cd "$1" && echo $$ > "$2" && exec ./"$3" -c "$4"' _ "$bin" "$pf" "$name" "$conf"
+        bash -c 'cd "$1" && echo $$ > "$2" && exec ./"$3" ${4:+"$4"} "$5"' _ "$bin" "$pf" "$name" "$flag" "$conf"
     if [[ $DRY_RUN -eq 1 ]]; then
-        printf '+   (cd %s) ./%s -c %s\n' "$bin" "$name" "$conf"
+        printf '+   (cd %s) ./%s %s\n' "$bin" "$name" "${flag:+$flag }$conf"
         return
     fi
     sleep 2
-    server_pid "$name" >/dev/null || die "$name stopped right away. See: ./trinity-cli logs ${name%server} (and $INSTALL_DIR/logs/$name-console.log)"
+    server_pid "$name" >/dev/null || die "$name stopped right away. See: ./trinity-cli logs $short (and $INSTALL_DIR/logs/$name-console.log)"
 }
 
 stop_server() {
@@ -889,7 +911,7 @@ cmd_restart() { cmd_stop "${1:-all}"; cmd_start "${1:-all}"; }
 
 cmd_status() {
     local s pid
-    for s in worldserver bnetserver; do
+    for s in worldserver bnetserver $(if gateway_installed; then echo "$GATEWAY"; fi); do
         if pid="$(server_pid "$s")"; then
             printf '%-12s running (pid %s, screen %s)\n' "$s" "$pid" "$(session_of "$s")"
         else
@@ -898,7 +920,7 @@ cmd_status() {
     done
     if have ss; then
         local ports
-        ports="$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ':(1119|8081|8085)$' | sort -u | tr '\n' ' ' || true)"
+        ports="$(ss -ltnH 2>/dev/null | awk '{print $4}' | grep -E ':(1119|1120|8081|8085)$' | sort -u | tr '\n' ' ' || true)"
         printf 'listening    %s\n' "${ports:-none of 1119, 8081, 8085}"
     fi
 }
@@ -906,7 +928,7 @@ cmd_status() {
 cmd_console() {
     local name
     name="$(server_name "${1:-world}")"
-    server_pid "$name" >/dev/null || die "$name is not running (./trinity-cli start ${name%server})"
+    server_pid "$name" >/dev/null || die "$name is not running (./trinity-cli start ${1:-world})"
     info "Leave the console with Ctrl+A then D (the server keeps running). Ctrl+C would stop it."
     exec screen -r "$(session_of "$name")"
 }
@@ -917,7 +939,8 @@ cmd_logs() {
         world|worldserver) file=Server.log ;;
         bnet|bnetserver)   file=Bnet.log ;;
         db|sql)            file=DBErrors.log ;;
-        *) die "logs: world, bnet or db" ;;
+        gateway|gw|wireguard) file="$GATEWAY-console.log" ;;
+        *) die "logs: world, bnet, gateway or db" ;;
     esac
     [[ -f "$INSTALL_DIR/logs/$file" ]] || die "$INSTALL_DIR/logs/$file does not exist yet"
     exec tail -n 100 -F "$INSTALL_DIR/logs/$file"
@@ -947,12 +970,13 @@ ${C_B}Build${C_0}
   clean                    delete the build folder
 
 ${C_B}Server${C_0}
-  start [world|bnet|all]   start in the background (screen sessions), default all
-  stop [world|bnet|all]    stop cleanly (worldserver saves first)
-  restart [world|bnet|all]
-  status                   what runs, and the ports
-  console [world|bnet]     attach to the server console (leave with Ctrl+A then D)
-  logs [world|bnet|db]     follow a log file
+  start [world|bnet|gateway|all]   start in the background (screen sessions), default all
+                                   (all includes the WireGuard gateway once bin/$GATEWAY and etc/gateway.toml exist)
+  stop [world|bnet|gateway|all]    stop cleanly (worldserver saves first)
+  restart [world|bnet|gateway|all]
+  status                           what runs, and the ports
+  console [world|bnet|gateway]     attach to the server console (leave with Ctrl+A then D)
+  logs [world|bnet|gateway|db]     follow a log file
 
 ${C_B}Setup steps (setup runs these)${C_0}
   db init                  create the MySQL user and the four databases
