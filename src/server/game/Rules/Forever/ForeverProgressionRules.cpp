@@ -145,11 +145,15 @@ namespace Trinity::Rules
 
     uint32 ForeverProgressionRules::QuestXp(Player const& player, uint32 questLevel, uint32 xp, float xpMultiplier, int32 /*expansion*/) const
     {
-        // Classic 1.60 (vanilla, VMaNGOS Quest::XPValue): full XP up to 5 levels above the quest, then 80 / 60 / 40 / 20%, then
-        // 10%, rounded up (retail started cutting 2 levels above the quest and rounded to steps of 5 / 10 / 50)
+        // WoW Forever 1.60 (ForeverDB quest pages "Seen at several levels", 3644 quests): full XP up to
+        // 5 levels above the quest, then 80% (+6) and 60% (+7), and never less than 50% from +8 on (452 captures at +8 and above
+        // fit 0.5, none fits vanilla's 0.4 / 0.2 / 0.1). The product is rounded half up to steps of 5 (up to 100), 10 (up to
+        // 500), 25 (up to 1000) and 50 above, which reproduces all 2670 confirmed ForeverDB base values (vanilla rounded up).
         int32 levelsAbove = int32(player.GetLevel()) - int32(questLevel);
-        float factor = levelsAbove <= 5 ? 1.0f : levelsAbove == 6 ? 0.8f : levelsAbove == 7 ? 0.6f : levelsAbove == 8 ? 0.4f : levelsAbove == 9 ? 0.2f : 0.1f;
-        return uint32(std::ceil(xp * xpMultiplier * factor));
+        double factor = levelsAbove <= 5 ? 1.0 : levelsAbove == 6 ? 0.8 : levelsAbove == 7 ? 0.6 : 0.5;
+        double raw = double(xp) * xpMultiplier * factor;
+        double step = raw <= 100.0 ? 5.0 : raw <= 500.0 ? 10.0 : raw <= 1000.0 ? 25.0 : 50.0;
+        return uint32(std::floor(raw / step + 0.5) * step);
     }
 
     // Classic 1.60: the Zephras quests reward both the Windshapers (Horde) and the High Order (Alliance); the official beta only
