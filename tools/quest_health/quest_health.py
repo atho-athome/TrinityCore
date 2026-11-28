@@ -5,12 +5,17 @@ Reads the world database (through the mysql command line client, so it runs wher
 database module) and, when given, the client's DB2 folder. For every quest a player can start (its giver is spawned,
 or its start item drops somewhere) it checks:
 
-  giver/ender   the quest ender is spawned, or summoned by a SmartAI script
-  kill          a kill objective's creature is spawned, summoned, or is the kill credit of a spawned creature or a spell
+  giver/ender   the quest ender is spawned, or summoned by a SmartAI or C++ script
+  kill          a kill objective's creature is spawned, summoned (SmartAI, spell, C++ call site), or is the kill credit of a
+                spawned creature, a spell or a C++ KilledMonsterCredit call
   item          an item objective drops (any loot table, through references), is sold, given or rewarded by a quest, made by a
                 spell (DB2), given by a SmartAI script, or comes out of a container
   object        a "use object" objective's gameobject is spawned or summoned
-  trigger       an area trigger objective exists in the client data (DB2) or as a server-side area trigger
+  trigger       an area trigger objective exists in the client data (DB2) or as a server-side area trigger; an objective
+                with ObjectID -1 (any trigger) needs one of the quest's areatrigger_involvedrelation triggers in the client data
+                or a server-side area trigger whose SmartAI completes the quest, or a bound SpellScript that fills it
+  go there      a quest with flag 4 and no objective has an area trigger, a SmartAI/spell completion, or is named in the
+                C++ file of an AreaTriggerScript bound to a client trigger
   marker        the quest has objectives but no map area (quest_poi): low priority, the quest still works
 
 A finding means "no data source found". A C++ script can still give the credit or the item, so the report names the
@@ -105,25 +110,68 @@ def script_numbers(repo):
     return nums
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--repo', default='.')
-    ap.add_argument('--world', required=True, help='world database name, from WorldDatabaseInfo in worldserver.conf')
-    ap.add_argument('--db2', help='client DB2 folder (server data\\dbc\\enUS); without it spell and trigger checks are skipped')
-    ap.add_argument('--mysql', default='mysql')
-    ap.add_argument('--host', default='127.0.0.1')
-    ap.add_argument('--port', type=int, default=3306)
-    ap.add_argument('--socket', help='connect through this socket instead (Linux)')
-    ap.add_argument('--user', default='playerbot')
-    ap.add_argument('--password', default=None)
-    ap.add_argument('--out', default='quest-health.md')
-    ap.add_argument('--tsv')
-    ap.add_argument('--all', action='store_true', help='also check quests without a Classic level (retail data)')
-    ap.add_argument('--no-markers', action='store_true', help='leave out the "no map area" lines')
-    a = ap.parse_args()
-    db = Db(a)
-    d2 = load_db2(a.repo, a.db2)
-    in_code = script_numbers(a.repo)
+def script_calls(repo):
+    """creatures the C++ scripts summon, turn into (UpdateEntry) or give kill credit for, and the numbers named in the
+    file that defines each AreaTriggerScript. Call arguments are resolved through the enum / constexpr names of the same
+    folder (NPC_X = 1234) and array initializers (Enemies[] = { 1, 2 }); only names that look like creatures (npc, credit,
+    trigger, ... in the name) and literals count. A call site is no proof that the script is bound: check those in game."""
+    import re
+    const_re = re.compile(r'\b([A-Za-z_]\w*)\s*=\s*(\d{3,7})\b')
+    array_re = re.compile(r'\b([A-Za-z_]\w*)\s*(?:(?:\[[^\]]*\])+\s*=\s*\{|=\s*\{\s*\{)')   # X[] = { / std::array X = {{
+    call_re = re.compile(r'\b(?:\w*Summon\w*|\w*Credit\w*|UpdateEntry)\s*\(([^;]{0,400})')
+    word_re = re.compile(r'\b([A-Za-z_]\w*)(\s*\[)?|(?<![\w.])(\d{4,7})(?![\w.])')
+    creature_like = re.compile(r'npc|credit|trigger|creature|enem|templar|duke', re.I)
+    out = dict(creature=set(), at_numbers={}, spell_at_numbers={})
+    for root in ('src/server/scripts', 'src/server/game/Battlegrounds', 'src/server/game/OutdoorPvP'):
+        for dirpath, _, files in os.walk(os.path.join(repo, root)):
+            texts = []
+            for f in files:
+                if f.endswith(('.cpp', '.h')):
+                    with open(os.path.join(dirpath, f), encoding='latin-1') as fh:
+                        texts.append(re.sub(r'//[^\n]*', '', fh.read()))
+            consts, arrays = defaultdict(set), defaultdict(set)
+            for t in texts:
+                for name, val in const_re.findall(t):
+                    consts[name].add(int(val))
+                for m in array_re.finditer(t):
+                    depth, i = 1, m.end()
+                    while depth and i < len(t):
+                        depth += {'{': 1, '}': -1}.get(t[i], 0)
+                        i += 1
+                    arrays[m.group(1)].update(int(n) for n in re.findall(r'(?<![\w.])(\d{4,7})(?![\w.])', t[m.end():i]))
+            for t in texts:
+                for args in call_re.findall(t):
+                    for name, bracket, lit in word_re.findall(args):
+                        if lit:
+                            out['creature'].add(int(lit))
+                        elif bracket and name in arrays:
+                            out['creature'] |= arrays[name]
+                        elif name in consts and creature_like.search(name):
+                            out['creature'] |= consts[name]
+                # spell scripts that fill area trigger objectives themselves (ObjectID -1, e.g. a spot check on cast)
+                for m in re.finditer(r'\bclass\s+(\w+)\s*:\s*public\s+SpellScript\b[^{]*\{', t):
+                    depth, i = 1, m.end()
+                    while depth and i < len(t):
+                        depth += {'{': 1, '}': -1}.get(t[i], 0)
+                        i += 1
+                    if 'QUEST_OBJECTIVE_AREATRIGGER' in t[m.end():i]:
+                        out['spell_at_numbers'][m.group(1)] = {int(n) for n in re.findall(r'(?<![\w.])(\d{3,7})(?![\w.])', t[m.end():i])}
+                names = re.findall(r'AreaTriggerScript\s*\(\s*"(\w+)"', t)
+                if names:
+                    nums = {int(n) for n in re.findall(r'(?<![\w.])(\d{3,7})(?![\w.])', t)}
+                    for name in names:
+                        out['at_numbers'][name] = nums
+    return out
+
+
+def sweep(db, repo, db2=None, check_all=False, no_markers=False):
+    """Runs every check. db: anything with rows(sql) / ints(sql) / has_table(name) on the world database (read only).
+    Returns dict(startable=<number of quests checked>, checked={quest: dict(title, sort)}, findings=[(severity, quest,
+    title, sort, kind, what, script note)] sorted like the report). A severity above SEVERITY[kind] means the id is named
+    in the C++ scripts."""
+    d2 = load_db2(repo, db2)
+    in_code = script_numbers(repo)
+    cpp = script_calls(repo)
 
     spawned_c = db.ints('SELECT DISTINCT id FROM creature')
     spawned_g = db.ints('SELECT DISTINCT id FROM gameobject')
@@ -173,13 +221,29 @@ def main():
         enders[int(q)].add(('g', int(i)))
     disabled = db.ints('SELECT entry FROM disables WHERE sourceType = 1')
     # the quests of this game (Classic levels known); the rest of the retail data has givers in the world but is not offered
-    classic = db.ints('SELECT ID FROM quest_template_classic_level') if db.has_table('quest_template_classic_level') and not a.all else None
+    classic = db.ints('SELECT ID FROM quest_template_classic_level') if db.has_table('quest_template_classic_level') and not check_all else None
     addon_script = {int(r[0]): r[1] for r in db.rows("SELECT ID, ScriptName FROM quest_template_addon WHERE ScriptName <> ''")}
     c_script = {int(r[0]): r[1] for r in db.rows("SELECT entry, ScriptName FROM creature_template WHERE ScriptName <> ''")}
     g_script = {int(r[0]): r[1] for r in db.rows("SELECT entry, ScriptName FROM gameobject_template WHERE ScriptName <> ''")}
     trig_quests = db.ints('SELECT DISTINCT quest FROM areatrigger_involvedrelation')
+    involved = defaultdict(set)                         # quest -> area triggers that credit it (ObjectID -1 objectives use these)
+    for t, q in db.rows('SELECT id, quest FROM areatrigger_involvedrelation'):
+        involved[int(q)].add(int(t))
+    # server-side area triggers (areatrigger spawns, SmartAI source 12) that complete a quest (CALL_AREAEXPLOREDOREVENTHAPPENS 15,
+    # COMPLETE_QUEST 152); 152 also fills the quest's ObjectID -1 objective
+    at_sai_quest = db.ints('SELECT DISTINCT action_param1 FROM smart_scripts WHERE source_type = 12 AND action_type IN (15, 152) '
+                           'AND action_param1 > 0')
     custom_trig = db.ints('SELECT DISTINCT AreaTriggerId FROM areatrigger_create_properties') if db.has_table('areatrigger_create_properties') else set()
     poi = db.ints('SELECT DISTINCT QuestID FROM quest_poi')
+    # quests named in the C++ file of an AreaTriggerScript bound to a client trigger (areatrigger_scripts)
+    at_cpp_quests = set()
+    for t, name in db.rows('SELECT entry, ScriptName FROM areatrigger_scripts'):
+        if d2['area_triggers'] is None or int(t) in d2['area_triggers']:
+            at_cpp_quests |= cpp['at_numbers'].get(name, set())
+    # quests named in a SpellScript class bound in spell_script_names that fills QUEST_OBJECTIVE_AREATRIGGER objectives
+    spell_at_quests = set()
+    for (name,) in db.rows('SELECT DISTINCT ScriptName FROM spell_script_names'):
+        spell_at_quests |= cpp['spell_at_numbers'].get(name, set())
     names = {}
     for r in db.rows('SELECT entry, name FROM creature_template'):
         names[('c', int(r[0]))] = r[1]
@@ -187,7 +251,7 @@ def main():
         names[('g', int(r[0]))] = r[1]
 
     def is_spawned(k):
-        return (k[1] in spawned_c or k[1] in sai_c or k[1] in d2['summon_creature']) if k[0] == 'c' else \
+        return (k[1] in spawned_c or k[1] in sai_c or k[1] in d2['summon_creature'] or k[1] in cpp['creature']) if k[0] == 'c' else \
                (k[1] in spawned_g or k[1] in sai_g or k[1] in d2['summon_object'])
 
     # quests started by an item (the item's StartQuestID; quest_template.StartItem is the item handed out on accept)
@@ -203,6 +267,7 @@ def main():
 
     findings = []
     startable = 0
+    checked = []
     for qid, q in sorted(quests.items()):
         if qid in disabled or (classic is not None and qid not in classic):
             continue
@@ -212,6 +277,7 @@ def main():
                 for i in item_start.get(qid, ())):
             continue                                    # nobody and no item can start it: not part of this world (retail data)
         startable += 1
+        checked.append(qid)
         script = addon_script.get(qid) or next((c_script.get(k[1]) if k[0] == 'c' else g_script.get(k[1])
                                                 for k in givers | enders.get(qid, set())
                                                 if (c_script if k[0] == 'c' else g_script).get(k[1])), '')
@@ -230,13 +296,14 @@ def main():
                                                                           names.get(k, '?')) for k in sorted(ends)),
                 next((k[1] for k in sorted(ends) if k[1] in in_code), None))
         objs = objectives.get(qid, [])
-        if not objs and q['flags'] & 4 and qid not in trig_quests and qid not in sai_quest and qid not in d2['quest_complete']:
+        if not objs and q['flags'] & 4 and qid not in trig_quests and qid not in sai_quest and qid not in d2['quest_complete'] \
+                and qid not in at_cpp_quests:
             add('no-objective', 'a "go there" quest (flag 4) with no area trigger, script or spell to complete it', qid)
         for typ, obj, desc in objs:
             label = desc or str(obj)
             if typ == 0:   # kill / talk credit
                 if not (obj in spawned_c or obj in sai_c or obj in credit_of_spawned or obj in sai_credit
-                        or obj in d2['kill_credit'] or obj in d2['summon_creature']):
+                        or obj in d2['kill_credit'] or obj in d2['summon_creature'] or obj in cpp['creature']):
                     add('kill', 'creature %d (%s): not spawned, summoned, or anyone\'s kill credit; "%s"' % (obj, names.get(('c', obj), '?'), label), obj)
             elif typ == 1:
                 if obj not in item_sources:
@@ -245,13 +312,39 @@ def main():
                 if not (obj in spawned_g or obj in sai_g or obj in d2['summon_object']):
                     add('object', 'gameobject %d (%s) not spawned or summoned; "%s"' % (obj, names.get(('g', obj), '?'), label), obj)
             elif typ == 10:
-                known = d2['area_triggers'] is None or obj in d2['area_triggers'] or obj in custom_trig
+                if obj == -1:   # any trigger: areatrigger_involvedrelation names them (WorldSession::HandleAreaTriggerOpcode)
+                    known = d2['area_triggers'] is None or bool(involved[qid] & d2['area_triggers']) or qid in at_sai_quest or qid in spell_at_quests
+                else:
+                    known = d2['area_triggers'] is None or obj in d2['area_triggers'] or obj in custom_trig
                 if not known:
                     add('trigger', 'area trigger %d is not in the client data and not a server-side trigger; "%s"' % (obj, label), obj)
-        if objs and qid not in poi and not a.no_markers:
+        if objs and qid not in poi and not no_markers:
             add('marker', 'no map area (quest_poi)')
 
     findings.sort(key=lambda f: (f[0], f[3], f[1]))
+    return dict(startable=startable, findings=findings,
+                checked={qid: dict(title=quests[qid]['title'], sort=quests[qid]['sort']) for qid in checked})
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--repo', default='.')
+    ap.add_argument('--world', required=True, help='world database name, from WorldDatabaseInfo in worldserver.conf')
+    ap.add_argument('--db2', help='client DB2 folder (server data\\dbc\\enUS); without it spell and trigger checks are skipped')
+    ap.add_argument('--mysql', default='mysql')
+    ap.add_argument('--host', default='127.0.0.1')
+    ap.add_argument('--port', type=int, default=3306)
+    ap.add_argument('--socket', help='connect through this socket instead (Linux)')
+    ap.add_argument('--user', default='playerbot')
+    ap.add_argument('--password', default=None)
+    ap.add_argument('--out', default='quest-health.md')
+    ap.add_argument('--tsv')
+    ap.add_argument('--all', action='store_true', help='also check quests without a Classic level (retail data)')
+    ap.add_argument('--no-markers', action='store_true', help='leave out the "no map area" lines')
+    a = ap.parse_args()
+    res = sweep(Db(a), a.repo, a.db2, check_all=a.all, no_markers=a.no_markers)
+    startable, findings = res['startable'], res['findings']
+
     counts = defaultdict(int)
     for f in findings:
         counts[f[4]] += 1

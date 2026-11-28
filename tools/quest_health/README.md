@@ -9,6 +9,7 @@ an item objective nothing gives, a "use object" objective whose object is not in
 not know, a "go there" quest nothing completes, and (low priority) quests without a map area. Only quests of this game are
 checked (they have a Classic level, `quest_template_classic_level`) and only when their giver is spawned or their start item
 can be had. A line ending in "(id ... is in C++ scripts)" is probably handled by code: check those in game before changing data.
+The checks live in `sweep()`; the variant matrix (`tools/variant_matrix/quests.py`) imports it for its Quests areas.
 
     python -I tools/quest_health/quest_health.py --repo . --world <worldDB> --db2 "<server>\data\dbc\enUS" ^
         --mysql "<package>\mysql\bin\mysql.exe" --user playerbot --password playerbot --out quest-health.md --tsv quest-health.tsv
