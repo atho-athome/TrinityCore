@@ -37,15 +37,23 @@ VERDICTS = {
     'de_missing_in_ours': 'texts-de: de.wowhead has a German text, ours has none',
     'de_differs': 'texts-de: our German text differs from de.wowhead (after normalisation)',
     'de_no_source': 'texts-de: no German source text (no de.wowhead page or empty field)',
+    'de_objective_missing_in_ours': 'texts-de: de.wowhead has a German text for this quest objective, ours has none',
+    'de_objective_differs': 'texts-de: our German quest objective text differs from de.wowhead (after normalisation)',
+    'de_objective_no_source': 'texts-de: ours has no German text for this quest objective and there is no usable '
+                              'source (no de.wowhead page, or its objective rows cannot be mapped; see note)',
 }
 STATUS = {'agree': 'confirmed', 'single_source': 'determined', 'ours_differs': 'missing', 'missing_in_ours': 'missing',
           'ours_outside_interval': 'missing', 'de_missing_in_ours': 'missing', 'de_differs': 'missing',
+          'de_objective_missing_in_ours': 'missing', 'de_objective_differs': 'missing',
+          'de_objective_no_source': 'missing',
           'sources_disagree': 'unknown', 'only_in_ours': 'unknown', 'no_data': 'na', 'low_samples': 'na',
           'de_no_source': 'na'}
 # entity verdict = the first of these that one of its findings has
 PRIORITY = ['missing_in_ours', 'ours_outside_interval', 'ours_differs', 'de_missing_in_ours', 'de_differs',
-            'sources_disagree', 'only_in_ours', 'single_source', 'low_samples', 'de_no_source', 'agree', 'no_data']
-CHANGE_VERDICTS = ('missing_in_ours', 'ours_differs', 'ours_outside_interval', 'de_missing_in_ours', 'de_differs')
+            'de_objective_missing_in_ours', 'de_objective_differs', 'sources_disagree', 'only_in_ours',
+            'de_objective_no_source', 'single_source', 'low_samples', 'de_no_source', 'agree', 'no_data']
+CHANGE_VERDICTS = ('missing_in_ours', 'ours_differs', 'ours_outside_interval', 'de_missing_in_ours', 'de_differs',
+                   'de_objective_missing_in_ours', 'de_objective_differs')
 SOURCES = ('foreverdb', 'wowhead', 'client')
 MIN_SAMPLES = 50
 Z99 = 2.5758293035489    # two-sided 99%
@@ -357,14 +365,14 @@ class Core:
         except RuntimeError as e:
             raise common.ToolError('db_error', '%s (query: %s)' % (e, sql[:200]))
 
-    def q_in(self, sql, ids, chunk=5000):
+    def q_in(self, sql, ids, chunk=5000, hotfix=False):
         """sql has one {ids} placeholder; ids are ints; [] -> no query. ids=None -> the whole table ('1=1')."""
         if ids is None:
-            return self.q(sql.replace('IN ({ids})', 'IS NOT NULL'))
+            return self.q(sql.replace('IN ({ids})', 'IS NOT NULL'), hotfix)
         ids = sorted({int(i) for i in ids})
         out = []
         for i in range(0, len(ids), chunk):
-            out += self.q(sql.format(ids=','.join(map(str, ids[i:i + chunk]))))
+            out += self.q(sql.format(ids=','.join(map(str, ids[i:i + chunk]))), hotfix)
         return out
 
     # -------------------------------------------------- client DB2
@@ -552,7 +560,8 @@ FDB_QUESTIE_FILES = {'QuestQuestie.lua', 'QuestAtt.lua'}
 FDB_NO_EVIDENCE_FILES = {'QuestClassic.lua', 'QuestGuide.lua'}
 PARTIAL_FIELDS = {'starts', 'ends', 'objectives', 'starts_quests', 'ends_quests', 'vendor_items', 'zones'}
 FIELD_EQ = {'xp': eq_tolerance(0.02, 10), 'money': eq_tolerance(0, 0)}
-TARGET_FROM_SOURCES = ('ours_differs', 'missing_in_ours', 'de_missing_in_ours', 'de_differs')
+TARGET_FROM_SOURCES = ('ours_differs', 'missing_in_ours', 'de_missing_in_ours', 'de_differs',
+                       'de_objective_missing_in_ours', 'de_objective_differs')
 # check field -> ForeverDB field(s) whose provenance tag decides the group of the ForeverDB value
 FDB_FIELD = {'quest': {'side': ('side', 'races_mask'), 'classes': ('classes_mask',), 'prev': ('quests_before',),
                        'next': ('quests_after',)},
@@ -1534,24 +1543,239 @@ def _unbracket(s):
     return s[1:-1].strip() if len(s) > 1 and s[0] == '[' and s[-1] == ']' else s
 
 
-def check_texts_de(ids, wh, core):
-    ours, active, known = {}, set(), set()
+# quest_objectives with an English Description, their deDE row (quest_objectives_locale) and the type / ObjectID that a
+# linked de.wowhead objective row must match
+DE_OBJ_SQL = ("SELECT o.QuestID, o.ID, o.StorageIndex, o.Type, o.ObjectID, HEX(o.Description), HEX(l.Description) "
+              "FROM quest_objectives o LEFT JOIN quest_objectives_locale l ON l.ID = o.ID AND l.locale = 'deDE' "
+              "WHERE o.QuestID IN ({ids})")
+# --all: quests that lack a German objective text even without a de.wowhead page, restricted to quests a player can
+# get: active in ours, not disabled (disables sourceType 1) and with a creature / gameobject quest starter
+DE_OBJ_GAP_SQL = ("SELECT DISTINCT o.QuestID FROM quest_objectives o LEFT JOIN quest_objectives_locale l "
+                  "ON l.ID = o.ID AND l.locale = 'deDE' "
+                  "WHERE o.Description <> '' AND (l.Description IS NULL OR l.Description = '') "
+                  "AND o.QuestID IN (SELECT ID FROM quest_template_classic_level) "
+                  "AND o.QuestID NOT IN (SELECT entry FROM disables WHERE sourceType = 1) "
+                  "AND (o.QuestID IN (SELECT quest FROM creature_queststarter) "
+                  "OR o.QuestID IN (SELECT quest FROM gameobject_queststarter))")
+# every English objective text that has a German one in ours (for the derived suggestion)
+DE_OBJ_PAIRS_SQL = ("SELECT o.QuestID, HEX(o.Description), HEX(l.Description) FROM quest_objectives o "
+                    "JOIN quest_objectives_locale l ON l.ID = o.ID AND l.locale = 'deDE' "
+                    "WHERE o.Description <> '' AND l.Description <> ''")
+# de.wowhead appends the required count ("... Lagerfeuers (1)") and marks items the quest hands out
+# ("Totemtasche (Bereitgestellt)", quest 93227): both are page markup, not part of the objective text
+DE_OBJ_SUFFIX = re.compile(r'\s*\((?:\d+|Provided|Bereitgestellt|Zur Verfügung gestellt)\)\s*$')
+# quest_objectives.Type -> the link kind of a de.wowhead objective row (0 monster, 1 item, 2 gameobject, 3 talk to)
+DE_OBJ_KIND = {0: 'npc', 1: 'item', 2: 'object', 3: 'npc'}
+
+
+def our_objectives(core, ids):
+    """{quest: [{id, index, type, object_id, en, de}]}: the objectives with a non-empty English Description in
+    StorageIndex order (an objective without text is hidden in the client and has no German row to check)."""
+    out = {}
+    if not (core and core.db):
+        return out
+    for r in core.q_in(DE_OBJ_SQL, ids):
+        en = norm_text(_unhex(r[5]))
+        if not en:
+            continue
+        out.setdefault(int(r[0]), []).append({'id': int(r[1]), 'index': int(r[2]), 'type': int(r[3]),
+                                              'object_id': int(r[4]), 'en': en, 'de': _unhex(r[6]) or None})
+    for lst in out.values():
+        lst.sort(key=lambda o: (o['index'], o['id']))
+    return out
+
+
+def objective_gap_quests(core):
+    """Quests (active, not disabled, with a creature / gameobject starter) with an objective that lacks deDE."""
+    if not (core and core.db):
+        return set()
+    return {int(r[0]) for r in core.q(DE_OBJ_GAP_SQL)}
+
+
+def derived_objective_texts(core):
+    """{English objective text: {normalised German text: (German text, [quest ids])}} over all of ours."""
+    out = {}
+    if not (core and core.db):
+        return out
+    for r in core.q(DE_OBJ_PAIRS_SQL):
+        en, de = norm_text(_unhex(r[1])), _unhex(r[2])
+        nd = norm_de(de)
+        if en and nd:
+            out.setdefault(en, {}).setdefault(nd, (de, []))[1].append(int(r[0]))
+    return out
+
+
+def map_de_objectives(objs, rows, en_names=None):
+    """de.wowhead objective rows -> one German text (or None) per objective of ours. Conservative: the page must list
+    exactly as many rows as ours has objectives with English text (de.wowhead adds rows of its own, e.g. quest 97951
+    "Suche nach dem Jägerlager"), and a row that links an NPC / item / object must link the ObjectID of our objective
+    of the matching type. A row that is only the link and reads like the linked thing's German name (or that name is
+    unknown and the row is not our own German text) shows that name, not necessarily the objective text (quest 90702
+    "Object recovered" -> "Ring des gefallenen Soldaten"): it is used only when our English Description is that
+    thing's English name (en_names: objective_names(), {(kind, id): (English name, German name)}). The trailing " (N)"
+    count and "(Bereitgestellt)" are dropped. Returns (texts, reasons) with one entry per objective, or
+    (None, reason)."""
+    if rows is None:
+        return None, 'no de.wowhead page'
+    if not rows:
+        return None, 'de.wowhead page lists no objectives'
+    if len(rows) != len(objs):
+        return None, ('unmappable: de.wowhead lists %d objective row(s), ours has %d objective(s) with English text'
+                      % (len(rows), len(objs)))
+    for n, (row, o) in enumerate(zip(rows, objs), 1):
+        if row.get('id') is not None and (row.get('kind') != DE_OBJ_KIND.get(o['type']) or
+                                          int(row['id']) != o['object_id']):
+            return None, ('unmappable: de.wowhead row %d links %s=%s, ours StorageIndex %d is type %d ObjectID %d'
+                          % (n, row.get('kind'), row.get('id'), o['index'], o['type'], o['object_id']))
+    texts, reasons = [], []
+    for n, (row, o) in enumerate(zip(rows, objs), 1):
+        t, why = _de_obj_text(row.get('text')), None
+        if t and row.get('id') is not None and norm_text(row.get('name')) == norm_text(t):
+            en, de = (en_names or {}).get((row['kind'], int(row['id']))) or (None, None)
+            if de is not None:
+                shows_name = norm_text(de).casefold() == norm_text(t).casefold()
+            else:   # German name unknown: only a row that equals our own German objective text is known to be one
+                shows_name = norm_de(o['de']) != norm_de(t)
+            if shows_name and (not en or norm_text(en).casefold() != o['en'].casefold()):
+                t, why = None, ('de.wowhead row %d shows only the linked %s name, ours English text %r is not its name '
+                                '%r' % (n, row['kind'], o['en'], en))
+        texts.append(t)
+        reasons.append(why if t or why else 'de.wowhead row %d has no text' % n)
+    return texts, reasons
+
+
+def _de_obj_text(s):
+    s = s or ''
+    while True:
+        t = DE_OBJ_SUFFIX.sub('', s)
+        if t == s:
+            return s.strip() or None
+        s = t
+
+
+def objective_names(core, objs):
+    """{(kind, id): (English name, German name)} of the NPCs / objects / items our objectives name: creature_template /
+    gameobject_template and their deDE locale rows; items from the client ItemSparse (enUS, deDE) overridden by
+    hotfixes.item_sparse / item_sparse_locale."""
+    want = {}
+    for lst in objs.values():
+        for o in lst:
+            k = DE_OBJ_KIND.get(o['type'])
+            if k:
+                want.setdefault(k, set()).add(o['object_id'])
+    en, de = {}, {}
+    if not (core and core.db):
+        return {}
+    for k, table, col, lcol in (('npc', 'creature_template', 'name', 'Name'),
+                                ('object', 'gameobject_template', 'name', 'name')):
+        if want.get(k):
+            for r in core.q_in('SELECT entry, HEX(%s) FROM %s WHERE entry IN ({ids})' % (col, table), want[k]):
+                en[(k, int(r[0]))] = _unhex(r[1])
+            for r in core.q_in("SELECT entry, HEX(%s) FROM %s_locale WHERE locale = 'deDE' AND entry IN ({ids})"
+                               % (lcol, table), want[k]):
+                de[(k, int(r[0]))] = _unhex(r[1])
+    if want.get('item'):
+        for loc, d in (('enUS', en), ('deDE', de)):
+            sparse = core.db2('ItemSparse', loc) or {}
+            for i in want['item']:
+                if (sparse.get(i) or {}).get('Display'):
+                    d[('item', i)] = sparse[i]['Display']
+        if core.hotfix:
+            try:
+                for r in core.q_in('SELECT ID, HEX(Display) FROM item_sparse WHERE ID IN ({ids})', want['item'],
+                                   hotfix=True):
+                    if _unhex(r[1]):
+                        en[('item', int(r[0]))] = _unhex(r[1])
+                for r in core.q_in("SELECT ID, HEX(Display_lang) FROM item_sparse_locale WHERE locale = 'deDE' AND "
+                                   "ID IN ({ids})", want['item'], hotfix=True):
+                    if _unhex(r[1]):
+                        de[('item', int(r[0]))] = _unhex(r[1])
+            except common.ToolError as e:
+                core.warnings.append('hotfixes item_sparse not read: %s' % e.message)
+    return {k: (en.get(k), de.get(k)) for k in set(en) | set(de)}
+
+
+def _derived_note(f, qid, alts, sn):
+    """Adds the derived suggestion (same English text, exactly one German text elsewhere in ours) to finding f."""
+    if len(alts) > 1:
+        f['note'] = '; '.join(x for x in (f['note'], 'ours has %d different German texts for the same English text '
+                                          'elsewhere: no suggestion' % len(alts)) if x)
+        return
+    if not alts:
+        return
+    (nd, (de, qs)), = alts.items()
+    qs = sorted(set(qs) - {qid})
+    if not qs:
+        return
+    f['suggested_de'] = de
+    agree = '' if sn is None else '; matches de.wowhead' if nd == sn else '; differs from de.wowhead'
+    where = ', '.join(map(str, qs[:5])) + (', ...' if len(qs) > 5 else '')
+    f['note'] = '; '.join(x for x in (f['note'], (
+        'derived source (ours, not de.wowhead): the same English text has exactly one German text in %d other '
+        'objective(s) of ours (quest %s)%s' % (len(qs), where, agree))) if x)
+
+
+def de_objective_findings(qid, name, objs, rows, derived=None, en_names=None):
+    """Findings `de:objectives:<StorageIndex>` of one quest. objs: our_objectives()[qid]; rows: the de.wowhead
+    objective rows (None = no German page); derived: derived_objective_texts() (suggestions for missing texts);
+    en_names: objective_names()."""
+    texts, reasons = map_de_objectives(objs, rows, en_names)
+    out = []
+    for n, o in enumerate(objs):
+        src = texts[n] if texts else None
+        why = reasons[n] if texts else reasons
+        on, sn = norm_de(o['de']), norm_de(src)
+        if sn and o['en'] in (sn, norm_text(_unbracket(sn))):
+            sn, why = None, 'de.wowhead shows the English text (no German translation there)'
+        where = 'quest_objectives_locale ID %d (QuestId %d, StorageIndex %d)' % (o['id'], qid, o['index'])
+        if on is None:
+            v, note = ('de_objective_missing_in_ours', where) if sn else (
+                'de_objective_no_source', '; '.join(x for x in (why, where) if x))
+        elif sn is None:
+            v, note = 'de_no_source', why
+        elif on == sn:
+            v, note = 'single_source', None
+        elif re.sub(r'\s+', '', on) == re.sub(r'\s+', '', sn):
+            v, note = 'single_source', 'differs only in whitespace (Wowhead drops spaces around markup)'
+        else:
+            v, note = 'de_objective_differs', '%s; %s' % (where, _first_diff(on, sn))
+        f = finding('quest', qid, name, 'de:objectives:%d' % o['index'], v, o['de'], {'wowhead': src if sn else None},
+                    ['wowhead'] if sn else [], note, de_text=True)
+        f.update(objective_id=o['id'], storage_index=o['index'], en=o['en'])
+        if on is None and derived:
+            _derived_note(f, qid, derived.get(o['en']) or {}, sn)
+        out.append(f)
+    return out
+
+
+def check_texts_de(ids, wh, core, objectives_only=()):
+    """objectives_only: quest ids (added by --all for their objective gaps) that get only de:objectives findings."""
+    ours, active, known, objs, derived, en_titles, en_names = {}, set(), set(), {}, {}, {}, {}
     if core and core.db:
         for field, table, col, _ in DE_FIELDS:
             sql = "SELECT ID, HEX(%s) FROM %s WHERE locale = 'deDE' AND ID IN ({ids})" % (col, table)
             for r in core.q_in(sql, ids):
                 ours.setdefault(int(r[0]), {})[field] = _unhex(r[1])
-        known = {int(r[0]) for r in core.q_in("SELECT ID FROM quest_template WHERE ID IN ({ids})", ids)}
+        en_titles = {int(r[0]): _unhex(r[1]) for r in core.q_in(
+            "SELECT ID, HEX(LogTitle) FROM quest_template WHERE ID IN ({ids})", ids)}
+        known = set(en_titles)
         active = {int(r[0]) for r in core.q_in("SELECT ID FROM quest_template_classic_level WHERE ID IN ({ids})", ids)}
+        objs = our_objectives(core, ids)
+        en_names = objective_names(core, objs)
+        if any(o['de'] is None for lst in objs.values() for o in lst):
+            derived = derived_objective_texts(core)
+    objectives_only = set(objectives_only)
     ents = []
     for qid in ids:
         w = wh.quest(qid, de=True) if wh else None
         de = (w or {}).get('de') if w and w.get('found', True) is not False else None
         name = _de_title(w, de) if de else (w or {}).get('name')
+        if not name and qid in objectives_only:
+            name = (ours.get(qid) or {}).get('title') or en_titles.get(qid)
         en = ((w or {}).get('texts') or {}) if (w or {}).get('lang') == 'en' else {}
         en_title = (w or {}).get('name') if (w or {}).get('lang') == 'en' else None
         out = []
-        for field, table, col, wk in DE_FIELDS:
+        for field, table, col, wk in (DE_FIELDS if qid not in objectives_only else ()):
             o = (ours.get(qid) or {}).get(field)
             src = _de_title(w, de) if (de and field == 'title') else ((de or {}).get('texts') or {}).get(wk)
             on, sn = norm_de(o), norm_de(src)
@@ -1582,6 +1806,14 @@ def check_texts_de(ids, wh, core):
                 f['note'] = '; '.join(x for x in (f['note'], 'placeholder title (NYI / UNUSED / TXT): probably no '
                                                   'real content, check the quest first') if x)
             out.append(f)
+        if core and core.db and qid in active and objs.get(qid):
+            for f in de_objective_findings(qid, name, objs[qid], de.get('objectives') if de else None, derived,
+                                           en_names):
+                if f['actionable'] and PLACEHOLDER.search(name or ''):
+                    f['actionable'] = False
+                    f['note'] = '; '.join(x for x in (f['note'], 'placeholder title (NYI / UNUSED / TXT): probably '
+                                                      'no real content, check the quest first') if x)
+                out.append(f)
         ents.append(entity('quest', qid, name, out))
     return ents
 
@@ -1952,20 +2184,26 @@ def cmd_loot(args):
 
 def cmd_texts_de(args):
     db, wh, core, warn, timing = _setup(args)
+    extra = set()
     if args.all:
-        ids = sorted(set(wh.ids('quest_de')) if wh else ())
+        pages = set(wh.ids('quest_de')) if wh else set()
+        # quests a player can get that lack a German objective text show up even without a de.wowhead page
+        extra = objective_gap_quests(core) - pages
+        ids = sorted(pages | extra)
     else:
         ids = select_ids(args, 'quest', db, wh)
     t = time.time()
-    ents = check_texts_de(ids, wh, core)
+    ents = check_texts_de(ids, wh, core, objectives_only=extra)
     timing['check_s'] = round(time.time() - t, 2)
     lk = _lookups(args, ents, None, warn, timing)
     if core:
-        warn += core.warnings
+        warn += [w for w in dict.fromkeys(core.warnings) if w not in warn]   # ItemSparse enUS + deDE: same text
         core.close()
     if wh:
         wh.save_index()
-    finish(args, 'texts-de', ents, source_info(db, wh, core, lk), warn, timing, _options(args, len(ids)))
+    opts = _options(args, len(ids))
+    opts['objective_gap_quests_without_page'] = len(extra)
+    finish(args, 'texts-de', ents, source_info(db, wh, core, lk), warn, timing, opts)
 
 
 def cmd_gaps(args):

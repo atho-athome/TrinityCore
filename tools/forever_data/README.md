@@ -536,12 +536,14 @@ verdict `no_data`.
 | `check quest <ids> \| --all` | exists, title, level, min_level, side, classes, starts, ends, objectives, objective_counts, reward_items, reward_choice, xp, money, prev, next |
 | `check npc <ids> \| --all` | exists, name, subname, level, classification, faction, zones, spawn_coords, vendor_items, starts_quests, ends_quests |
 | `check loot <ids> [--by npc\|item] \| --all` | per (NPC, item): our drop chance against measured rates (`field` = `item:<id>`) |
-| `check texts-de <ids> \| --all` | German quest texts (`de:title`, `de:objective`, `de:description`, `de:progress`, `de:completion`) |
+| `check texts-de <ids> \| --all` | German quest texts (`de:title`, `de:objective`, `de:description`, `de:progress`, `de:completion`) and per-objective texts (`de:objectives:<StorageIndex>`, `quest_objectives_locale`) |
 | `check gaps [--kind quest,npc,object,item]` | ids ForeverDB (Forever evidence) or Wowhead know and ours lacks, plus a `counts` entity per kind |
 | `check show <kind> [ids]` | prints a result saved with `--save`; warns when it is older than `--max-age` hours (default 24) |
 
 `--all`: quest / npc = every id ForeverDB has Forever evidence for plus every crawled Wowhead page; loot = every NPC
-(or item) with Forever-measured ForeverDB loot or a Wowhead page; texts-de = every crawled `quest_de` page.
+(or item) with Forever-measured ForeverDB loot or a Wowhead page; texts-de = every crawled `quest_de` page plus
+every quest without one that lacks a German objective text (active in `quest_template_classic_level`, not disabled (`disables` sourceType 1), with a creature or gameobject
+quest starter; only its `de:objectives:*` fields are checked; option `objective_gap_quests_without_page`).
 Filters (all commands): `--only-verdict v1,v2`, `--field <prefix>` (e.g. `de:`, `item:`, `xp`), `--actionable`.
 `--save` writes the complete, unfiltered result to `<cache>/check/<kind>.json` (atomic) in addition to the output.
 
@@ -586,6 +588,8 @@ world_db, hotfixes_db, data_dir, commit, branch}}, data{summary, entities, optio
 | `low_samples` | loot: no measurement with n >= 50, never judged | na |
 | `de_missing_in_ours` / `de_differs` | German text missing in ours / different from de.wowhead | missing |
 | `de_no_source` | ours has a German text, there is no German source | na |
+| `de_objective_missing_in_ours` / `de_objective_differs` | German quest objective text missing in ours / different from de.wowhead | missing |
+| `de_objective_no_source` | ours lacks the German objective text and there is no usable source (no page, or not mappable; the note says why); never actionable | missing |
 
 `actionable` is the AGENTS.md evidence bar: a change verdict backed by two independent sources (ForeverDB and
 Wowhead) or by the client. German texts: de.wowhead or the client is enough (AGENTS.md section 3). Loot: both sources
@@ -649,6 +653,18 @@ reason to change the core.
   collapsed; a difference only in white space is no difference (note). Case and punctuation count. Wowhead's "Diese
   Quest ist nicht mehr im Spiel verfügbar" and texts equal to the English page are no German source. Quests not active
   in ours are `no_data`; placeholder titles (`<NYI>`, `<TXT>`, `UNUSED`, `REUSE`, ...) are not actionable.
+- **German objective texts** (`de:objectives:<StorageIndex>`): ours `quest_objectives_locale.Description` (deDE) of
+  every `quest_objectives` row with a non-empty English Description, in StorageIndex order; de.wowhead the objective
+  rows of the German page. Conservative mapping: the page must list exactly as many rows as ours has such objectives
+  (de.wowhead adds rows of its own, e.g. quest 97951 "Suche nach dem Jägerlager"), otherwise the whole page is
+  unmappable; a row that links an NPC / item / object must link our ObjectID of the matching type. The trailing
+  ` (N)` count and `(Bereitgestellt)` are dropped. A row that is only the link and shows the linked thing's German name
+  (quest 90702 "Object recovered" -> "Ring des gefallenen Soldaten") is used only when our English Description is
+  that thing's English name. A row equal to the English text (also `[English]`) is no German source. Findings carry
+  `objective_id`, `storage_index` and `en`. Derived suggestion: when ours lacks the German text and the same English
+  text has exactly one distinct German text elsewhere in ours, the finding gets `suggested_de` and a note that this is a
+  derived source (ours, not de.wowhead); it never makes a finding actionable. With several German texts the note says
+  "no suggestion".
 - **Gaps**: ours = `quest_template_classic_level`, `creature_template`, `gameobject_template`, client ItemSparse plus
   `hotfixes.item_sparse` (63 ItemSparse records are encrypted: absence is not proof). Wowhead ids are the crawled
   pages only.

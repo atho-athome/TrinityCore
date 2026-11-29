@@ -228,6 +228,16 @@ GLOSSARY = {
                      'Normalisierung) von de.wowhead.'},
     'v.de_no_source': {'t': 'kein deutscher Quelltext', 'd': 'Wir haben einen deutschen Text, aber es gibt keine '
                        'deutsche Quelle (keine de.wowhead-Seite oder leeres Feld).'},
+    'v.de_objective_missing_in_ours': {'t': 'deutsches Questziel fehlt', 'd': 'de.wowhead hat für dieses Questziel '
+                                       '(quest_objectives) einen deutschen Text, wir haben keine deDE-Zeile in '
+                                       'quest_objectives_locale.'},
+    'v.de_objective_differs': {'t': 'deutsches Questziel weicht ab', 'd': 'Unser deutscher Text eines Questziels '
+                               '(quest_objectives_locale) unterscheidet sich (nach Normalisierung) von de.wowhead.'},
+    'v.de_objective_no_source': {'t': 'deutsches Questziel fehlt, keine Quelle', 'd': 'Uns fehlt der deutsche Text '
+                                 'eines Questziels, aber es gibt keine verwendbare Quelle: keine de.wowhead-Seite, '
+                                 'oder ihre Zielzeilen lassen sich unseren Zielen nicht sicher zuordnen (siehe Notiz). '
+                                 'Nicht umsetzbar; ein Vorschlag aus unserer eigenen DB (gleicher englischer Text) '
+                                 'ist nur ein abgeleiteter Hinweis.'},
 
     # ---------------------------------------------------------------------------------------------- fields
     'f.exists': {'t': 'existiert', 'd': 'Gibt es die ID bei uns als aktiven Forever-Inhalt (Quest: Eintrag in '
@@ -285,6 +295,9 @@ GLOSSARY = {
     'f.de:title': {'t': 'deutscher Titel', 'd': 'quest_template_locale.LogTitle (deDE) gegen de.wowhead.com/forever.'},
     'f.de:description': {'t': 'deutsche Beschreibung', 'd': 'quest_template_locale.QuestDescription (deDE), der '
                          'Questtext, gegen de.wowhead.com/forever.'},
+    'f.de:objectives': {'t': 'deutsche Questziele', 'd': 'quest_objectives_locale.Description (deDE) je Questziel '
+                        '(Feld de:objectives:<StorageIndex>) gegen die Zielzeilen von de.wowhead.com/forever; nur '
+                        'zugeordnet, wenn die Seite genau so viele Zeilen hat wie wir Ziele mit englischem Text.'},
     'f.de:objective': {'t': 'deutsches Ziel', 'd': 'quest_template_locale.LogDescription (deDE), die Zielzeile im '
                        'Questlog, gegen de.wowhead.com/forever.'},
     'f.de:progress': {'t': 'deutscher Fortschrittstext', 'd': 'quest_request_items_locale.CompletionText (deDE), der '

@@ -141,6 +141,32 @@ class ReadKind(unittest.TestCase):
         self.assertIn('error', d['kinds']['npc'])           # not saved: an n/a kind, no exception
         json.dumps(d)
 
+    def test_texts_de_objectives(self):
+        missing = finding(4, 'de:objectives:0', 'de_objective_missing_in_ours', None, wh='Setzt Euch ans Feuer',
+                          evidence=['wowhead'], actionable=True)
+        nosrc = finding(96607, 'de:objectives:2', 'de_objective_no_source', None, evidence=[])
+        nosrc.update(note='no de.wowhead page', en='Sit near the campfire', suggested_de='Setzt Euch ans Feuer')
+        env = {'command': 'check texts-de --all --save', 'generated': '2026-11-28T10:00:00+00:00', 'sources': {},
+               'warnings': [], 'data': {'entities': [
+                   {'kind': 'quest', 'id': 4, 'name': 'Q4', 'verdict': 'de_objective_missing_in_ours',
+                    'findings': [missing]},
+                   {'kind': 'quest', 'id': 96607, 'name': 'Q', 'verdict': 'de_objective_no_source',
+                    'findings': [nosrc]}], 'options': {'all': True}, 'summary': {}}}
+        with open(os.path.join(self.tmp.name, 'check', 'texts-de.json'), 'w', encoding='utf-8') as fh:
+            json.dump(env, fh)
+        now = datetime.datetime(2026, 11, 28, 12, tzinfo=datetime.timezone.utc)
+        k = fc.read_kind(self.tmp.name, 'texts-de', now, 24 * 7, fc.TOP_DEFAULT)
+        self.assertEqual(k['actionable_by_field'], {'de:objectives': 1})
+        self.assertEqual(k['top'][0]['sources'][0], {'src': 'wowhead', 'value': 'Setzt Euch ans Feuer',
+                                                     'state': 'confirms'})
+        # the gap without a source is carried (visible), not actionable
+        self.assertEqual(k['nosource'], 1)
+        ns = k['nosource_top'][0]
+        self.assertEqual((ns['id'], ns['field'], ns['suggested_de'], ns['en']),
+                         (96607, 'de:objectives:2', 'Setzt Euch ans Feuer', 'Sit near the campfire'))
+        self.assertEqual(fc._field_group('item:5'), 'item')
+        self.assertEqual(fc._field_group('de:title'), 'de:title')
+
 
 if __name__ == '__main__':
     unittest.main()

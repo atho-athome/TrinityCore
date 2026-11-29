@@ -150,6 +150,90 @@ class TextsDe(unittest.TestCase):
         self.assertEqual(check._unbracket('[x] mehr'), '[x] mehr')
 
 
+def _obj(idx, en, de=None, typ=4, oid=0, rid=None):
+    return {'id': rid or 1000 + idx, 'index': idx, 'type': typ, 'object_id': oid, 'en': en, 'de': de}
+
+
+def _row(text, kind=None, eid=None, name=None):
+    return {'kind': kind, 'id': eid, 'name': name, 'count': None, 'provided': None, 'text': text}
+
+
+class TextsDeObjectives(unittest.TestCase):
+    def test_map_counts_must_match(self):
+        # quest 97951: de.wowhead adds a row of its own -> unmappable, never shifted onto our objectives
+        objs = [_obj(0, 'Search the hunter camp')]
+        texts, why = check.map_de_objectives(objs, [_row('Suche nach dem Jägerlager (1)'), _row('Sonstiges (1)')])
+        self.assertIsNone(texts)
+        self.assertIn('unmappable', why)
+        self.assertEqual(check.map_de_objectives(objs, None), (None, 'no de.wowhead page'))
+        self.assertIsNone(check.map_de_objectives(objs, [])[0])
+
+    def test_map_strips_suffixes(self):
+        objs = [_obj(0, 'Sit near the campfire'), _obj(1, 'Totem bag', typ=1, oid=7)]
+        texts, _ = check.map_de_objectives(objs, [_row('Setzt Euch an das Lagerfeuer (1)'),
+                                                  _row('Totemtasche (Bereitgestellt) (1)', 'item', 7, 'Totemtasche')],
+                                           {('item', 7): ('Totem bag', 'Totemtasche')})
+        self.assertEqual(texts, ['Setzt Euch an das Lagerfeuer', 'Totemtasche'])
+
+    def test_map_linked_id_must_match(self):
+        objs = [_obj(0, 'Wolf slain', typ=0, oid=5)]
+        texts, why = check.map_de_objectives(objs, [_row('Wolf getötet (8)', 'npc', 6, 'Wolf')])
+        self.assertIsNone(texts)
+        self.assertIn('links npc=6', why)
+        self.assertEqual(check.map_de_objectives(objs, [_row('Wolf getötet (8)', 'npc', 5, 'Wolf')])[0],
+                         ['Wolf getötet'])
+
+    def test_map_link_only_row(self):
+        # quest 90702: the page shows the linked item name, not the objective text "Object recovered"
+        objs = [_obj(0, 'Object recovered', typ=1, oid=9)]
+        rows = [_row('Ring des gefallenen Soldaten (1)', 'item', 9, 'Ring des gefallenen Soldaten')]
+        names = {('item', 9): ("Fallen Soldier's Ring", 'Ring des gefallenen Soldaten')}
+        texts, why = check.map_de_objectives(objs, rows, names)
+        self.assertEqual(texts, [None])
+        self.assertIn('shows only the linked item name', why[0])
+        # our English text is the item name: the row is the objective text
+        objs = [_obj(0, "Fallen Soldier's Ring", typ=1, oid=9)]
+        self.assertEqual(check.map_de_objectives(objs, rows, names)[0], ['Ring des gefallenen Soldaten'])
+
+    def test_findings(self):
+        objs = [_obj(0, 'Sit near the campfire'), _obj(1, 'Gain the buff', 'Erhaltet den Buff'),
+                _obj(2, 'Kill it', 'Tötet es'), _obj(3, 'Plain English')]
+        rows = [_row('Setzt Euch ans Feuer'), _row('Erhaltet  den Buff'), _row('Tötet das'),
+                _row('[Plain English]')]
+        fs = check.de_objective_findings(5, 'Q', objs, rows)
+        self.assertEqual([f['field'] for f in fs], ['de:objectives:%d' % i for i in range(4)])
+        self.assertEqual([f['verdict'] for f in fs], ['de_objective_missing_in_ours', 'single_source',
+                                                      'de_objective_differs', 'de_objective_no_source'])
+        self.assertEqual([f['actionable'] for f in fs], [True, False, True, False])
+        self.assertEqual(fs[0]['wowhead'], 'Setzt Euch ans Feuer')
+        self.assertIn('quest_objectives_locale ID 1000', fs[0]['note'])
+        self.assertEqual((fs[0]['objective_id'], fs[0]['storage_index'], fs[0]['en']),
+                         (1000, 0, 'Sit near the campfire'))
+        self.assertIn('English text', fs[3]['note'])
+        # quest 96607: no de.wowhead page -> visible, not actionable
+        fs = check.de_objective_findings(96607, 'Q', objs[:1], None)
+        self.assertEqual((fs[0]['verdict'], fs[0]['actionable']), ('de_objective_no_source', False))
+        self.assertIn('no de.wowhead page', fs[0]['note'])
+
+    def test_derived_suggestion(self):
+        objs = [_obj(0, 'Sit near the campfire')]
+        one = {'Sit near the campfire': {check.norm_de('Setzt Euch ans Feuer'): ('Setzt Euch ans Feuer', [7, 8])}}
+        f, = check.de_objective_findings(5, 'Q', objs, None, one)
+        self.assertEqual(f['verdict'], 'de_objective_no_source')
+        self.assertFalse(f['actionable'])
+        self.assertEqual(f['suggested_de'], 'Setzt Euch ans Feuer')
+        self.assertIn('derived source', f['note'])
+        self.assertIn('quest 7, 8', f['note'])
+        f, = check.de_objective_findings(5, 'Q', objs, [_row('Setzt Euch ans Feuer')], one)
+        self.assertIn('matches de.wowhead', f['note'])
+        two = {'Sit near the campfire': {'a': ('A', [7]), 'b': ('B', [8])}}
+        f, = check.de_objective_findings(5, 'Q', objs, None, two)
+        self.assertNotIn('suggested_de', f)
+        self.assertIn('no suggestion', f['note'])
+        self.assertEqual(check.STATUS['de_objective_no_source'], 'missing')
+        self.assertIn('de_objective_missing_in_ours', check.TARGET_FROM_SOURCES)
+
+
 class Cli(unittest.TestCase):
     """End to end without core data: every finding must be no_data (ours unknown), never a change verdict."""
 
@@ -297,6 +381,17 @@ class VerificationStub(unittest.TestCase):
         text, _, _ = check.verification_stub('gaps', ents, STUB_SOURCES, None, today='2026-11-28')
         self.assertIn('fdata.gaps.object.4:', text)
         self.assertIn('check show gaps 4 --text', text)
+
+    def test_texts_de_objective(self):
+        f = _finding('de:objectives:0', 'de_objective_missing_in_ours', True, None, None, 'Setzt Euch ans Feuer',
+                     evidence=('wowhead',))
+        f.update(objective_id=473701, storage_index=0, en='Sit near the campfire')
+        ents = [{'kind': 'quest', 'id': 96607, 'name': 'Q', 'verdict': 'de_objective_missing_in_ours',
+                 'status_suggestion': 'missing', 'findings': [f]}]
+        text, n_ent, n_f = check.verification_stub('texts-de', ents, STUB_SOURCES, None, today='2026-11-28')
+        self.assertEqual((n_ent, n_f), (1, 1))
+        self.assertIn('fdata.texts-de.96607:', text)
+        self.assertIn('de:objectives:0 (de_objective_missing_in_ours)', text)
 
     def test_none_actionable(self):
         text, n_ent, n_f = check.verification_stub('npc', STUB_ENTS[1:], STUB_SOURCES, None, today='2026-11-28')

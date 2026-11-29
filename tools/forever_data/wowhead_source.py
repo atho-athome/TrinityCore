@@ -224,7 +224,8 @@ class WH:
             r['warnings'].append('no valid English page (%s); record from the German page' % self.state('quest', qid))
         if dep is not None:
             r['de'] = {'name': dep.get('name'), 'texts': dep.get('texts'),
-                       'objectives': [{'kind': o['kind'], 'id': o['id'], 'count': o['count'], 'text': o['text']}
+                       'objectives': [{'kind': o['kind'], 'id': o['id'], 'name': o.get('name'), 'count': o['count'],
+                                       'provided': o.get('provided'), 'text': o['text']}
                                       for o in dep.get('objectives') or []],
                        'page_time': dep.get('page_time'), 'warnings': dep.get('warnings')}
             if en is not None:

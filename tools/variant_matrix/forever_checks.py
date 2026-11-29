@@ -29,11 +29,15 @@ LABEL = {'quest': 'Quests', 'npc': 'NPCs', 'loot': 'Loot (Dropchancen)', 'texts-
          'gaps': 'Lücken (IDs, die uns fehlen)'}
 # entity verdict order of check.py (PRIORITY): change verdicts first
 PRIORITY = ['missing_in_ours', 'ours_outside_interval', 'ours_differs', 'de_missing_in_ours', 'de_differs',
-            'sources_disagree', 'only_in_ours', 'single_source', 'low_samples', 'de_no_source', 'agree', 'no_data']
+            'de_objective_missing_in_ours', 'de_objective_differs', 'sources_disagree', 'only_in_ours',
+            'de_objective_no_source', 'single_source', 'low_samples', 'de_no_source', 'agree', 'no_data']
 VAL_MAX = 140
 NOTE_MAX = 300
 # actionable findings carried per kind by default: all of them while a kind has at most this many
 TOP_DEFAULT = 1000
+# non-actionable gaps carried per kind (no usable source, e.g. a German quest objective text nobody has): shown so the
+# gap is visible, never as work to do from the data alone
+NO_SOURCE_GAPS = ('de_objective_no_source',)
 DETAIL_LINES = 100   # lines of the 'Umsetzbar' detail text of a matrix row (the page lists all carried findings)
 BY_FIELD_IDS = 3
 # per-source states of a finding (sources / source_support); ours and the lookup sources are never evidence
@@ -41,7 +45,8 @@ PRIMARY = ('foreverdb', 'wowhead', 'client')
 LOOKUP = ('questiedb', 'warcraftdb')
 SUPPORT_SRCS = PRIMARY + LOOKUP
 # verdicts of check.py whose expected value is the sources' value (check.TARGET_FROM_SOURCES)
-TARGET_FROM_SOURCES = ('ours_differs', 'missing_in_ours', 'de_missing_in_ours', 'de_differs')
+TARGET_FROM_SOURCES = ('ours_differs', 'missing_in_ours', 'de_missing_in_ours', 'de_differs',
+                       'de_objective_missing_in_ours', 'de_objective_differs')
 # list fields that are partial observations (check.PARTIAL_FIELDS): a subset is no contradiction
 PARTIAL_FIELDS = {'starts', 'ends', 'objectives', 'starts_quests', 'ends_quests', 'vendor_items', 'zones'}
 
@@ -92,7 +97,10 @@ def _age_hours(generated, path, now):
 
 
 def _field_group(field):
-    return field.split(':')[0] if field.startswith('item:') else field
+    """item:<id> -> item, de:objectives:<StorageIndex> -> de:objectives, else the field."""
+    if field.startswith('item:'):
+        return 'item'
+    return 'de:objectives' if field.startswith('de:objectives:') else field
 
 
 def _sort_key(f):
@@ -254,6 +262,10 @@ def _compact(kind, f, options, lookups_loaded=()):
              vid=stub_id(kind, ek, f.get('id')), sources=source_states(f, lookups_loaded))
     if f.get('suggested_chance') is not None:
         c['suggested_chance'] = f['suggested_chance']
+    if f.get('suggested_de'):
+        c['suggested_de'] = _short(f['suggested_de'])
+    if f.get('en'):
+        c['en'] = _short(f['en'])
     return {k: v for k, v in c.items() if v not in (None, '', [])}
 
 
@@ -296,7 +308,7 @@ def read_kind(base, kind, now, max_age_h, top_n):
     loaded = tuple(k for k in LOOKUP if isinstance(src.get(k), dict))   # lookup sources the check had
     act, by_field, by_verdict, act_ents, counts = [], collections.Counter(), collections.Counter(), 0, {}
     support, support_all, combos, field_ids = {}, {}, collections.Counter(), {}
-    n_ent = 0
+    n_ent, nosrc = 0, []
     for e in ents:
         if not isinstance(e, dict):
             continue
@@ -312,6 +324,8 @@ def read_kind(base, kind, now, max_age_h, top_n):
             states = source_states(f, loaded)
             _support_add(support_all, states)
             if not f.get('actionable'):
+                if f.get('verdict') in NO_SOURCE_GAPS:
+                    nosrc.append(f)
                 continue
             has_act = True
             act.append(f)
@@ -333,7 +347,8 @@ def read_kind(base, kind, now, max_age_h, top_n):
                actionable_by_verdict=dict(by_verdict.most_common()), counts=counts,
                source_support=_support_sorted(support), source_support_all=_support_sorted(support_all),
                evidence_combos=dict(combos.most_common()), lookups_loaded=list(loaded),
-               top=[_compact(kind, f, res['options'], loaded) for f in act[:top_n]])
+               top=[_compact(kind, f, res['options'], loaded) for f in act[:top_n]],
+               nosource=len(nosrc), nosource_top=[_compact(kind, f, res['options'], loaded) for f in nosrc[:top_n]])
     return res
 
 
@@ -427,6 +442,9 @@ def add_rows(m, cell, fd, instances, variants):
                 'Belegt durch (Quellen-Kombination)': _counter_text(k.get('evidence_combos') or {}),
                 'Umsetzbar (die ersten %d)' % min(len(k['top']), DETAIL_LINES):
                     '\n'.join(finding_line(f) for f in k['top'][:DETAIL_LINES]),
+                'Ohne Quelle, nicht umsetzbar (die ersten %d von %d)' % (
+                    min(len(k.get('nosource_top') or []), DETAIL_LINES), k.get('nosource') or 0):
+                    '\n'.join(finding_line(f) for f in (k.get('nosource_top') or [])[:DETAIL_LINES]),
                 'Vorschläge für verification.yaml': './trinity-cli data check show %s --actionable '
                                                     '--verification-stub --text' % kind,
             }
