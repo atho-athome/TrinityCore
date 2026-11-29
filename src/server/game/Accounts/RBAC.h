@@ -765,6 +765,31 @@ enum RBACPermissions
     RBAC_PERM_COMMAND_LAUNCHER_ANNOUNCE                      = 1005, // .launcher announce [duration] text: a Forever launcher announcement (moderators)
     RBAC_PERM_COMMAND_LAUNCHER_LIST                          = 1006, // .launcher list: the active launcher announcements
     RBAC_PERM_COMMAND_LAUNCHER_REMOVE                        = 1007, // .launcher remove #id: delete a launcher announcement
+    RBAC_PERM_ADMIN_PANEL_LOGIN                              = 1100,
+    RBAC_PERM_ADMIN_ADDON_USE                                = 1101,
+    RBAC_PERM_ADMIN_SERVER_VIEW                              = 1102,
+    RBAC_PERM_ADMIN_SERVER_CONTROL                           = 1103,
+    RBAC_PERM_ADMIN_SERVER_KILL                              = 1104,
+    RBAC_PERM_ADMIN_REALM_EDIT                               = 1105,
+    RBAC_PERM_ADMIN_CHAR_VIEW                                = 1106,
+    RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE                      = 1107,
+    RBAC_PERM_ADMIN_CHAR_MODIFY                              = 1108,
+    RBAC_PERM_ADMIN_ITEM_GRANT                               = 1109,
+    RBAC_PERM_ADMIN_WORLD_SPAWN                              = 1110,
+    RBAC_PERM_ADMIN_SANCTION                                 = 1111,
+    RBAC_PERM_ADMIN_COMMAND_RAW                              = 1112,
+    RBAC_PERM_ADMIN_TICKETS                                  = 1113,
+    RBAC_PERM_ADMIN_SHOP                                     = 1114,
+    RBAC_PERM_ADMIN_AUDIT_VIEW                               = 1115,
+    RBAC_PERM_ADMIN_ROLES_MANAGE                             = 1116,
+    RBAC_PERM_ADMIN_CONTENT_VIEW                             = 1117,
+    RBAC_PERM_ADMIN_CONTENT_RUN                              = 1118,
+    RBAC_ROLE_ADMIN_VIEWER                                   = 1190,
+    RBAC_ROLE_ADMIN_SUPPORT                                  = 1191,
+    RBAC_ROLE_ADMIN_GAMEMASTER                               = 1192,
+    RBAC_ROLE_ADMIN_SENIOR_GM                                = 1193,
+    RBAC_ROLE_ADMIN_DEVELOPER                                = 1194,
+    RBAC_ROLE_ADMIN_OWNER                                    = 1195,
     RBAC_PERM_MAX
 };
 
