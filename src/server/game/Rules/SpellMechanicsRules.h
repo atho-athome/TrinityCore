@@ -40,6 +40,10 @@ namespace Trinity::Rules
         /// true: a player's Auto Shot (spell 75) needs half a second standing still before each shot, moving pauses it and a failed shot
         /// either waits or stops it (ClassicAutoShot.h); false: Auto Shot fires on the ranged swing timer alone
         virtual bool AutoShotHasWindup() const = 0;
+        /// true: a player's wand Shoot (an auto repeat spell other than Auto Shot whose SpellInterrupts carry the Movement flag: 5019)
+        /// needs half a second standing still before its first shot like Auto Shot, cannot be turned on while moving, and moving stops it
+        /// (ClassicAutoShot.h); false: Shoot starts and keeps shooting while the caster moves
+        virtual bool WandShootHasWindup() const = 0;
         /// true: stopping an auto repeat spell (Auto Shot, Shoot) lets a shot already in flight land; false: it is cancelled with the repeat
         virtual bool InFlightAutoRepeatShotLands() const = 0;
         /// true: only the first two damaging hits push back a cast or channel; false: every hit does

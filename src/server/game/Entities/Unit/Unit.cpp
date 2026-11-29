@@ -3047,9 +3047,13 @@ void Unit::_UpdateAutoRepeatSpell()
     if (HasAuraType(SPELL_AURA_DISABLE_AUTOATTACK))
         return;
 
+    // Classic 1.60: moving stops wand Shoot, during its wind-up too (SpellMechanicsRules::WandShootHasWindup). Spell::CheckMovement below
+    // only sees a cast time, and Shoot has none, so the wand kept shooting on the run.
+    bool const classicWandStopped = isMoving() && IsClassicWandShoot(autoRepeatSpellInfo) && !CanCastSpellWhileMoving(autoRepeatSpellInfo);
+
     // check "realtime" interrupts
     // don't cancel spells which are affected by a SPELL_AURA_CAST_WHILE_WALKING effect
-    if ((isMoving() && m_currentSpells[CURRENT_AUTOREPEAT_SPELL]->CheckMovement() != SPELL_CAST_OK) || IsNonMeleeSpellCast(false, false, true, autoRepeatSpellInfo->IsAutoShot()))
+    if (classicWandStopped || (isMoving() && m_currentSpells[CURRENT_AUTOREPEAT_SPELL]->CheckMovement() != SPELL_CAST_OK) || IsNonMeleeSpellCast(false, false, true, autoRepeatSpellInfo->IsAutoShot()))
     {
         // cancel wand shoot
         if (!autoRepeatSpellInfo->IsAutoShot())
@@ -3078,8 +3082,9 @@ void Unit::_UpdateAutoRepeatSpell()
             return;
         }
 
-    // Classic 1.60: moving pauses Auto Shot and restarts its half-second wind-up; no shot leaves while the hunter moves
-    if (classicAutoShot && isMoving())
+    // Classic 1.60: moving pauses Auto Shot and restarts its half-second wind-up; no shot leaves while the hunter moves, unless a cast while
+    // moving aura covers Auto Shot (Forever spell 1231601, aura 330, lists spell 75)
+    if (classicAutoShot && isMoving() && !CanCastSpellWhileMoving(autoRepeatSpellInfo))
     {
         m_classicAutoShotStillSince = GameTime::GetGameTimeMS();
         return;
@@ -3088,7 +3093,7 @@ void Unit::_UpdateAutoRepeatSpell()
     // castroutine
     if (isAttackReady(RANGED_ATTACK) && m_currentSpells[CURRENT_AUTOREPEAT_SPELL]->getState() != SPELL_STATE_PREPARING)
     {
-        if (classicAutoShot && !IsClassicAutoShotWindupDone())
+        if (!IsClassicRangedWindupDone(autoRepeatSpellInfo))
             return;
 
         // Check if able to cast
@@ -3203,10 +3208,10 @@ void Unit::SetCurrentCastSpell(Spell* pSpell)
         }
         case CURRENT_AUTOREPEAT_SPELL:
         {
-            // Classic 1.60: Auto Shot turned on (not the next shot of a running one) starts its half-second wind-up
-            // (SpellMechanicsRules::AutoShotHasWindup)
-            if (sRuleset.SpellMechanics().AutoShotHasWindup() && pSpell->GetSpellInfo()->Id == ClassicAutoShot::SpellId
-                && (!m_currentSpells[CSpellType] || m_currentSpells[CSpellType]->GetSpellInfo()->Id != ClassicAutoShot::SpellId))
+            // Classic 1.60: Auto Shot or wand Shoot turned on (not the next shot of a running one) starts its half-second wind-up
+            // (SpellMechanicsRules::AutoShotHasWindup, WandShootHasWindup)
+            if (HasClassicRangedWindup(pSpell->GetSpellInfo())
+                && (!m_currentSpells[CSpellType] || m_currentSpells[CSpellType]->GetSpellInfo()->Id != pSpell->GetSpellInfo()->Id))
             {
                 m_classicAutoShotStillSince = GameTime::GetGameTimeMS();
                 m_classicAutoShotLastReported = SPELL_CAST_OK;
@@ -3305,14 +3310,29 @@ void Unit::FinishSpell(CurrentSpellTypes spellType, SpellCastResult result /*= S
     spell->finish(result);
 }
 
-bool Unit::IsClassicAutoShotWindupDone() const
+bool Unit::IsClassicWandShoot(SpellInfo const* spellInfo) const
 {
-    if (GetTypeId() != TYPEID_PLAYER || !sRuleset.SpellMechanics().AutoShotHasWindup())
+    // the client data tells wand Shoot (5019) from Auto Shot (75): both repeat, only Shoot is interrupted by movement
+    return GetTypeId() == TYPEID_PLAYER && sRuleset.SpellMechanics().WandShootHasWindup() && spellInfo->IsAutoRepeatRangedSpell()
+        && !spellInfo->IsAutoShot() && spellInfo->InterruptFlags.HasFlag(SpellInterruptFlags::Movement);
+}
+
+bool Unit::HasClassicRangedWindup(SpellInfo const* spellInfo) const
+{
+    if (GetTypeId() != TYPEID_PLAYER)
+        return false;
+
+    return (sRuleset.SpellMechanics().AutoShotHasWindup() && spellInfo->Id == ClassicAutoShot::SpellId) || IsClassicWandShoot(spellInfo);
+}
+
+bool Unit::IsClassicRangedWindupDone(SpellInfo const* spellInfo) const
+{
+    if (!HasClassicRangedWindup(spellInfo))
         return true;
 
-    // Auto Shot not on yet: this is the shot that turns it on, the wind-up starts with it
+    // not on yet: this is the shot that turns it on, the wind-up starts with it
     Spell const* current = m_currentSpells[CURRENT_AUTOREPEAT_SPELL];
-    if (!current || current->GetSpellInfo()->Id != ClassicAutoShot::SpellId)
+    if (!current || current->GetSpellInfo()->Id != spellInfo->Id)
         return false;
 
     return ClassicAutoShot::IsWindupDone(GameTime::GetGameTimeMS(), m_classicAutoShotStillSince);

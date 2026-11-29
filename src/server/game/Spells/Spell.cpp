@@ -3575,7 +3575,17 @@ SpellCastResult Spell::prepare(SpellCastTargets const& targets, AuraEffect const
 
         // queue autorepeat spells for future repeating
         if (GetCurrentContainer() == CURRENT_AUTOREPEAT_SPELL && m_caster->IsUnit())
-            m_caster->ToUnit()->SetCurrentCastSpell(this);
+        {
+            // Classic 1.60: wand Shoot refused for moving is not queued (it would start once the player stops); the client has already
+            // lit the repeat and is told to turn it off (SpellMechanicsRules::WandShootHasWindup)
+            if (result == SPELL_FAILED_MOVING && m_caster->ToUnit()->IsClassicWandShoot(m_spellInfo))
+            {
+                if (Player* player = m_caster->ToPlayer())
+                    player->SendAutoRepeatCancel(player);
+            }
+            else
+                m_caster->ToUnit()->SetCurrentCastSpell(this);
+        }
 
         finish(result);
         return result;
@@ -6089,12 +6099,18 @@ SpellCastResult Spell::CheckCast(bool strict, int32* param1 /*= nullptr*/, int32
             if ((IsAutoRepeat() || m_spellInfo->CategoryId == 76) && !m_caster->ToUnit()->isAttackReady(RANGED_ATTACK))
                 return SPELL_FAILED_DONT_REPORT;
 
-            // SpellMechanicsRules::AutoShotHasWindup: Auto Shot waits for its half-second wind-up like it waits for the swing timer (queued,
-            // shot on a later update)
-            if (m_spellInfo->Id == ClassicAutoShot::SpellId && sRuleset.SpellMechanics().AutoShotHasWindup() && !m_caster->ToUnit()->IsClassicAutoShotWindupDone())
+            // SpellMechanicsRules::AutoShotHasWindup, WandShootHasWindup: Auto Shot and wand Shoot wait for their half-second wind-up like
+            // they wait for the swing timer (queued, shot on a later update)
+            if (!m_caster->ToUnit()->IsClassicRangedWindupDone(m_spellInfo))
                 return SPELL_FAILED_DONT_REPORT;
         }
     }
+
+    // SpellMechanicsRules::WandShootHasWindup: wand Shoot cannot be turned on while moving (it has no cast time, so CheckMovement in
+    // prepare lets it through; moving stops a running one in Unit::_UpdateAutoRepeatSpell)
+    if (Unit const* unitCaster = m_caster->ToUnit(); unitCaster && unitCaster->IsClassicWandShoot(m_spellInfo) && unitCaster->isMoving()
+        && !unitCaster->CanCastSpellWhileMoving(m_spellInfo))
+        return SPELL_FAILED_MOVING;
 
     if (m_spellInfo->HasAttribute(SPELL_ATTR7_DEBUG_SPELL) && m_caster->IsUnit() && !m_caster->ToUnit()->HasUnitFlag2(UNIT_FLAG2_ALLOW_CHEAT_SPELLS))
     {

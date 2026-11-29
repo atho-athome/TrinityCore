@@ -27,6 +27,7 @@ namespace Trinity::Rules
     {
     public:
         bool AutoShotHasWindup() const override;
+        bool WandShootHasWindup() const override;
         bool InFlightAutoRepeatShotLands() const override;
         bool PushbackHasHitLimit() const override;
         float PushbackReduction(Unit const* caster, float modifiedBase) const override;

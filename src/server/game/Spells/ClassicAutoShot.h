@@ -30,6 +30,10 @@
 // - A shot that cannot be taken either waits (out of range, facing, line of sight: the hunter can fix that by moving or turning) or
 //   stops Auto Shot (no ammo, wrong or no ranged weapon, a dead or friendly target). The reason is told once, not every update: the
 //   server used to repeat the error to the client every half second while the toggle stayed on.
+// Wand Shoot (5019, SpellMechanicsRules::WandShootHasWindup) has the same half-second wind-up before its first shot ("Wands now require
+// you to stand still for 0.5 seconds before shooting", Blizzard's WoW Forever beta notes), but moving stops it instead of pausing it (the
+// client data marks Shoot, not Auto Shot, as interrupted by movement) and it cannot be turned on while moving (SPELL_FAILED_MOVING).
+// A failed wand shot stops the repeat, as upstream.
 namespace ClassicAutoShot
 {
     constexpr uint32_t SpellId = 75;
