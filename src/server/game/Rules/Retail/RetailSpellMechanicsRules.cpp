@@ -29,6 +29,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailSpellMechanicsRules::WandShootHasWindup() const
+    {
+        return false;
+    }
+
     bool RetailSpellMechanicsRules::InFlightAutoRepeatShotLands() const
     {
         return false;

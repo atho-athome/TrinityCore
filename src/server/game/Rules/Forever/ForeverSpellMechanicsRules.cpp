@@ -33,6 +33,15 @@ namespace Trinity::Rules
         return true;
     }
 
+    bool ForeverSpellMechanicsRules::WandShootHasWindup() const
+    {
+        // Blizzard, WoW Forever beta notes (us.forums.blizzard.com/en/wow/raw/2360696/6): "Wands now require you to stand still for
+        // 0.5 seconds before shooting, matching early versions of World of Warcraft." Kaivax, 23 Sep 2026 (t/2359185): the "0.5-second
+        // cast time that precedes a Hunter's auto-shot or the use of a wand" was too short in beta, fix announced. The client data marks
+        // Shoot 5019 as interrupted by movement (SpellInterrupts InterruptFlags 15), Auto Shot 75 not (1): moving stops the wand.
+        return true;
+    }
+
     bool ForeverSpellMechanicsRules::InFlightAutoRepeatShotLands() const
     {
         return true;

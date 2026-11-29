@@ -1498,9 +1498,15 @@ class TC_GAME_API Unit : public WorldObject
         void FinishSpell(CurrentSpellTypes spellType, SpellCastResult result = SPELL_CAST_OK);
 
         void CancelAutoRepeatSpell();
-        // Classic 1.60: whether Auto Shot (75) may take a shot now as far as the wind-up goes: it is already on and the unit has stood
-        // still for half a second (players only; ClassicAutoShot.h)
-        bool IsClassicAutoShotWindupDone() const;
+        // Classic 1.60 (ClassicAutoShot.h): whether this player's wand Shoot is the Classic one (SpellMechanicsRules::WandShootHasWindup:
+        // no start while moving, moving stops it), and whether the spell needs the half-second wind-up (that wand Shoot, or Auto Shot 75
+        // under SpellMechanicsRules::AutoShotHasWindup)
+        bool IsClassicWandShoot(SpellInfo const* spellInfo) const;
+        bool HasClassicRangedWindup(SpellInfo const* spellInfo) const;
+        // Classic 1.60: whether that spell may take a shot now as far as the wind-up goes: it is already the unit's auto repeat spell and
+        // the unit has stood still for half a second since it was turned on (Auto Shot: also since it last moved). true for spells
+        // without the wind-up.
+        bool IsClassicRangedWindupDone(SpellInfo const* spellInfo) const;
 
         // set withDelayed to true to account delayed spells as cast
         // delayed+channeled spells are always accounted as cast
@@ -1943,8 +1949,8 @@ class TC_GAME_API Unit : public WorldObject
 
         void _UpdateAutoRepeatSpell();
 
-        // Classic 1.60 Auto Shot (ClassicAutoShot.h): game time the hunter last moved or turned Auto Shot on (the half-second wind-up
-        // counts from here), and the last failure reason told to the client (told once, not every update)
+        // Classic 1.60 Auto Shot and wand Shoot (ClassicAutoShot.h): game time the player last moved (Auto Shot) or turned the repeat on
+        // (the half-second wind-up counts from here), and the last Auto Shot failure reason told to the client (told once, not every update)
         uint32 m_classicAutoShotStillSince = 0;
         SpellCastResult m_classicAutoShotLastReported = SPELL_CAST_OK;
 
