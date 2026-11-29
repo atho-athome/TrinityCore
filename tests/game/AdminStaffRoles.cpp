@@ -17,7 +17,9 @@
 
 #include "tc_catch2.h"
 
-#include "RBACStaffRoles.h"
+#include "RBAC.h"
+#include <array>
+#include <compare>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -25,18 +27,66 @@
 #include <set>
 #include <sstream>
 #include <string>
-#include <utility>
 #include <vector>
 
 using namespace rbac;
 
 namespace
 {
-    std::set<uint32> Ids(std::initializer_list<uint32> ids) { return std::set<uint32>(ids); }
+    struct RoleLink
+    {
+        uint32 role;
+        uint32 linked;
+
+        friend auto operator<=>(RoleLink const&, RoleLink const&) = default;
+    };
+
+    constexpr std::array<RoleLink, 24> StaffRoleLinks =
+    { {
+        { RBAC_ROLE_ADMIN_VIEWER,     RBAC_PERM_ADMIN_PANEL_LOGIN },
+        { RBAC_ROLE_ADMIN_VIEWER,     RBAC_PERM_ADMIN_SERVER_VIEW },
+        { RBAC_ROLE_ADMIN_SUPPORT,    RBAC_ROLE_ADMIN_VIEWER },
+        { RBAC_ROLE_ADMIN_SUPPORT,    RBAC_PERM_ADMIN_ADDON_USE },
+        { RBAC_ROLE_ADMIN_SUPPORT,    RBAC_PERM_ADMIN_CHAR_VIEW },
+        { RBAC_ROLE_ADMIN_SUPPORT,    RBAC_PERM_ADMIN_SANCTION },
+        { RBAC_ROLE_ADMIN_SUPPORT,    RBAC_PERM_ADMIN_TICKETS },
+        { RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_ROLE_ADMIN_SUPPORT },
+        { RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_PERM_ADMIN_CHAR_MODIFY },
+        { RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_PERM_ADMIN_ITEM_GRANT },
+        { RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_PERM_ADMIN_WORLD_SPAWN },
+        { RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_PERM_ADMIN_CONTENT_VIEW },
+        { RBAC_ROLE_ADMIN_SENIOR_GM,  RBAC_ROLE_ADMIN_GAMEMASTER },
+        { RBAC_ROLE_ADMIN_SENIOR_GM,  RBAC_PERM_ADMIN_SERVER_CONTROL },
+        { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_ROLE_ADMIN_SENIOR_GM },
+        { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_PERM_ADMIN_SERVER_KILL },
+        { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_PERM_ADMIN_COMMAND_RAW },
+        { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_PERM_ADMIN_CONTENT_RUN },
+        { RBAC_ROLE_ADMIN_OWNER,      RBAC_ROLE_ADMIN_DEVELOPER },
+        { RBAC_ROLE_ADMIN_OWNER,      RBAC_PERM_ADMIN_REALM_EDIT },
+        { RBAC_ROLE_ADMIN_OWNER,      RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE },
+        { RBAC_ROLE_ADMIN_OWNER,      RBAC_PERM_ADMIN_SHOP },
+        { RBAC_ROLE_ADMIN_OWNER,      RBAC_PERM_ADMIN_AUDIT_VIEW },
+        { RBAC_ROLE_ADMIN_OWNER,      RBAC_PERM_ADMIN_ROLES_MANAGE },
+    } };
+
+    std::set<uint32> StaffRolePermissions(uint32 roleId)
+    {
+        std::set<uint32> granted;
+        for (auto const& [role, linked] : StaffRoleLinks)
+        {
+            if (role != roleId)
+                continue;
+            if (linked >= RBAC_ROLE_ADMIN_VIEWER)
+                granted.merge(StaffRolePermissions(linked));
+            else
+                granted.insert(linked);
+        }
+        return granted;
+    }
 
     std::filesystem::path const AdminRbacSql = std::filesystem::path(TC_SOURCE_DIR) / "sql" / "custom" / "auth" / "2026_11_29_00_auth_admin_rbac.sql";
 
-    std::vector<std::string> Statements()
+    std::vector<std::string> AdminRbacSqlStatements()
     {
         std::ifstream in(AdminRbacSql, std::ios::binary);
         std::stringstream text;
@@ -49,7 +99,7 @@ namespace
         return statements;
     }
 
-    bool Targets(std::string const& statement, std::string const& verb, std::string const& table)
+    bool IsStatementOnTable(std::string const& statement, std::string const& verb, std::string const& table)
     {
         return std::regex_search(statement, std::regex("^\\s*" + verb + "[^`]*`" + table + "`", std::regex::icase));
     }
@@ -58,33 +108,33 @@ namespace
     {
         std::map<uint32, std::string> names;
         std::regex const row(R"(\((\d+),\s*'([^']*)'\))");
-        for (std::string const& statement : Statements())
-            if (Targets(statement, "INSERT", "rbac_permissions"))
+        for (std::string const& statement : AdminRbacSqlStatements())
+            if (IsStatementOnTable(statement, "INSERT", "rbac_permissions"))
                 for (std::sregex_iterator it(statement.begin(), statement.end(), row), end; it != end; ++it)
                     names[std::stoul((*it)[1])] = (*it)[2];
         return names;
     }
 
-    std::set<std::pair<uint32, uint32>> SqlLinks()
+    std::set<RoleLink> SqlLinks()
     {
-        std::set<std::pair<uint32, uint32>> links;
+        std::set<RoleLink> links;
         std::regex const row(R"(\((\d+),\s*(\d+)\))");
-        for (std::string const& statement : Statements())
-            if (Targets(statement, "INSERT", "rbac_linked_permissions"))
+        for (std::string const& statement : AdminRbacSqlStatements())
+            if (IsStatementOnTable(statement, "INSERT", "rbac_linked_permissions"))
                 for (std::sregex_iterator it(statement.begin(), statement.end(), row), end; it != end; ++it)
-                    links.emplace(std::stoul((*it)[1]), std::stoul((*it)[2]));
+                    links.insert({ uint32(std::stoul((*it)[1])), uint32(std::stoul((*it)[2])) });
         return links;
     }
 }
 
 TEST_CASE("Admin staff roles grant the permissions of the spec, each role on top of the one below", "[rbac][admin]")
 {
-    std::set<uint32> const viewer = Ids({ 1100, 1102 });
-    std::set<uint32> const support = Ids({ 1100, 1101, 1102, 1106, 1111, 1113 });
-    std::set<uint32> const gamemaster = Ids({ 1100, 1101, 1102, 1106, 1108, 1109, 1110, 1111, 1113, 1117 });
-    std::set<uint32> const seniorGm = Ids({ 1100, 1101, 1102, 1103, 1106, 1108, 1109, 1110, 1111, 1113, 1117 });
-    std::set<uint32> const developer = Ids({ 1100, 1101, 1102, 1103, 1104, 1106, 1108, 1109, 1110, 1111, 1112, 1113, 1117, 1118 });
-    std::set<uint32> const owner = Ids({ 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118 });
+    std::set<uint32> const viewer = { 1100, 1102 };
+    std::set<uint32> const support = { 1100, 1101, 1102, 1106, 1111, 1113 };
+    std::set<uint32> const gamemaster = { 1100, 1101, 1102, 1106, 1108, 1109, 1110, 1111, 1113, 1117 };
+    std::set<uint32> const seniorGm = { 1100, 1101, 1102, 1103, 1106, 1108, 1109, 1110, 1111, 1113, 1117 };
+    std::set<uint32> const developer = { 1100, 1101, 1102, 1103, 1104, 1106, 1108, 1109, 1110, 1111, 1112, 1113, 1117, 1118 };
+    std::set<uint32> const owner = { 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118 };
 
     CHECK(StaffRolePermissions(RBAC_ROLE_ADMIN_VIEWER) == viewer);
     CHECK(StaffRolePermissions(RBAC_ROLE_ADMIN_SUPPORT) == support);
@@ -150,26 +200,24 @@ TEST_CASE("The admin RBAC SQL names permissions 1100-1118 as in the spec and the
     CHECK(SqlPermissions() == expected);
 }
 
-TEST_CASE("The admin RBAC SQL links exactly the staff role mapping of RBACStaffRoles.h", "[rbac][admin][sql]")
+TEST_CASE("The admin RBAC SQL links exactly the staff role mapping of the spec", "[rbac][admin][sql]")
 {
     REQUIRE(std::filesystem::is_regular_file(AdminRbacSql));
-    std::set<std::pair<uint32, uint32>> expected;
-    for (auto const& [role, linked] : StaffRoleLinks)
-        expected.emplace(role, linked);
+    std::set<RoleLink> const expected(StaffRoleLinks.begin(), StaffRoleLinks.end());
     CHECK(expected.size() == StaffRoleLinks.size());
     CHECK(SqlLinks() == expected);
 }
 
 TEST_CASE("The admin RBAC SQL leaves existing permissions, roles, defaults and account grants alone", "[rbac][admin][sql]")
 {
-    std::vector<std::string> const statements = Statements();
+    std::vector<std::string> const statements = AdminRbacSqlStatements();
     REQUIRE_FALSE(statements.empty());
     for (std::string const& statement : statements)
     {
         INFO(statement);
-        bool const insertPermission = Targets(statement, "INSERT INTO", "rbac_permissions");
-        bool const insertLink = Targets(statement, "INSERT INTO", "rbac_linked_permissions");
-        bool const deleteOwnLinks = Targets(statement, "DELETE FROM", "rbac_linked_permissions")
+        bool const insertPermission = IsStatementOnTable(statement, "INSERT INTO", "rbac_permissions");
+        bool const insertLink = IsStatementOnTable(statement, "INSERT INTO", "rbac_linked_permissions");
+        bool const deleteOwnLinks = IsStatementOnTable(statement, "DELETE FROM", "rbac_linked_permissions")
             && std::regex_search(statement, std::regex(R"(WHERE\s+`?id`?\s+BETWEEN\s+1190\s+AND\s+1195\s*$)", std::regex::icase));
         CHECK((insertPermission || insertLink || deleteOwnLinks));
         CHECK_FALSE(std::regex_search(statement, std::regex(R"(\bREPLACE\b)", std::regex::icase)));
