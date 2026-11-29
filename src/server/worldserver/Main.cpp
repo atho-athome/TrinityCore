@@ -17,6 +17,7 @@
 
 #include "Common.h"
 #include "AccountMgr.h"
+#include "AdminService.h"
 #include "AppenderDB.h"
 #include "AsyncAcceptor.h"
 #include "AuthenticationPackets.h"
@@ -431,6 +432,15 @@ int main(int argc, char** argv)
         ///- Clean database before leaving
         ClearOnlineAccounts(realmId);
     });
+
+    if (sConfigMgr->GetBoolDefault("Admin.Enable", false) && !sAdminService.Start(*ioContext))
+    {
+        TC_LOG_ERROR("server.worldserver", "Failed to start the admin service");
+        World::StopNow(ERROR_EXIT_CODE);
+        return 1;
+    }
+
+    auto sAdminServiceHandle = Trinity::make_unique_ptr_with_deleter<&Trinity::Admin::AdminService::Stop>(&sAdminService);
 
     // Set server online (allow connecting now)
     LoginDatabase.DirectPExecute("UPDATE realmlist SET flag = flag & ~{}, population = 0 WHERE id = '{}'", Trinity::Legacy::REALM_FLAG_OFFLINE, realmId);

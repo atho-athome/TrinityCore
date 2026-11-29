@@ -153,6 +153,11 @@ public:
             error.assign(static_cast<int>(::ERR_get_error()), boost::asio::error::get_ssl_category());
     }
 
+    void set_verify_mode(boost::asio::ssl::verify_mode mode)
+    {
+        _sslSocket.set_verify_mode(mode);
+    }
+
 protected:
     boost::asio::ssl::stream<WrappedStream> _sslSocket;
 };
