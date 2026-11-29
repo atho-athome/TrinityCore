@@ -1,0 +1,35 @@
+# Manual verification of the variant matrix (tools/variant_matrix).
+#
+# One entry per feature id (the id the report shows in the detail view, e.g. rule.CombatRules.GlancingChance,
+# sql.world.2026_11_28_15_world_forever_quest_learning_to_ride, push.114344, config.worldserver.Game.Ruleset),
+# one block per variant (retail / forever / classic). An entry here wins over what the collectors detected.
+#
+#   status:  confirmed | determined | partial | reference | assumed | upstream | missing | unknown | na
+#            confirmed  = matches the client DB2 / official DBCache.bin, or two independent Forever sources agree
+#            determined = one Forever community source (say which, and the sample size for rates)
+#            reference  = vanilla reference only (VMaNGOS/CMaNGOS), not Forever evidence
+#            assumed    = set or written by hand
+#   source:  where the value comes from (as in the SQL header / commit message)
+#   evidence: list of commits, files, push ids, links
+#   ingame:  {date: YYYY-MM-DD, by: <tester>, result: ok | wrong, note: ...}  (tested in game against the official realm)
+#   note:    free text
+#
+# An id that no collector knows becomes a row of its own (area "Manuell"): use it for features that are not a single
+# file or method (a quest chain, a dungeon, a class). Give such a row a `title` and an `area` at the top level.
+#
+# Example:
+#
+# rule.CombatRules.GlancingChance:
+#   forever:
+#     status: determined
+#     source: "VMaNGOS formula, glancing rate measured on the official realm (n=412 swings, 23.8 %)"
+#     ingame: {date: 2026-12-01, by: Cheety, result: ok}
+#
+# quest.chain.learning_to_ride:
+#   title: "Learning to Ride (all races)"
+#   area: Quests
+#   forever:
+#     status: partial
+#     note: "Forsaken and Troll done (97203, 97202), Tauren missing"
+
+{}

@@ -1,0 +1,51 @@
+# Variants (matrix columns) and the running instances that belong to them.
+# Paths may start with ~. Config files are read for their values (passwords are redacted in the report); the
+# *DatabaseInfo keys of an instance's worldserver.conf name the databases that are queried read-only (SELECT in a
+# READ ONLY session). Leave an instance out, or set `database: false`, to skip the database for it.
+
+variants:
+  - key: retail
+    label: Retail (upstream)
+    ruleset: retail
+    protocol: retail
+    note: "Game.Ruleset = retail. Noch kein Realm, Retail-Login nie mit echtem Client getestet."
+  - key: forever
+    label: WoW Forever 1.60.1
+    ruleset: forever
+    protocol: classic
+    # official client caches (logged in on the official servers): Blizzard's hotfix waves
+    dbcache:
+      - ~/wowclient/_forever_/Cache/ADB/deDE/DBCache.bin
+      - ~/wowclient/_forever_/Cache/ADB/enUS/DBCache.bin
+  - key: classic
+    label: Classic (geplant)
+    planned: true
+    note: "Weder Ruleset noch Protokoll vorhanden (Entscheidung 2026-11-23: nur retail + forever)."
+
+instances:
+  - name: TS1
+    variant: forever
+    realm: 70
+    worldserver: ~/forever-test/etc/worldserver.conf
+    bnetserver: ~/forever-test/etc/bnetserver.conf
+
+# config keys always shown (besides every key that differs from the .conf.dist); trailing * = prefix
+config_keys:
+  - Game.Ruleset
+  - RealmID
+  - Realm.AlsoAcceptBuilds
+  - WorldServerPort
+  - InstanceServerPort
+  - BindIP
+  - DataDir
+  - LogsDir
+  - Network.SkipBuildAuthKeyCheck
+  - "*DatabaseInfo"
+  - Classic.*
+
+# tables counted per database (SQL LIKE patterns)
+tables:
+  world: ["classic\\_%", "serverside\\_%"]
+  hotfixes: ["classic\\_%"]
+  characters: ["classic\\_%"]
+  auth: ["battlenet\\_account\\_%", "battle\\_pet%"]
