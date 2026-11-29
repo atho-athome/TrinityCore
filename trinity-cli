@@ -11,7 +11,7 @@ TC_CONFIG="${TC_CONFIG:-$TC_SRC/.trinity-cli.conf}"
 # ---------------------------------------------------------------------------
 SETTING_KEYS=(BUILD_DIR INSTALL_DIR BUILD_TYPE TOOLS JOBS CMAKE_EXTRA
               DB_HOST DB_PORT DB_USER DB_PASS DB_PREFIX MYSQL_ADMIN
-              PUBLIC_IP LOGIN_HOST SIGNUP SIGNUP_INVITE SESSION_PREFIX TDB_URL)
+              PUBLIC_IP LOGIN_HOST SIGNUP SIGNUP_INVITE SESSION_PREFIX RUN_MODE TDB_URL)
 
 declare -A ENV_SET=()
 for k in "${SETTING_KEYS[@]}"; do
@@ -35,6 +35,7 @@ LOGIN_HOST="trinity.actual.battle.net"   # portal name: the client logs in to it
 SIGNUP=0                # 1: launchers may create accounts (LoginREST.Registration.Enable)
 SIGNUP_INVITE=""        # code a sign-up needs (empty: none)
 SESSION_PREFIX="tc"
+RUN_MODE="screen"       # screen or systemd (user units, see ./trinity-cli units)
 TDB_URL="https://github.com/Karrz1/TrinityCore/releases/download/forever-tdb-2026-10-14/TDB_full_forever_2026_10_14.7z"
 
 if [[ -f "$TC_CONFIG" ]]; then
@@ -458,7 +459,7 @@ cmd_db_update() {
     local bin="$INSTALL_DIR/bin" conf="$INSTALL_DIR/etc/worldserver.conf"
     [[ -f "$conf" || $DRY_RUN -eq 1 ]] || die "$conf not found. Write the configs first: ./trinity-cli config"
     [[ -x "$bin/worldserver" || $DRY_RUN -eq 1 ]] || die "$bin/worldserver not found. Build first: ./trinity-cli build"
-    if server_pid worldserver >/dev/null; then die "worldserver is running; it updates the databases itself on start"; fi
+    if running_in worldserver >/dev/null; then die "worldserver is running; it updates the databases itself on start"; fi
     step "Importing and updating the databases (the first import takes several minutes)"
     run_in "$bin" ./worldserver -c "$conf" -u
     set_realm_address
@@ -681,9 +682,16 @@ cmd_doctor() {
     yes_if() { if "$@"; then echo 1; else echo 0; fi; }
 
     step "Tools"
-    for t in cmake git mysql screen openssl curl; do
+    for t in cmake git mysql openssl curl; do
         check "$(yes_if have "$t")" "$t" "./trinity-cli deps"
     done
+    if [[ $RUN_MODE == systemd ]]; then
+        check "$(yes_if have systemctl)" "systemctl" "install systemd, or: ./trinity-cli units use screen"
+        check "$(yes_if unit_installed worldserver)" "systemd user unit $(unit_of worldserver)" "./trinity-cli units install"
+        check "$(yes_if unit_installed bnetserver)" "systemd user unit $(unit_of bnetserver)" "./trinity-cli units install"
+    else
+        check "$(yes_if have screen)" "screen" "./trinity-cli deps"
+    fi
     check "$(yes_if test -n "$(sevenzip_cmd)")" "7z" "./trinity-cli deps"
 
     step "Build and install ($INSTALL_DIR)"
@@ -771,7 +779,8 @@ cmd_setup() {
 }
 
 # ---------------------------------------------------------------------------
-# start / stop / status: each server runs in its own screen session, its pid in $INSTALL_DIR/run
+# start / stop / status: each server runs in its own screen session, its pid in $INSTALL_DIR/run,
+# or with RUN_MODE=systemd as a systemd user unit (./trinity-cli units)
 # ---------------------------------------------------------------------------
 STOP_TIMEOUT="${STOP_TIMEOUT:-120}"
 
@@ -815,8 +824,138 @@ server_pid() {
     [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && [[ "$(ps -p "$pid" -o comm= 2>/dev/null)" == "${1:0:15}" ]] && echo "$pid"
 }
 
+short_of() { if [[ $1 == "$GATEWAY" ]]; then echo gateway; else echo "${1%server}"; fi; }
+
+unit_dir() { echo "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"; }
+realm_of() { conf_value "$INSTALL_DIR/etc/worldserver.conf" RealmID "$REALM_ID"; }
+
+unit_of() {
+    case "$1" in
+        worldserver) echo "forever-world@$(realm_of).service" ;;
+        bnetserver)  echo forever-bnet.service ;;
+        *)           echo forever-gateway.service ;;
+    esac
+}
+
+unit_files_of() {
+    if [[ $1 == worldserver ]]; then
+        echo "$(unit_dir)/forever-world@.service"
+        echo "$(unit_dir)/$(unit_of worldserver).d/install.conf"
+    else
+        echo "$(unit_dir)/$(unit_of "$1")"
+    fi
+}
+
+unit_installed() {
+    local f
+    while read -r f; do [[ -f "$f" ]] || return 1; done < <(unit_files_of "$1")
+}
+
+unit_state() {
+    unit_installed "$1" && have systemctl || return 0
+    systemctl --user is-active "$(unit_of "$1")" 2>/dev/null || true
+}
+
+unit_running() { [[ "$(unit_state "$1")" =~ ^(active|activating|reloading|deactivating)$ ]]; }
+
+unit_pid() { systemctl --user show -p MainPID --value "$(unit_of "$1")" 2>/dev/null || true; }
+
+running_in() {
+    if server_pid "$1" >/dev/null; then echo screen
+    elif unit_running "$1"; then echo systemd
+    else return 1; fi
+}
+
+sd_escape() { printf '%s' "$1" | sed -e 's/%/%%/g' -e 's/[\\"]/\\&/g' -e 's/\$/$$/g'; }
+
+unit_exec() {
+    local flag="-c "
+    [[ $1 == "$GATEWAY" ]] && flag=""
+    printf 'WorkingDirectory=%s\nExecStart="%s" %s"%s"\n' "${INSTALL_DIR//%/%%}/bin" \
+        "$(sd_escape "$INSTALL_DIR/bin/$1")" "$flag" "$(sd_escape "$(conf_of "$1")")"
+}
+
+unit_text() {
+    local name="$1" id description
+    case "$name" in
+        worldserver) id="forever-world-%i"; description="ForeverCore worldserver (realm %i)" ;;
+        bnetserver)  id="forever-bnet"; description="ForeverCore bnetserver" ;;
+        *)           id="forever-gateway"; description="ForeverCore WireGuard gateway" ;;
+    esac
+    printf '%s\n' "[Unit]" "Description=$description" "StartLimitIntervalSec=600" "StartLimitBurst=10" "" \
+        "[Service]" "Type=simple"
+    if [[ $name == worldserver ]]; then echo "Environment=TC_CONSOLE_ENABLE=0"; else unit_exec "$name"; fi
+    printf '%s\n' "Restart=on-failure" "RestartSec=10" "TimeoutStopSec=$STOP_TIMEOUT" \
+        "StandardInput=null" "StandardOutput=journal" "StandardError=journal" "SyslogIdentifier=$id" \
+        "LimitNOFILE=65536" "LimitCORE=infinity" "" "[Install]" "WantedBy=default.target"
+}
+
+write_unit() {
+    local file="$1" text="$2"
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '+ write %s\n%s\n' "$file" "$text" | sed '2,$s/^/    /'
+        return
+    fi
+    if [[ -f "$file" && "$(cat "$file")" != "$text" ]]; then
+        confirm "Overwrite $file?" || die "$file differs and was left unchanged (use -y to overwrite)"
+    fi
+    mkdir -p "$(dirname "$file")"
+    printf '%s\n' "$text" > "$file"
+}
+
+cmd_units_install() {
+    local name files world_unit
+    have systemctl || [[ $DRY_RUN -eq 1 ]] || die "systemctl not found: systemd user units need systemd"
+    world_unit="$(unit_of worldserver)"
+    step "Writing the systemd user units into $(unit_dir)"
+    for name in worldserver bnetserver "$GATEWAY"; do
+        mapfile -t files < <(unit_files_of "$name")
+        write_unit "${files[0]}" "$(unit_text "$name")"
+        [[ ${#files[@]} -lt 2 ]] || write_unit "${files[1]}" "$(echo "[Service]"; unit_exec "$name")"
+    done
+    run systemctl --user daemon-reload
+    info "units: $world_unit, forever-bnet.service, forever-gateway.service"
+    info "Use them for start, stop, restart and status: ./trinity-cli units use systemd (back: units use screen)"
+    info "Start at boot: systemctl --user enable $world_unit forever-bnet.service"
+    info "Keep them running without a login (once, needs sudo): sudo loginctl enable-linger $(id -un)"
+}
+
+cmd_units() {
+    case "${1:-}" in
+        install) cmd_units_install ;;
+        use)
+            case "${2:-}" in
+                systemd)
+                    if ! unit_installed worldserver || ! unit_installed bnetserver; then
+                        die "the units are not installed. Write them first: ./trinity-cli units install"
+                    fi
+                    save_setting RUN_MODE systemd
+                    info "start, stop, restart and status now use the systemd user units" ;;
+                screen)
+                    save_setting RUN_MODE screen
+                    info "start, stop, restart and status now use screen sessions" ;;
+                *) die "units use: systemd or screen" ;;
+            esac ;;
+        *) die "units: install or use <systemd|screen>" ;;
+    esac
+}
+
+start_unit() {
+    local name="$1" unit
+    unit="$(unit_of "$name")"
+    unit_installed "$name" || die "the unit $unit is not installed. Write it first: ./trinity-cli units install"
+    have systemctl || die "systemctl not found: systemd user units need systemd"
+    step "Starting $name (systemd user unit $unit, output: journalctl --user -u $unit)"
+    [[ $DRY_RUN -eq 1 ]] || mkdir -p "$INSTALL_DIR/logs"
+    run systemctl --user start "$unit"
+    [[ $DRY_RUN -eq 1 ]] && return
+    sleep 2
+    unit_running "$name" || die "$name stopped right away. See: journalctl --user -u $unit"
+}
+
 start_server() {
-    local name="$1" bin="$INSTALL_DIR/bin" conf session pid
+    local name="$1" bin="$INSTALL_DIR/bin" conf session pid short
+    short="$(short_of "$name")"
     conf="$(conf_of "$name")"
     session="$(session_of "$name")"
     if [[ $name == "$GATEWAY" ]]; then
@@ -831,17 +970,25 @@ start_server() {
         return 1
     fi
     if pid="$(server_pid "$name")"; then
+        [[ $RUN_MODE == screen ]] || die "$name runs in the screen session $session (pid $pid). Stop it first: ./trinity-cli stop $short"
         info "$name is already running (pid $pid)"
         return 0
     fi
-    have screen || die "screen not found, run: ./trinity-cli deps"
+    if unit_running "$name"; then
+        [[ $RUN_MODE == systemd ]] || die "$name runs as the systemd user unit $(unit_of "$name"). Stop it first: ./trinity-cli stop $short"
+        info "$name is already running (systemd user unit $(unit_of "$name"))"
+        return 0
+    fi
+    [[ $RUN_MODE == systemd ]] || have screen || die "screen not found, run: ./trinity-cli deps"
     if [[ $name == worldserver && ! -d "$INSTALL_DIR/data/maps" ]]; then
         warn "no client data in $INSTALL_DIR/data: worldserver will stop after loading the databases."
         warn "extract it with ./trinity-cli extract <client folder> (or copy dbc, gt, maps, vmaps, cameras there)"
     fi
 
-    local short="${name%server}"
-    [[ $name == "$GATEWAY" ]] && short=gateway
+    if [[ $RUN_MODE == systemd ]]; then
+        start_unit "$name"
+        return
+    fi
     step "Starting $name (console: ./trinity-cli console $short)"
     local pf
     pf="$(pidfile_of "$name")"
@@ -865,7 +1012,12 @@ stop_server() {
     local name="$1" pid session i
     session="$(session_of "$name")"
     if ! pid="$(server_pid "$name")"; then
-        info "$name is not running"
+        if unit_running "$name"; then
+            step "Stopping $name (systemd user unit $(unit_of "$name"))"
+            run systemctl --user stop "$(unit_of "$name")"
+        else
+            info "$name is not running"
+        fi
         return 0
     fi
     step "Stopping $name (pid $pid)"
@@ -910,10 +1062,17 @@ cmd_stop() {
 cmd_restart() { cmd_stop "${1:-all}"; cmd_start "${1:-all}"; }
 
 cmd_status() {
-    local s pid
+    local s pid state
     for s in worldserver bnetserver $(if gateway_installed; then echo "$GATEWAY"; fi); do
+        state="$(unit_state "$s")"
         if pid="$(server_pid "$s")"; then
             printf '%-12s running (pid %s, screen %s)\n' "$s" "$pid" "$(session_of "$s")"
+        elif [[ $state == active ]]; then
+            printf '%-12s running (pid %s, systemd %s)\n' "$s" "$(unit_pid "$s")" "$(unit_of "$s")"
+        elif unit_running "$s"; then
+            printf '%-12s %s (systemd %s)\n' "$s" "$state" "$(unit_of "$s")"
+        elif [[ $state == failed ]]; then
+            printf '%-12s stopped (systemd %s: failed)\n' "$s" "$(unit_of "$s")"
         else
             printf '%-12s stopped\n' "$s"
         fi
@@ -928,6 +1087,9 @@ cmd_status() {
 cmd_console() {
     local name
     name="$(server_name "${1:-world}")"
+    if ! server_pid "$name" >/dev/null && unit_running "$name"; then
+        die "$name runs as the systemd user unit $(unit_of "$name"), which has no console. Its output: journalctl --user -u $(unit_of "$name")"
+    fi
     server_pid "$name" >/dev/null || die "$name is not running (./trinity-cli start ${1:-world})"
     info "Leave the console with Ctrl+A then D (the server keeps running). Ctrl+C would stop it."
     exec screen -r "$(session_of "$name")"
@@ -942,6 +1104,9 @@ cmd_logs() {
         gateway|gw|wireguard) file="$GATEWAY-console.log" ;;
         *) die "logs: world, bnet, gateway or db" ;;
     esac
+    if [[ $file == "$GATEWAY-console.log" && $RUN_MODE == systemd ]]; then
+        exec journalctl --user -u "$(unit_of "$GATEWAY")" -n 100 -f
+    fi
     [[ -f "$INSTALL_DIR/logs/$file" ]] || die "$INSTALL_DIR/logs/$file does not exist yet"
     exec tail -n 100 -F "$INSTALL_DIR/logs/$file"
 }
@@ -977,6 +1142,10 @@ ${C_B}Server${C_0}
   status                           what runs, and the ports
   console [world|bnet|gateway]     attach to the server console (leave with Ctrl+A then D)
   logs [world|bnet|gateway|db]     follow a log file
+  units install                    write the systemd user units forever-world@<realm id>.service, forever-bnet.service
+                                   and forever-gateway.service (no root; Restart=on-failure, output in the journal)
+  units use systemd|screen         what start, stop, restart and status use from now on (default screen; for one
+                                   run: RUN_MODE=systemd ./trinity-cli start). A unit has no console
 
 ${C_B}Setup steps (setup runs these)${C_0}
   db init                  create the MySQL user and the four databases
@@ -1055,6 +1224,7 @@ main() {
     done
 
     local cmd="${1:-help}" k
+    [[ $RUN_MODE == screen || $RUN_MODE == systemd ]] || die "RUN_MODE '$RUN_MODE' is not a run mode: screen or systemd"
     [[ $# -gt 0 ]] && shift
     # Folders and the database login from the environment are kept for the next runs (JOBS etc. are one-off)
     # (not for the read-only data command)
@@ -1082,6 +1252,7 @@ main() {
         extract)          cmd_extract "$@" ;;
         deps)             cmd_deps ;;
         doctor)           cmd_doctor ;;
+        units)            cmd_units "$@" ;;
         launcher|info)    cmd_launcher ;;
         setup)            cmd_setup "$@" ;;
         settings)         cmd_settings ;;

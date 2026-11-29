@@ -28,6 +28,36 @@ server"). The manual steps stay here as the record of what it does and why:
 (Finding 7). The servers run in screen sessions (`./trinity-cli console` attaches); a screen of your own (step 2)
 still helps for the long first build over SSH.
 
+### Servers as systemd user units
+
+Screen is the default and stays the choice for development (it has the worldserver console). On a server that should
+keep running, `./trinity-cli units install` writes systemd **user** units (no root) into `~/.config/systemd/user`:
+
+| Unit | Runs |
+|---|---|
+| `forever-world@<realm id>.service` | `worldserver`; the template `forever-world@.service` holds the common settings, the drop-in `forever-world@<realm id>.service.d/install.conf` the paths of this install. The realm id is `RealmID` of `worldserver.conf` (70) |
+| `forever-bnet.service` | `bnetserver` |
+| `forever-gateway.service` | the WireGuard gateway, when it is installed |
+
+`./trinity-cli units use systemd` makes `start`, `stop`, `restart` and `status` use `systemctl --user` from then on
+(`units use screen` switches back, `RUN_MODE=systemd ./trinity-cli start` does it for one run). `status` shows where
+each server runs (`screen <session>` or `systemd <unit>`). `stop` stops a server wherever it runs; `start` refuses to
+start one that already runs in the other mode. The admin panel's agent drives the same units.
+
+What the units do:
+
+- `Restart=on-failure`, 10 seconds apart, at most 10 starts in 10 minutes. The worldserver ends with exit code 0 after
+  `server shutdown` and after `systemctl --user stop` (SIGTERM, it saves first; killed after 120 s), so it stays down;
+  it ends with 2 after `server restart` and with 1 after an error, and a crash ends it with a signal: all of these
+  start it again.
+- Output goes to the journal: `journalctl --user -u forever-world@70.service -f` (the log files in `logs/` stay).
+- A unit has no console: the world unit sets `TC_CONSOLE_ENABLE=0` (with the console on, a worldserver without
+  input shuts down at once). Use screen mode when you need the console.
+- `LimitNOFILE=65536`, `LimitCORE=infinity`. Further limits (e.g. `MemoryMax=`) go into a drop-in of your own:
+  `systemctl --user edit forever-world@70.service`.
+- Start at boot: `systemctl --user enable forever-world@70.service forever-bnet.service` and once
+  `sudo loginctl enable-linger <user>`, so the user's units run without a login.
+
 ## 1. SSH access
 
 A password login works for a person, but a key is needed for scripted work. On the Windows PC
