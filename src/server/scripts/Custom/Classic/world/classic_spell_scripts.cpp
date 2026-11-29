@@ -2894,6 +2894,49 @@ class classic_spell_quest_testing_the_wells : public SpellScript
     }
 };
 
+// 1289866 - Phantasmal Blade (item 271992, quest 96060 Tempered Expectations, Shen'dralas)
+// Effect 0 INSTAKILL on the wounded animal, effect 1 KILL_CREDIT2 263491 on the caster. Blizzard's quest has FlagsEx
+// QUEST_FLAGS_EX_NO_CREDIT_FOR_PROXY and the three animals carry the proxy 263491 (KillCredit1), so normal kills must not
+// count. The default KILL_CREDIT2 credits with the caster as source, i.e. without a victim guid, which that flag drops.
+// The credit is given here instead, with the killed animal as victim, and only for creatures whose KillCredit list holds
+// the credit entry (Data: EG Link 1.60.1.71139 quests flagsEx 16384, creature_details proxyCreatureIds [263491]).
+class classic_spell_quest_phantasmal_blade : public SpellScript
+{
+    bool Validate(SpellInfo const* spellInfo) override
+    {
+        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_1 } })
+            && spellInfo->GetEffect(EFFECT_1).IsEffect(SPELL_EFFECT_KILL_CREDIT2)
+            && spellInfo->GetEffect(EFFECT_1).MiscValue > 0;
+    }
+
+    void PreventCasterCredit(SpellEffIndex effIndex)
+    {
+        PreventHitDefaultEffect(effIndex);
+    }
+
+    // after all effects on one target: the animal was hit and killed by effect 0
+    void CreditKilledTarget()
+    {
+        Player* player = GetCaster()->ToPlayer();
+        Creature* target = GetHitCreature();
+        if (!player || !target || target->IsAlive())
+            return;
+
+        uint32 const creditEntry = uint32(GetEffectInfo(EFFECT_1).MiscValue);
+        CreatureTemplate const* cInfo = target->GetCreatureTemplate();
+        if (std::ranges::find(cInfo->KillCredit, creditEntry) == std::ranges::end(cInfo->KillCredit))
+            return;
+
+        player->RewardPlayerAndGroupAtEvent(creditEntry, target);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(classic_spell_quest_phantasmal_blade::PreventCasterCredit, EFFECT_1, SPELL_EFFECT_KILL_CREDIT2);
+        AfterHit += SpellHitFn(classic_spell_quest_phantasmal_blade::CreditKilledTarget);
+    }
+};
+
 // Shaman weapon imbues of 1.60: one DUMMY aura per imbue, the enchant on the weapon tells the rank.
 static Item* ClassicImbuedWeapon(AuraEffect const* aurEff, ProcEventInfo& eventInfo)
 {
@@ -3086,4 +3129,5 @@ void AddSC_classic_spell_scripts()
     RegisterSpellScript(classic_spell_shadow_storm_min_range);
     RegisterSpellScript(classic_spell_cleave_melee_reach);
     RegisterSpellScript(classic_spell_quest_testing_the_wells);
+    RegisterSpellScript(classic_spell_quest_phantasmal_blade);
 }
