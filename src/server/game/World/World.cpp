@@ -23,6 +23,7 @@
 #include "DeathRecap.h"
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
+#include "AdminService.h"
 #include "AreaTriggerDataStore.h"
 #include "ArenaTeamMgr.h"
 #include "AuctionHouseBot.h"
@@ -2661,6 +2662,8 @@ void World::Update(uint32 diff)
         // And last, but not least handle the issued cli commands
         ProcessCliCommands();
     }
+
+    sAdminService.Update(diff);
 
     {
         TC_METRIC_TIMER("world_update_time", TC_METRIC_TAG("type", "Update world scripts"));

@@ -3640,6 +3640,83 @@ StatusServer.StallSeconds = 10
 ###################################################################################################
 
 ###################################################################################################
+# ADMIN SERVICE OPTIONS
+#
+#    Admin.Enable
+#        Description: Typed admin API for the ForeverCore admin panel (admin-server). It listens on
+#                     HTTPS with TLS 1.3 and accepts only connections that present the client
+#                     certificate named in Admin.AllowedClientCN, signed by Admin.ClientCAFile.
+#                     Every request names the operator account; the worldserver checks that
+#                     account's RBAC permissions for this realm itself.
+#                     With 0 no port is opened and nothing else changes. With 1 the worldserver
+#                     stops at startup if the admin service cannot start (missing certificate,
+#                     port in use).
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+Admin.Enable = 0
+
+#
+#    Admin.BindIP
+#        Description: Bind the admin API to IP/hostname. Keep it on 127.0.0.1 or the WireGuard/LAN
+#                     address the admin-server connects from.
+#        Default:     "127.0.0.1" - (Bind to localhost)
+
+Admin.BindIP = "127.0.0.1"
+
+#
+#    Admin.Port
+#        Description: TCP port of the admin API. Give every realm on one PC its own port.
+#        Default:     8095
+
+Admin.Port = 8095
+
+#
+#    Admin.CertFile
+#        Description: PEM certificate chain the admin API presents to the admin-server
+#                     (trinity-cli cert admin: worldserver-server.crt).
+#        Example:     "/etc/forevercore/admin/worldserver-server.crt"
+#        Default:     ""
+
+Admin.CertFile = ""
+
+#
+#    Admin.KeyFile
+#        Description: PEM private key of Admin.CertFile (trinity-cli cert admin: worldserver-server.key).
+#        Default:     ""
+
+Admin.KeyFile = ""
+
+#
+#    Admin.ClientCAFile
+#        Description: PEM CA certificate that must have signed the admin-server client certificate
+#                     (trinity-cli cert admin: the forever root CA).
+#        Default:     ""
+
+Admin.ClientCAFile = ""
+
+#
+#    Admin.AllowedClientCN
+#        Description: Name the admin-server client certificate must carry (DNS SAN, or the CN when
+#                     it has no SAN). The certificate must also allow TLS client authentication.
+#        Example:     "panel-client.admin.trinity.actual.battle.net"
+#        Default:     ""
+
+Admin.AllowedClientCN = ""
+
+#
+#    Admin.Addon.Enable
+#        Description: Admin requests from the GM addon "ForeverCore Admin" over the addon channel.
+#                     Not used by this version yet: the addon channel comes in a later version.
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+Admin.Addon.Enable = 0
+
+#
+###################################################################################################
+
+###################################################################################################
 # CHARACTER DELETE OPTIONS
 #
 #    CharDelete.Method
