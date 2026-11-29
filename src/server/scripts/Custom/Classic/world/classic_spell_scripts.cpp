@@ -77,6 +77,10 @@ struct ClassicGroundAreaDamage
     // at the target's share and one that lands takes no partial resist (0 partials on 30,053 landed ticks, 64 of 131 full resists against
     // 68.8 at the share)
     ClassicResistRoll Resist = ClassicResistRoll::Spell;
+    // the tick takes the talent spell mods of a direct hit (SpellModOp::HealingAndDamage) instead of the periodic ones: live deals
+    // Hurricane's damage with its tick spell, a direct hit, and Blizzard's data gives Hurricane's damage mods as direct mods (Genesis
+    // 1223081 effect 1, push of 25 November 2026; Gale Winds 417135 and the T2 balance bonus 467077 carry both)
+    bool DirectHitSpellMods = false;
 };
 
 static std::unordered_map<uint32, ClassicGroundAreaDamage> const ClassicGroundAreaDamages =
@@ -93,8 +97,8 @@ static std::unordered_map<uint32, ClassicGroundAreaDamage> const ClassicGroundAr
     // Volley (arcane, 1 s, 6 s channel): no spell power
     { 1510,  {  50, 0.0f } }, { 14294, {  65, 0.0f } }, { 14295, {  80, 0.0f } },
     // Hurricane (nature, 1 s, 10 s channel): base points + die of the three ranks (classic_spell_value), 10.7% spell power per tick
-    { 16914, {  70, 0.107f, ClassicResistRoll::Binary } }, { 17401, { 100, 0.107f, ClassicResistRoll::Binary } },
-    { 17402, { 134, 0.107f, ClassicResistRoll::Binary } },
+    { 16914, {  70, 0.107f, ClassicResistRoll::Binary, true } }, { 17401, { 100, 0.107f, ClassicResistRoll::Binary, true } },
+    { 17402, { 134, 0.107f, ClassicResistRoll::Binary, true } },
 };
 
 class classic_spell_ground_area_damage : public AuraScript
@@ -151,7 +155,7 @@ class classic_spell_ground_area_damage : public AuraScript
             // the periodic damage next to the direct one). Without them the ground damage ignored every one of these.
             float modifiedDamage = float(damage) * caster->SpellDamagePctDone(target, spellInfo, DOT, spellInfo->GetEffect(EFFECT_2));
             if (Player* modOwner = caster->GetSpellModOwner())
-                modOwner->ApplySpellMod(spellInfo, SpellModOp::PeriodicHealingAndDamage, modifiedDamage);
+                modOwner->ApplySpellMod(spellInfo, values.DirectHitSpellMods ? SpellModOp::HealingAndDamage : SpellModOp::PeriodicHealingAndDamage, modifiedDamage);
             damage = int32(std::max(modifiedDamage, 0.0f));
 
             damage = target->SpellDamageBonusTaken(caster, spellInfo, damage, DOT);
@@ -729,8 +733,8 @@ class classic_spell_warl_immolate : public SpellScript
 };
 
 // 1259705 - Read Ley Line, 1259686 - Skysight (Skyborne racials), as the WoW Forever beta development notes of 2026-10-26 describe them:
-// the spell triggers a 15 sec buff (Energized 1270842: +50% Health and Mana regeneration / Elemental Blessing 1259688: +15% movement
-// speed). Next to its spell focus object (Ley Line 602735 / 613248, focus 2246 / Elemental Convergence 616992, focus 2271) it also
+// the spell triggers a buff (Energized 1270842, 15 sec: +50% Health and Mana regeneration / Elemental Blessing 1259688, 30 sec
+// since Blizzard's push 113276: +15% movement speed). Next to its spell focus object (Ley Line 602735 / 613248, focus 2246 / Elemental Convergence 616992, focus 2271) it also
 // grants a 1 hour marker that stays through death (Attuned / Charged, the former 15 min buffs 1259691 / 1270893 renamed by the hotfixes
 // of 2026_10_27_05); while the caster has it, the buff is doubled (100% regeneration / 30% speed). Read Ley Line cannot be used while
 // Innervate is active (classic_spell_innervate_replaces_energized removes Energized when Innervate lands).
