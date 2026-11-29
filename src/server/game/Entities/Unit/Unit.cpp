@@ -7216,6 +7216,11 @@ float Unit::SpellDamagePctDone(Unit* victim, SpellInfo const* spellProto, Damage
 
     DoneTotalMod *= maxModDamagePercentSchool;
 
+    // .modify damage
+    if (Player const* thisPlayer = ToPlayer())
+        if (thisPlayer->GetGMDamageDonePct() != 100)
+            DoneTotalMod *= thisPlayer->GetGMDamageDonePct() / 100.0f;
+
     uint32 creatureTypeMask = victim->GetCreatureTypeMask();
 
     DoneTotalMod *= GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE_VERSUS, creatureTypeMask);
@@ -8395,6 +8400,11 @@ int32 Unit::MeleeDamageBonusDone(Unit* pVictim, int32 damage, WeaponAttackType a
     if (IsSummon())
         if (Unit* owner = GetOwner())
             DoneTotalMod *= owner->GetTotalAuraMultiplier(IsPet() ? SPELL_AURA_MOD_DAMAGE_PCT_DONE_PET : SPELL_AURA_MOD_DAMAGE_PCT_DONE_SUMMON);
+
+    // .modify damage
+    if (Player const* thisPlayer = ToPlayer())
+        if (thisPlayer->GetGMDamageDonePct() != 100)
+            DoneTotalMod *= thisPlayer->GetGMDamageDonePct() / 100.0f;
 
     DoneTotalMod *= GetTotalAuraMultiplierByMiscMask(SPELL_AURA_MOD_DAMAGE_DONE_VERSUS, creatureTypeMask);
 

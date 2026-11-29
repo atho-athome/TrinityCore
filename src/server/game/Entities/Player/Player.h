@@ -1312,6 +1312,9 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
             Scripting::v2::ActionResultSetter<MovementStopReason>&& scriptResult);
 
         bool IsDeveloper() const { return HasPlayerFlag(PLAYER_FLAGS_DEVELOPER); }
+        // .modify damage: damage this player deals in percent of normal (100 = unchanged); not saved
+        uint32 GetGMDamageDonePct() const { return m_gmDamageDonePct; }
+        void SetGMDamageDonePct(uint32 pct) { m_gmDamageDonePct = pct; }
         void SetDeveloper(bool on) { if (on) SetPlayerFlag(PLAYER_FLAGS_DEVELOPER); else RemovePlayerFlag(PLAYER_FLAGS_DEVELOPER); }
         bool isAcceptWhispers() const { return (m_ExtraFlags & PLAYER_EXTRA_ACCEPT_WHISPERS) != 0; }
         void SetAcceptWhispers(bool on) { if (on) m_ExtraFlags |= PLAYER_EXTRA_ACCEPT_WHISPERS; else m_ExtraFlags &= ~PLAYER_EXTRA_ACCEPT_WHISPERS; }
@@ -3350,6 +3353,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         bool m_itemUpdateQueueBlocked;
 
         uint32 m_ExtraFlags;
+        uint32 m_gmDamageDonePct = 100;
         bool m_preferDrawableAmmo = false;
 
         std::atomic<float> _botCastSpeedMod{ 1.0f };

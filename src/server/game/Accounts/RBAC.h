@@ -765,6 +765,7 @@ enum RBACPermissions
     RBAC_PERM_COMMAND_LAUNCHER_ANNOUNCE                      = 1005, // .launcher announce [duration] text: a Forever launcher announcement (moderators)
     RBAC_PERM_COMMAND_LAUNCHER_LIST                          = 1006, // .launcher list: the active launcher announcements
     RBAC_PERM_COMMAND_LAUNCHER_REMOVE                        = 1007, // .launcher remove #id: delete a launcher announcement
+    RBAC_PERM_COMMAND_MODIFY_DAMAGE                          = 1008, // .modify damage [percent]: damage a player deals in percent of normal (admins)
     RBAC_PERM_ADMIN_PANEL_LOGIN                              = 1100,
     RBAC_PERM_ADMIN_ADDON_USE                                = 1101,
     RBAC_PERM_ADMIN_SERVER_VIEW                              = 1102,

@@ -64,6 +64,7 @@ public:
         static ChatCommandTable modifyCommandTable =
         {
             { "currency",     rbac::RBAC_PERM_COMMAND_MODIFY_CURRENCY,     false, &HandleModifyCurrencyCommand,      "" },
+            { "damage",       HandleModifyDamageCommand,                   rbac::RBAC_PERM_COMMAND_MODIFY_DAMAGE,   Console::No },
             { "drunk",        rbac::RBAC_PERM_COMMAND_MODIFY_DRUNK,        false, &HandleModifyDrunkCommand,         "" },
             { "energy",       rbac::RBAC_PERM_COMMAND_MODIFY_ENERGY,       false, &HandleModifyEnergyCommand,        "" },
             { "faction",      rbac::RBAC_PERM_COMMAND_MODIFY_FACTION,      false, &HandleModifyFactionCommand,       "" },
@@ -439,6 +440,40 @@ public:
 
         speed = (float)atof((char*)args);
         return CheckModifySpeed(handler, target, speed, minimumBound, maximumBound, checkInFlight);
+    }
+
+    // .modify damage [percent]: the selected player (or you) deals percent of normal damage (100 = normal); not saved
+    static bool HandleModifyDamageCommand(ChatHandler* handler, Optional<uint32> percent)
+    {
+        Player* target = handler->getSelectedPlayerOrSelf();
+        if (!target)
+        {
+            handler->SendSysMessage(LANG_NO_CHAR_SELECTED);
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
+        if (!percent)
+        {
+            handler->PSendSysMessage("%s deals %u%% of normal damage.", handler->GetNameLink(target).c_str(), target->GetGMDamageDonePct());
+            return true;
+        }
+
+        if (*percent > 100000)
+        {
+            handler->SendSysMessage(LANG_BAD_VALUE);
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
+        if (handler->HasLowerSecurity(target, ObjectGuid::Empty))
+            return false;
+
+        target->SetGMDamageDonePct(*percent);
+        handler->PSendSysMessage("%s now deals %u%% of normal damage.", handler->GetNameLink(target).c_str(), *percent);
+        if (handler->needReportToTarget(target))
+            ChatHandler(target->GetSession()).PSendSysMessage("%s set your damage to %u%% of normal.", handler->GetNameLink().c_str(), *percent);
+        return true;
     }
 
     //Edit Player Aspeed
