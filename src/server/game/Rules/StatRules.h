@@ -101,6 +101,11 @@ namespace Trinity::Rules
         virtual bool ResurrectSetsFixedPowers() const = 0;
         /// true if haste speeds up the regeneration of power types flagged RegenAffectedByHaste
         virtual bool PowerRegenAffectedByHaste() const = 0;
+
+        // Character sheet
+
+        /// true if the hit chance updates also write the character sheet's UiHitModifier / UiSpellHitModifier fields
+        virtual bool SendsUiHitModifiers() const = 0;
     };
 }
 

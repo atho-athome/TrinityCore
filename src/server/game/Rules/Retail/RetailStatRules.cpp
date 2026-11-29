@@ -239,4 +239,9 @@ namespace Trinity::Rules
     {
         return true;
     }
+
+    bool RetailStatRules::SendsUiHitModifiers() const
+    {
+        return false;
+    }
 }

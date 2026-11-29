@@ -23,6 +23,7 @@
 #include "CellImpl.h"
 #include "Containers.h"
 #include "Creature.h"
+#include "CreatureAI.h"
 #include "DB2Stores.h"
 #include "Formulas.h"
 #include "GridNotifiersImpl.h"
@@ -30,6 +31,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Log.h"
+#include "MotionMaster.h"
 #include "Pet.h"
 #include "Player.h"
 #include "Random.h"
@@ -375,10 +377,16 @@ class classic_spell_warr_flurry : public AuraScript
 // 12966 - Flurry (the buff): which swings spend a charge beyond its client proc flags. Windfury Totem's strike spends none,
 // and a crit always leaves 3 charges: the talent 12319 recasts the buff on the same event, and the charge drop ran after that recast in
 // part of the cases (wowsims/forever, MIT, docs/evidence EV-0140: 60 of 60 crits end at 3; EV-0138).
+// WoW Forever live push 114097 put melee abilities in the buff's proc types (ProcTypeMask 4 -> 20, hotfix records in
+// 2026_11_24_52_hotfixes): a Heroic Strike or Cleave spends one charge, landed or not (EV-0138: 36 of 36 casts spent one). Other
+// abilities spend none here, as with Unbridled Wrath on the same push (EV-0148: Shield Slam, Revenge, Thunder Clap never roll it).
 class classic_spell_warr_flurry_buff : public AuraScript
 {
     bool CheckProc(ProcEventInfo& eventInfo)
     {
+        if (SpellInfo const* spellInfo = eventInfo.GetSpellInfo(); spellInfo && !spellInfo->IsNextMeleeSwingSpell())
+            return false;
+
         Unit* warrior = GetTarget();
         switch (warrior->GetLastExtraAttackSpell())
         {
@@ -400,6 +408,12 @@ class classic_spell_warr_flurry_buff : public AuraScript
 
 // 12322 - Unbridled Wrath (talent): "Gives you a $m1% chance to generate an additional Rage point when you deal melee damage with a weapon."
 // The client talent triggers 12964 (one rage) with the spell's own 100% proc chance; the rank (aura amount) is the chance.
+// WoW Forever: only white swings (Windfury Totem's strike is an extra white swing here), Heroic Strike and each target a Cleave lands on
+// roll it (hotfix of 16 Nov: "now activates from Cleave and Heroic Strike"; wowsims/forever, MIT, docs/evidence EV-0148: white swings
+// 1,241 of 2,109, Heroic Strike 248 of 402, Windfury Totem 16 of 27, Cleave 0.60 a target; Shield Slam 0 of 977, Revenge 0 of 601,
+// Thunder Clap 0 of 2,238, Retaliation, Victory Rush and Shield Bash none). The 70959 client data let only white swings through
+// (ProcTypeMask 4); live push 114097 adds melee abilities (20, hotfix records in 2026_11_24_52_hotfixes), and this check keeps the two
+// on-next-swing ones. Credit: Everlake (buildthehomelab, GPL-3) found it first.
 class classic_spell_warr_unbridled_wrath : public AuraScript
 {
     bool Validate(SpellInfo const* spellInfo) override
@@ -409,8 +423,12 @@ class classic_spell_warr_unbridled_wrath : public AuraScript
         return true;
     }
 
-    bool CheckProc(ProcEventInfo& /*eventInfo*/)
+    bool CheckProc(ProcEventInfo& eventInfo)
     {
+        // a white swing has no spell; Heroic Strike and Cleave are the warrior's on-next-swing abilities
+        if (SpellInfo const* spellInfo = eventInfo.GetSpellInfo(); spellInfo && !spellInfo->IsNextMeleeSwingSpell())
+            return false;
+
         AuraEffect const* talent = GetEffect(EFFECT_0);
         return talent && roll_chance(talent->GetAmountAsInt());
     }
@@ -956,6 +974,9 @@ class classic_spell_warr_execute : public SpellScript
 
     // VMaNGOS (scripts/spells/spell_warrior.cpp, WarriorExecuteDummyScript): the damage spell is cast from OnCast, not from the effect, with
     // the base points plus the rage still held times the per-rage factor, and the rage is gone afterwards.
+    // WoW Forever: an Execute that misses, is dodged or parried costs its base rage alone and the extra rage stays (MythicSim
+    // docs/mechanics.md, MIT: 36 of 36 avoided Executes from 14 warriors in Forever combat logs). The extra rage stays the warrior's
+    // until the damage spell lands: classic_spell_warr_execute_damage takes it then. Credit: Everlake (buildthehomelab, GPL-3) found it.
     void HandleCast()
     {
         Unit* warrior = GetCaster();
@@ -969,15 +990,19 @@ class classic_spell_warr_execute : public SpellScript
         // The cost is taken before the cast: what is left of the rage, plus whatever the cast took beyond the 15 rage
         // (a cost row that drains everything), is what Execute turns into damage.
         int32 spent = GetSpell()->GetPowerTypeCostAmount(POWER_RAGE).value_or(0);
-        int32 extraRage = std::max(0, spent - EXECUTE_RAGE_COST) + int32(warrior->GetPower(POWER_RAGE));
+        int32 const takenBeyondCost = std::max(0, spent - EXECUTE_RAGE_COST);
+        int32 extraRage = takenBeyondCost + int32(warrior->GetPower(POWER_RAGE));
         int32 damage = GetSpellInfo()->GetEffect(EFFECT_0).CalcValue(warrior) + (extraRage / 10) * GetDamagePerRage(GetSpellInfo()->Id);
+
+        // an avoided Execute keeps the extra rage, so what a draining cost row took beyond the base cost goes back before the damage roll
+        if (takenBeyondCost > 0)
+            warrior->SetPower(POWER_RAGE, warrior->GetPower(POWER_RAGE) + takenBeyondCost);
 
         SpellCastResult result = warrior->CastSpell(target, SPELL_WARRIOR_EXECUTE_DAMAGE, CastSpellExtraArgs(TRIGGERED_FULL_MASK)
             .SetTriggeringSpell(GetSpell())
             .AddSpellBP0(damage));
         TC_LOG_ERROR("scripts.classic", "Execute {}: damage spell {} on {} for {} (extra rage {}) -> cast result {}",
             GetSpellInfo()->Id, SPELL_WARRIOR_EXECUTE_DAMAGE, target->GetGUID().ToString(), damage, extraRage, uint32(result));
-        warrior->SetPower(POWER_RAGE, 0);
     }
 
     void Register() override
@@ -1003,6 +1028,21 @@ class classic_spell_warr_overpower_probe : public SpellScript
     void Register() override
     {
         OnCheckCast += SpellCheckCastFn(classic_spell_warr_overpower_probe::CheckCastProbe);
+    }
+};
+
+// 20647 - Execute (the damage spell): a hit that lands, a partial block included, takes the warrior's extra rage, which
+// classic_spell_warr_execute already turned into damage; a miss, dodge or parry runs no effect and leaves it.
+class classic_spell_warr_execute_damage : public SpellScript
+{
+    void HandleLanded(SpellEffIndex /*effIndex*/)
+    {
+        GetCaster()->SetPower(POWER_RAGE, 0);
+    }
+
+    void Register() override
+    {
+        OnEffectHitTarget += SpellEffectFn(classic_spell_warr_execute_damage::HandleLanded, EFFECT_0, SPELL_EFFECT_ANY);
     }
 };
 
@@ -2410,6 +2450,7 @@ void AddSC_classic_talents_warrior_rogue_hunter()
     RegisterSpellScript(classic_spell_warr_execute);
     RegisterSpellScript(classic_spell_warr_overpower_probe);
     RegisterSpellScript(classic_spell_warr_execute_damage_probe);
+    RegisterSpellScript(classic_spell_warr_execute_damage);
     RegisterSpellScript(classic_spell_warr_spearing_strike);
     RegisterSpellScript(classic_spell_warr_improved_whirlwind_closest);
 

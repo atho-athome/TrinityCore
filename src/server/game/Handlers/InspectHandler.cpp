@@ -18,6 +18,7 @@
 #include "WorldSession.h"
 #include "AchievementMgr.h"
 #include "AzeriteItem.h"
+#include "ClassicOpcodes.h"
 #include "Guild.h"
 #include "GuildMgr.h"
 #include "InspectPackets.h"
@@ -45,6 +46,8 @@ void WorldSession::HandleInspectOpcode(WorldPackets::Inspect::Inspect& inspect)
 
     WorldPackets::Inspect::InspectResult inspectResult;
     inspectResult.DisplayInfo.Initialize(player);
+    // the Classic trait part of the build this client logged in with (ClassicOpcodes::HasInspectTraitsLayout71037)
+    inspectResult.TraitsInfo.LiveLayout = ClassicOpcodes::HasInspectTraitsLayout71037(GetClientBuild());
 
     if (GetPlayer()->CanBeGameMaster() || sWorld->getIntConfig(CONFIG_TALENTS_INSPECTING) + (GetPlayer()->GetEffectiveTeam() == player->GetEffectiveTeam()) > 1)
     {

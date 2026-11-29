@@ -104,8 +104,14 @@ namespace Trinity::Rules
             if (Player const* player = caster->GetSpellModOwner())
             {
                 victimResistance += float(player->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_TARGET_RESISTANCE, schoolMask));
-                victimResistance -= float(player->GetSpellPenetrationItemMod());
-                victimResistance -= float(player->GetClassicSpellPenetration(schoolMask));
+                // Classic 1.60 (WoW Forever): a totem's attacks take none of the shaman's Spell Piercing (wowsims/forever, MIT, EV-0142: Magma
+                // Totem 186 of 26,257 hits with a bonus against 3,042 expected, Searing Totem 3 of 3,160 against 334)
+                Unit const* unitCaster = caster->ToUnit();
+                if (!unitCaster || !unitCaster->IsTotem())
+                {
+                    victimResistance -= float(player->GetSpellPenetrationItemMod());
+                    victimResistance -= float(player->GetClassicSpellPenetration(schoolMask));
+                }
             }
             else if (Unit const* unitCaster = caster->ToUnit())
                 victimResistance += float(unitCaster->GetTotalAuraModifierByMiscMask(SPELL_AURA_MOD_TARGET_RESISTANCE, schoolMask));
@@ -115,7 +121,7 @@ namespace Trinity::Rules
     }
 
     // Classic 1.60 (WoW Forever): a binary spell's hit roll took its whole resist, so a hit or tick of one that lands takes no partial resist
-    // and no Spell Piercing bonus (EV-0142: 0 partial resists on the live realms' binary hits and ticks against hundreds expected)
+    // (EV-0142: 0 partial resists on the live realms' binary hits and ticks against hundreds expected)
     bool ForeverResistRules::TakesPartialResist(SpellInfo const* spellInfo, ClassicResistRoll resistRoll) const
     {
         if (resistRoll == ClassicResistRoll::Binary)
@@ -161,5 +167,43 @@ namespace Trinity::Rules
     bool ForeverResistRules::NegativeResistAddsDamage() const
     {
         return true;
+    }
+
+    namespace
+    {
+        // Classic 1.60 (WoW Forever, hotfix 114309 of 20 Nov 2026): the binary spells whose ticks take the Spell Piercing bonus, Mind Flay
+        // and Insect Swarm (wowsims/forever, MIT, docs/evidence EV-0142: Mind Flay 483 of 5,398 ticks with a bonus against 388 expected,
+        // Insect Swarm 1,089 of 9,240 against 1,051). The other binary ticks (Hurricane, Entangling Roots, Curse of Agony, Immolate's) take none.
+        bool IsPiercedBinaryTick(SpellInfo const* spellInfo)
+        {
+            if (!spellInfo)
+                return false;
+
+            switch (spellInfo->Id)
+            {
+                case 15407: case 17311: case 17312: case 17313: case 17314: case 18807: // Mind Flay
+                case 5570: case 24974: case 24975: case 24976: case 24977:               // Insect Swarm
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    // Classic 1.60 (WoW Forever): a tick at a tenth of the share (ResistShare) takes no Spell Piercing bonus (Shadow Word: Pain 0 of 515 at
+    // 8 piercing, Flamestrike's ground ticks 0 of 4,177), while Fire Blast, Blizzard's ticks and Devouring Plague's, Pyroblast's and
+    // Starshards' ticks take it in full (EV-0092, EV-0142). Since hotfix 114309 (20 Nov 2026, build 71037) a binary hit that lands takes it
+    // at the full share too, still with no partial resist (EV-0142: Frostbolt 1,863 of 6,276 hits against 1,802 expected, Cone of Cold
+    // 1,111 of 4,675, Arcane Wrath 898 of 3,385), and so do Mind Flay's and Insect Swarm's ticks; Hurricane's ticks
+    // (ClassicResistRoll::Binary) and the other binary ticks take none. Credit: Everlake (buildthehomelab, GPL-3) ported it first.
+    bool ForeverResistRules::TakesPiercingBonus(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll) const
+    {
+        if (resistRoll == ClassicResistRoll::Binary)
+            return false;
+
+        if (!TakesPartialResist(spellInfo, resistRoll))
+            return !periodicTick || IsPiercedBinaryTick(spellInfo);
+
+        return ResistShare(spellInfo, periodicTick, resistRoll) >= 1.0f;
     }
 }

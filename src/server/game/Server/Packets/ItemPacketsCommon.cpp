@@ -256,7 +256,8 @@ constexpr uint8 InventorySlotBag0 = 255;                 // INVENTORY_SLOT_BAG_0
 constexpr uint8 RetailFirstShiftedSlot = 69;             // upstream BANK_SLOT_BAG_END
 constexpr uint8 RetailPlayerSlotEnd = 105;               // upstream PLAYER_SLOT_END
 constexpr uint8 ForkExtraBankBagSlots = 3;               // fork BANK_SLOT_BAG_END (72) - upstream's
-constexpr uint8 ForkPlayerSlotEnd = RetailPlayerSlotEnd + ForkExtraBankBagSlots;
+constexpr uint8 ForkShiftedSlotEnd = RetailPlayerSlotEnd + ForkExtraBankBagSlots;   // fork ACCOUNT_BANK_SLOT_BAG_END (108)
+constexpr uint8 ForkPlayerSlotEnd = 144;                 // fork PLAYER_SLOT_END: the Classic key ring 112..143 comes after 108..111
 }
 
 uint8 InventorySlotFromClient(uint8 slot)
@@ -267,7 +268,7 @@ uint8 InventorySlotFromClient(uint8 slot)
     if (slot >= RetailFirstShiftedSlot && slot < RetailPlayerSlotEnd)
         return slot + ForkExtraBankBagSlots;
 
-    // past upstream's last slot: keep it invalid for the fork too
+    // past upstream's last slot (incl. the Classic-only key ring): keep it invalid for the fork too
     if (slot >= RetailPlayerSlotEnd && slot < ForkPlayerSlotEnd)
         return ForkPlayerSlotEnd;
 
@@ -280,7 +281,7 @@ uint8 InventorySlotToClient(uint8 slot)
         return slot;
 
     // 69..71 (the fork's extra bank bag slots) are never used in retail
-    if (slot >= RetailFirstShiftedSlot + ForkExtraBankBagSlots && slot < ForkPlayerSlotEnd)
+    if (slot >= RetailFirstShiftedSlot + ForkExtraBankBagSlots && slot < ForkShiftedSlotEnd)
         return slot - ForkExtraBankBagSlots;
 
     return slot;

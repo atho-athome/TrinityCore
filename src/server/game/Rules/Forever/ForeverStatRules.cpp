@@ -91,11 +91,10 @@ namespace Trinity::Rules
         }
 
         // Classic 1.60 (vanilla, VMaNGOS / TrinityCoreClassic): health per 2 second tick from spirit, out of combat
-        float OCTRegenHPPerSpirit(Player const& player)
+        float ClassicOCTRegenHPFromSpirit(uint8 playerClass, float spirit)
         {
-            float spirit = player.GetStat(STAT_SPIRIT);
             float regen;
-            switch (player.GetClass())
+            switch (playerClass)
             {
                 case CLASS_DRUID:
                 case CLASS_MAGE:    regen = spirit * 0.11f + 1.0f; break;
@@ -109,6 +108,20 @@ namespace Trinity::Rules
                 default:            regen = 0.0f; break;
             }
             return std::max(0.0f, regen);
+        }
+
+        float OCTRegenHPPerSpirit(Player const& player)
+        {
+            float regen = ClassicOCTRegenHPFromSpirit(player.GetClass(), player.GetStat(STAT_SPIRIT));
+            // The class formulas fit the vanilla races, and the Dwarf (-1 Spirit) is the lowest of them. High Order Skyborne (race 95,
+            // -3 Spirit) falls under every fit: a low level warrior got 0 to 0.08 health a tick. Floor: never less than a Dwarf of the
+            // same class and level gets from base Spirit. A class no Dwarf can play has no floor (stats stay 0).
+            // Idea from Everlake core 015b97a (GPL-3.0).
+            PlayerLevelInfo dwarfInfo;
+            sObjectMgr->GetPlayerLevelInfo(RACE_DWARF, player.GetClass(), player.GetLevel(), &dwarfInfo);
+            if (dwarfInfo.stats[STAT_SPIRIT] > 0)
+                regen = std::max(regen, ClassicOCTRegenHPFromSpirit(player.GetClass(), float(dwarfInfo.stats[STAT_SPIRIT])));
+            return regen;
         }
     }
 
@@ -392,5 +405,11 @@ namespace Trinity::Rules
     bool ForeverStatRules::PowerRegenAffectedByHaste() const
     {
         return false;
+    }
+
+    // Classic 1.60: the character sheet reads UiHitModifier (GetHitModifier) and UiSpellHitModifier; nothing else sets them
+    bool ForeverStatRules::SendsUiHitModifiers() const
+    {
+        return true;
     }
 }

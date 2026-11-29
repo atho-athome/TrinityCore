@@ -45,7 +45,7 @@ namespace Trinity::Rules
         return false;
     }
 
-    float RetailSpellRules::BonusCoefficient(SpellInfo const* /*spellInfo*/, SpellEffectInfo const& effectInfo) const
+    float RetailSpellRules::BonusCoefficient(SpellInfo const* /*spellInfo*/, SpellEffectInfo const& effectInfo, Spell const* /*spell*/) const
     {
         return effectInfo.BonusCoefficient;
     }

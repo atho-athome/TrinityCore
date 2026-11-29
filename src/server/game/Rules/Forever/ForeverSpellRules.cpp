@@ -19,6 +19,7 @@
 #include "ClassicRounding.h"
 #include "Random.h"
 #include "SharedDefines.h"
+#include "Spell.h"
 #include "SpellInfo.h"
 #include "SpellMgr.h"
 
@@ -62,9 +63,16 @@ namespace Trinity::Rules
     // the spell power / healing power factor of an effect with the vanilla level penalty in. A vanilla table row is already penalised and
     // is taken as it is; the client's coefficient is the unpenalized one and gets 1 - (20 - spell level) * 3.75% below level 20
     // (Fireball rank 1: 0.429 x 0.2875 = 0.123). See ClassicSpellValue::BonusCoefficientWithLevelPenalty.
-    float ForeverSpellRules::BonusCoefficient(SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo) const
+    // A spell an aura triggers (a seal's hit, a shield's proc) takes the level of the aura that cast it: the client gives many of them
+    // spell level 1, so they were penalised like a level 1 spell. WoW Forever: Seal of Fury rank 5's hit (20418, level 1) is
+    // floor(35 + 0.1 x spell power) on live, no penalty (wowsims/forever EV-0143, 437 + 591 level 60 hits); with level 1 it got 0.029.
+    float ForeverSpellRules::BonusCoefficient(SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo, Spell const* spell) const
     {
-        return ClassicSpellValue::BonusCoefficientWithLevelPenalty(ClassicCoefficientRow(spellInfo, effectInfo), effectInfo.BonusCoefficient, int32(spellInfo->SpellLevel));
+        int32 spellLevel = int32(spellInfo->SpellLevel);
+        if (spell)
+            if (SpellInfo const* triggeringAura = spell->GetTriggeredByAuraSpell())
+                spellLevel = std::max(spellLevel, int32(triggeringAura->SpellLevel));
+        return ClassicSpellValue::BonusCoefficientWithLevelPenalty(ClassicCoefficientRow(spellInfo, effectInfo), effectInfo.BonusCoefficient, spellLevel);
     }
 
     // WoW Forever: the victim's SPELL_AURA_MOD_DAMAGE_TAKEN (Judgement of the Crusader, Amplify / Dampen Magic) adds at the spell's

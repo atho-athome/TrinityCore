@@ -2285,7 +2285,10 @@ bool SpellInfo::IsAuraExclusiveBySpecificWith(SpellInfo const* spellInfo) const
         case SPELL_SPECIFIC_MAGE_POLYMORPH:
         case SPELL_SPECIFIC_PRESENCE:
         case SPELL_SPECIFIC_CHARM:
+        // Classic 1.60 (WoW Forever): scrolls of different stats stack; each stat counts its strongest scroll, elixir or raid
+        // buff through spell group 1400920 (sql 2026_11_28_20), so SPELL_SPECIFIC_SCROLL is exclusive only outside it
         case SPELL_SPECIFIC_SCROLL:
+            return !sRuleset.SpellData().ClassicSpellData() && spellSpec1 == spellSpec2;
         case SPELL_SPECIFIC_WARRIOR_ENRAGE:
         case SPELL_SPECIFIC_MAGE_ARCANE_BRILLANCE:
         case SPELL_SPECIFIC_PRIEST_DIVINE_SPIRIT:
@@ -3286,8 +3289,12 @@ void SpellInfo::_LoadSpellSpecific()
                         if (Id == 30645) // Gas Cloud Tracking
                             return SPELL_SPECIFIC_NORMAL;
                         [[fallthrough]];
-                    case SPELL_AURA_TRACK_RESOURCES:
                     case SPELL_AURA_TRACK_STEALTHED:
+                        return SPELL_SPECIFIC_TRACKER;
+                    case SPELL_AURA_TRACK_RESOURCES:
+                        // Forever: one tracker at a time; the dwarf racial Find Treasure (misc 6) stacks on top
+                        if (effect.MiscValue == 6 && sRuleset.SpellData().ClassicSpellData())
+                            return SPELL_SPECIFIC_NORMAL;
                         return SPELL_SPECIFIC_TRACKER;
                     default:
                         break;
@@ -4456,6 +4463,9 @@ Optional<SpellPowerCost> SpellInfo::CalcPowerCost(SpellPowerEntry const* power, 
         && (IsPositive() || ClassicLegacyPerks::IsQuickAndTheDeadExtraFreeSpell(Id)) && player->HasClassicFreeHelpfulSpells())
         return {};
 
+    // Classic 1.60: a percent health cost is taken from base health (see POWER_HEALTH below); upstream takes max health
+    uint64 const healthBase = sRuleset.SpellData().ClassicSpellData() ? unitCaster->GetCreateHealth() : unitCaster->GetMaxHealth();
+
     // Spell drain all exist power on cast (Only paladin lay of Hands)
     if (HasAttribute(SPELL_ATTR1_USE_ALL_MANA))
     {
@@ -4494,11 +4504,14 @@ Optional<SpellPowerCost> SpellInfo::CalcPowerCost(SpellPowerEntry const* power, 
             switch (power->PowerType)
             {
                 // health as power used
+                // Classic 1.60: a percent health cost is taken from base health, the number the tooltip shows ("25% of base
+                // health", Reckless Swings 1329555; Bloodrage 2687 20%). Max health made gear stamina raise the cost two to
+                // three times (ForeverCore#411; Everlake core 7344d4b, GPL-3.0). The mana branch below already uses base mana.
                 case POWER_HEALTH:
                     if (G3D::fuzzyEq(power->PowerCostPct, 0.0f))
-                        powerCost += int32(CalculatePct(unitCaster->GetMaxHealth(), power->PowerCostMaxPct));
+                        powerCost += int32(CalculatePct(healthBase, power->PowerCostMaxPct));
                     else
-                        powerCost += int32(CalculatePct(unitCaster->GetMaxHealth(), power->PowerCostPct));
+                        powerCost += int32(CalculatePct(healthBase, power->PowerCostPct));
                     break;
                 case POWER_MANA:
                     powerCost += int32(CalculatePct(unitCaster->GetCreateMana(), power->PowerCostPct));
@@ -4529,8 +4542,8 @@ Optional<SpellPowerCost> SpellInfo::CalcPowerCost(SpellPowerEntry const* power, 
             switch (power->PowerType)
             {
                 // health as power used
-                case POWER_HEALTH:
-                    powerCost += int32(CalculatePct(unitCaster->GetMaxHealth(), power->OptionalCostPct));
+                case POWER_HEALTH: // base health, as above
+                    powerCost += int32(CalculatePct(healthBase, power->OptionalCostPct));
                     break;
                 case POWER_MANA:
                     powerCost += int32(CalculatePct(unitCaster->GetCreateMana(), power->OptionalCostPct));

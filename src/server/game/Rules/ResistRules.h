@@ -55,7 +55,7 @@ namespace Trinity::Rules
         /// the target's average resist against the caster: a fraction (forever) or the raw resistance (retail).
         /// May be negative when the ruleset lets spell penetration go past the target's resistance.
         virtual float SignedAverageResist(WorldObject const* caster, SpellSchoolMask schoolMask, Unit const& victim, SpellInfo const* spellInfo) const = 0;
-        /// false if a hit or tick of this spell takes no partial resist and no Spell Piercing bonus at all
+        /// false if a hit or tick of this spell takes no partial resist at all
         virtual bool TakesPartialResist(SpellInfo const* spellInfo, ClassicResistRoll resistRoll) const = 0;
         /// share of the average resist a hit or tick meets (1 = all of it)
         virtual float ResistShare(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll) const = 0;
@@ -63,6 +63,8 @@ namespace Trinity::Rules
         virtual float ResistedDamage(uint32 damage, uint32 tenths) const = 0;
         /// true if a negative average resist (spell penetration past the target's resistance) adds bonus damage in tenths
         virtual bool NegativeResistAddsDamage() const = 0;
+        /// true if this hit or tick can take that bonus (only asked when NegativeResistAddsDamage is true)
+        virtual bool TakesPiercingBonus(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll) const = 0;
     };
 }
 

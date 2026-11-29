@@ -622,7 +622,10 @@ TEST_CASE("Progression rules: kill XP levels, durability loss and skill-ups", "[
 
     SECTION("durability loss aura multiplier")
     {
-        CHECK(forever.DurabilityLossPct(0.1, 0.5f) == 0.05);
+        // Forever: multiplier = 1 + Reinforce points / 100, positive points are less loss (25 Nov 2026 hotfix)
+        CHECK(forever.DurabilityLossPct(1.0, 1.0f) == 1.0);
+        CHECK(forever.DurabilityLossPct(1.0, 1.25f) == 0.75);
+        CHECK(forever.DurabilityLossPct(1.0, 0.5f) == 1.5);
         CHECK(retail.DurabilityLossPct(0.1, 0.5f) == 0.2);
     }
 
@@ -819,16 +822,17 @@ TEST_CASE("Update fields: retail writes upstream's layout", "[Ruleset][UpdateFie
         CHECK(retail[8]);
     }
 
-    SECTION("ActivePlayerData mask: bank bag slots 7..9 and NumStableSlots are dropped, later bits move down by 3")
+    SECTION("ActivePlayerData mask: bank bag slots 7..9, the key ring and NumStableSlots are dropped, later bits move down")
     {
         UF::ActivePlayerData::Mask mask;
         mask.Set(163);
         mask.Set(164 + 70);
+        mask.Set(164 + 120);    // key ring slot
         mask.Set(134);
-        mask.Set(401);
+        mask.Set(437);
         CHECK_FALSE(UF::ActivePlayerData::GetRetailMask(mask).IsAnySet());
         mask.Set(164 + 72);
-        mask.Set(272);
+        mask.Set(308);          // RestInfo group
         UF::ActivePlayerData::RetailMask retail = UF::ActivePlayerData::GetRetailMask(mask);
         CHECK(retail[163]);
         CHECK(retail[164 + 69]);

@@ -22,6 +22,7 @@
 #include "ClassicSpellValue.h"
 #include "Pet.h"
 #include "CreatureRules.h"
+#include "SpellDataRules.h"
 #include "Ruleset.h"
 #include "StatRules.h"
 #include "GameTables.h"
@@ -791,9 +792,14 @@ void Player::UpdateArmorPenetration(int32 amount)
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::CombatRatings, CR_ARMOR_PENETRATION), amount);
 }
 
+// The character sheet reads UiHitModifier (GetHitModifier) and UiSpellHitModifier (StatRules::SendsUiHitModifiers): the +hit auras
+// (SPELL_AURA_MOD_HIT_CHANCE: Precision, Surefooted, gear) count in Unit::MeleeSpellMissChance, the sheet gets the totals the rolls use
 void Player::UpdateMeleeHitChances()
 {
     m_modMeleeHitChance = sRuleset.Stats().InnateHitChance(*this, BASE_ATTACK) + GetRatingBonusValue(CR_HIT_MELEE);
+    if (sRuleset.Stats().SendsUiHitModifiers())
+        SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiHitModifier),
+            m_modMeleeHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
 }
 
 void Player::UpdateRangedHitChances()
@@ -805,6 +811,8 @@ void Player::UpdateSpellHitChances()
 {
     m_modSpellHitChance = sRuleset.Stats().InnateSpellHitChance(*this) + GetTotalAuraModifier(SPELL_AURA_MOD_SPELL_HIT_CHANCE);
     m_modSpellHitChance += GetRatingBonusValue(CR_HIT_SPELL);
+    if (sRuleset.Stats().SendsUiHitModifiers())
+        SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiSpellHitModifier), m_modSpellHitChance);
 }
 
 void Player::UpdateExpertise(WeaponAttackType attack)
@@ -1235,6 +1243,7 @@ void Creature::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, 
 #define ENTRY_IMP               416
 #define ENTRY_VOIDWALKER        1860
 #define ENTRY_SUCCUBUS          1863
+#define ENTRY_INCUBUS           185317  // WoW Forever: Summon Incubus 713, the Sayaad as the Succubus
 #define ENTRY_FELHUNTER         417
 #define ENTRY_FELGUARD          17252
 #define ENTRY_WATER_ELEMENTAL   510
@@ -1325,8 +1334,25 @@ void Guardian::UpdateResistances(uint32 school)
 {
     if (school > SPELL_SCHOOL_NORMAL)
     {
-        float baseValue = GetFlatModifierValue(UnitMods(UNIT_MOD_RESISTANCE_START + school), BASE_VALUE);
-        float bonusValue = GetTotalAuraModValue(UnitMods(UNIT_MOD_RESISTANCE_START + school)) - baseValue;
+        UnitMods unitMod = UnitMods(UNIT_MOD_RESISTANCE_START + school);
+
+        float baseValue = GetFlatModifierValue(unitMod, BASE_VALUE);
+        float bonusValue = GetTotalAuraModValue(unitMod) - baseValue;
+
+        // Classic 1.60: same math as Unit::UpdateResistances: the full total must land in the main resistance field - it is what
+        // combat reads and what the character sheet displays. Writing only BASE_VALUE there shunted every flat/pct
+        // contribution (trained resistance ranks, owner-scaling pass-through) into the unread bonus field.
+        bool const totalInMainField = sRuleset.SpellData().ClassicSpellData();
+        if (totalInMainField)
+        {
+            float value = GetFlatModifierValue(unitMod, BASE_VALUE);
+            value *= GetPctModifierValue(unitMod, BASE_PCT);
+            baseValue = value;
+
+            value += GetFlatModifierValue(unitMod, TOTAL_VALUE);
+            value *= GetPctModifierValue(unitMod, TOTAL_PCT);
+            bonusValue = value - baseValue;
+        }
 
         // hunter and warlock pets gain 40% of owner's resistance (forever, vanilla: nothing)
         if (IsPet() && sRuleset.Creatures().PetsScaleWithOwner())
@@ -1335,7 +1361,7 @@ void Guardian::UpdateResistances(uint32 school)
             bonusValue += float(CalculatePct(m_owner->GetBonusResistanceMod(SpellSchools(school)), 40));
         }
 
-        SetResistance(SpellSchools(school), int32(baseValue));
+        SetResistance(SpellSchools(school), int32(totalInMainField ? baseValue + bonusValue : baseValue));
         SetBonusResistanceMod(SpellSchools(school), int32(bonusValue));
     }
     else
@@ -1377,7 +1403,8 @@ void Guardian::UpdateMaxHealth()
     {
         case ENTRY_IMP:         multiplicator = 8.4f;   break;
         case ENTRY_VOIDWALKER:  multiplicator = 11.0f;  break;
-        case ENTRY_SUCCUBUS:    multiplicator = 9.1f;   break;
+        case ENTRY_SUCCUBUS:
+        case ENTRY_INCUBUS:     multiplicator = 9.1f;   break;
         case ENTRY_FELHUNTER:   multiplicator = 9.5f;   break;
         case ENTRY_FELGUARD:    multiplicator = 11.0f;  break;
         case ENTRY_BLOODWORM:   multiplicator = 1.0f;   break;

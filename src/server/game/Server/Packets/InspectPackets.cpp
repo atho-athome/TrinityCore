@@ -158,7 +158,8 @@ ByteBuffer& operator<<(ByteBuffer& data, PVPBracketData const& bracket)
 
 ByteBuffer& operator<<(ByteBuffer& data, TraitInspectInfo const& traits)
 {
-    bool const classic = ClassicOpcodes::IsClassicClient();
+    // Classic 71037 and later: two int32 before the level and the extra list (older Classic builds and retail have neither)
+    bool const classic = ClassicOpcodes::IsClassicClient() && traits.LiveLayout;
     if (classic)
     {
         data << int32(traits.Unknown1);

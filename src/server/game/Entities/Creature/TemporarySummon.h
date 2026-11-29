@@ -30,6 +30,7 @@ enum PetEntry
     PET_DOOMGUARD       = 18540,
     PET_FELGUARD        = 30146,
     PET_INCUBUS         = 184600,
+    PET_INCUBUS_FOREVER = 185317,   // WoW Forever: Summon Incubus 713 summons 185317 (client DB2), the Sayaad as the Succubus
 
     // Death Knight pets
     PET_GHOUL           = 26125,
@@ -107,7 +108,7 @@ class TC_GAME_API Minion : public TempSummon
         bool IsPetImp() const { return GetEntry() == PET_IMP; }
         bool IsPetFelhunter() const { return GetEntry() == PET_FEL_HUNTER; }
         bool IsPetVoidwalker() const { return GetEntry() == PET_VOID_WALKER; }
-        bool IsPetSayaad() const { return GetEntry() == PET_SUCCUBUS || GetEntry() == PET_INCUBUS; }
+        bool IsPetSayaad() const { return GetEntry() == PET_SUCCUBUS || GetEntry() == PET_INCUBUS || GetEntry() == PET_INCUBUS_FOREVER; }
         bool IsPetDoomguard() const { return GetEntry() == PET_DOOMGUARD; }
         bool IsPetFelguard() const { return GetEntry() == PET_FELGUARD; }
         bool IsWarlockPet() const { return IsPetImp() || IsPetFelhunter() || IsPetVoidwalker() || IsPetSayaad() || IsPetDoomguard() || IsPetFelguard(); }

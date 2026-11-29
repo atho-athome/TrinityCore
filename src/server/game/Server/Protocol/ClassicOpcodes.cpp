@@ -174,6 +174,11 @@ bool ClassicOpcodes::IsClassicClient(uint32 /*clientBuild*/)
     return sRuleset.GetClientProtocol() == Trinity::Rules::ClientProtocol::Classic;
 }
 
+bool ClassicOpcodes::HasInspectTraitsLayout71037(uint32 clientBuild)
+{
+    return IsClassicClient() && (!clientBuild || clientBuild >= 71037);
+}
+
 bool ClassicOpcodes::IsBuild70291OrLater()
 {
     if (!IsClassicClient())

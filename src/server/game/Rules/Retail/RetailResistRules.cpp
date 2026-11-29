@@ -124,4 +124,9 @@ namespace Trinity::Rules
     {
         return false;
     }
+
+    bool RetailResistRules::TakesPiercingBonus(SpellInfo const* /*spellInfo*/, bool /*periodicTick*/, ClassicResistRoll /*resistRoll*/) const
+    {
+        return false;
+    }
 }

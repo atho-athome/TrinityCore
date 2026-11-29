@@ -44,6 +44,10 @@ namespace ClassicOpcodes
     /// (only DLLs changed in CASC), same client strings except build number and date, same RTTI types as 70425
     TC_GAME_API bool IsBuild70425OrLater();
 
+    /// client 71037 or later (clientBuild: this connection's build, 0 = no real client, which gets the newest layout): the Classic
+    /// inspect result's trait part has 71037's two added int32 and list; older accepted clients (70959) still read the old layout
+    TC_GAME_API bool HasInspectTraitsLayout71037(uint32 clientBuild);
+
     /// server opcodes whose Classic number is not known yet and that crash the client when sent with the shifted retail number
     /// (clientBuild: this connection's build; clients from Classic.Build70790.FirstBuild on also skip Classic.Build70790.BlockedServerMessages)
     TC_GAME_API bool IsServerOpcodeBlocked(uint32 coreOpcode, uint32 clientBuild = 0);

@@ -37,6 +37,7 @@ namespace Trinity::Rules
         float ResistShare(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll) const override;
         float ResistedDamage(uint32 damage, uint32 tenths) const override;
         bool NegativeResistAddsDamage() const override;
+        bool TakesPiercingBonus(SpellInfo const* spellInfo, bool periodicTick, ClassicResistRoll resistRoll) const override;
     };
 }
 

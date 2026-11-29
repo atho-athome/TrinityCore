@@ -55,6 +55,7 @@ namespace Trinity::Rules
         bool RegeneratesComboPoints(Player const& player) const override;
         bool ResurrectSetsFixedPowers() const override;
         bool PowerRegenAffectedByHaste() const override;
+        bool SendsUiHitModifiers() const override;
     };
 }
 
