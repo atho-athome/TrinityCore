@@ -37,3 +37,36 @@ Writes `report.html` (one page, grouped into missing / different / new and unuse
 - Client quests with no spawned giver, trainer spells the game lacks or offers at another level, class spells the
   client marks as trainer-learned that nothing teaches, spawned NPCs with no client model, new spells and items nothing
   hands out.
+
+## DBCache.bin (Blizzard's hotfix pushes)
+
+`dbcache.py` reads the `_forever_/Cache/ADB/<locale>/DBCache.bin` of a client that logged in on the official servers
+(format XFTH 9, see the module docstring), decodes every record with our own DB2 metadata and compares it with the
+client DB2 file of the same locale and with a dump of our hotfixes database. It only parses the file: run it with
+`python3 -I`.
+
+    python3 -I tools/client_diff/dbcache.py summary  --repo . --cache DBCache.bin
+    python3 -I tools/client_diff/dbcache.py show     --repo . --cache DBCache.bin --table SpellName --rid 408258 \
+        --db2 <client>/dbc/deDE --hotfixes hotfixes.sql.gz
+    python3 -I tools/client_diff/dbcache.py classify --repo . --cache DBCache.bin --db2 <client>/dbc/deDE \
+        --hotfixes hotfixes.sql.gz --out dbcache-out --skip-push 114344
+
+`classify` writes `records.jsonl` (one line per record, newest entry: decoded fields, client row diff, our row, our
+`hotfix_data`/`hotfix_blob` entries, the `sql/custom/hotfixes` files that write the record, split into Blizzard imports
+and deliberate Forever rows) and `summary.json` (counts per table and class, entry ordering check). Classes:
+
+- `skip_same_as_client`, `skip_removed_absent` (status 2 for a record the client lacks), `skip_notfound_reply`
+  (status 3 for a record the client lacks: a "not found" reply), `skip_notpublic` (status 4);
+- `cand_new` (client lacks the record), `cand_changed` (differs from the client), `cand_remove` / `cand_remove_s1`
+  (status 2 for a record the client or our DB has), `cand_restore_client` (Blizzard sends the client record, our row
+  differs), each with `conflict` = `identical` / `custom` (a deliberate Forever row) / `older`;
+- `st3_client_ships`: status 3 for a record the client ships. Never send status 3 for these without a proven reason
+  (see AGENTS.md); `st3_s1_has`: status 3 for a record only our DB has;
+- `decode_error` (our meta does not match the client file, e.g. LightData, Locale, UiModelSceneActor in 71139: every
+  table whose layout hash differs from the source), `no_meta`, `unknown_table`: the raw record is kept as `data_hex`
+  (client-only tables can take it as a `hotfix_blob`). Whether the client has such a record, and whether it is the
+  same (`raw_client`), comes from the client file's own layout (`wdc5.read_raw`, string fields included), not from
+  our meta.
+
+Strings in the cache are in the cache's locale only, and Blizzard sometimes pushes untranslated English text into a
+deDE cache. A `hotfix_blob` is per locale: a deDE blob reaches only deDE clients.

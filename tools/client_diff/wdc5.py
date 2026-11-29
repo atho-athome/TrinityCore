@@ -84,10 +84,12 @@ def read_db2(path, sch, table=None):
     p += fsis
     pallet = {}
     o = p
-    for i, f in enumerate(fsi):
-        if f[3] in (3, 4):
-            pallet[i] = d[o:o + f[2]]
-            o += f[2]
+    # the server (DB2FileLoader.cpp) reads all Pallet (3) blocks first, then all PalletArray (4) blocks
+    for kind in (3, 4):
+        for i, f in enumerate(fsi):
+            if f[3] == kind:
+                pallet[i] = d[o:o + f[2]]
+                o += f[2]
     p += pds
     common = {}
     o = p
@@ -246,4 +248,115 @@ def read_db2(path, sch, table=None):
             recbefore += nr
     info['decoded'] = len(rows)
     info['id_field'] = idname
+    return rows, info
+
+
+def read_raw(path):
+    """Records of a WDC5 file without a meta from the source: per record the raw element values of each file field
+    (ints of the stored width, floats as their bits), for comparing records of tables we have no layout for.
+    Returns (rows {id: [[values of field 0], ...] + [[parent]] if the file has relation data}, info) where info['fields']
+    is [(compression, element count, element bits or None when compressed)]. Sparse files are not read (rows None). A
+    string field reads as its offset; info['strings'] holds {id: {(field, element): bytes}} for every uncompressed 32 bit
+    element whose offset points into the string block, the string it would be (an int that only looks like an offset
+    shows up there too), so callers must check the record sizes."""
+    d = open(path, 'rb').read()
+    if d[:4] != b'WDC5':
+        raise ValueError('%s: not WDC5' % path)
+    H = 136
+    (rc, fc, rs, sts, th, lh, minid, maxid, loc, flags, idxf, tfc, bpo, lcc, fsis, cds, pds, sc) = \
+        struct.unpack_from('<4I2I3I2H7I', d, H)
+    p = H + 68
+    secs = [struct.unpack_from('<Q8I', d, p + 40 * i) for i in range(sc)]
+    p += 40 * sc
+    fs = [struct.unpack_from('<hH', d, p + 4 * i) for i in range(fc)]
+    p += 4 * fc
+    fsi = [struct.unpack_from('<HHIIIII', d, p + 24 * i) for i in range(fsis // 24)]
+    p += fsis
+    fields = []
+    for i, f in enumerate(fsi):
+        if f[3] == 0:
+            eb = 32 - fs[i][0] if i < len(fs) else 32
+            eb = eb if eb in (8, 16, 32, 64) and f[1] % eb == 0 else None
+            fields.append((0, f[1] // eb if eb else 1, eb))
+        else:
+            fields.append((f[3], f[6] if f[3] == 4 else 1, None))
+    has_rel = any(s[6] for s in secs)
+    info = dict(fields=fields, sparse=bool(flags & 1), id_in_data=not flags & 4, index=idxf, has_rel=has_rel,
+                encrypted_ids=set(), strings={})
+    if flags & 1 or any(f[2] is None and f[0] == 0 for f in fields):
+        return None, info
+    pallet, o = {}, p
+    for kind in (3, 4):
+        for i, f in enumerate(fsi):
+            if f[3] == kind:
+                pallet[i] = d[o:o + f[2]]
+                o += f[2]
+    common, o = {}, p + pds
+    for i, f in enumerate(fsi):
+        if f[3] == 2:
+            common[i] = dict(struct.unpack_from('<II', d, o + 8 * k) for k in range(f[2] // 8))
+            o += f[2]
+    # string block of all sections and the offset rule of read_db2 (offsets are relative to the field's own position)
+    total_rec = sum(s[2] for s in secs) * rs
+    strblk = b''.join(d[s[1] + s[2] * rs:s[1] + s[2] * rs + s[3]] for s in secs)
+    rows, recbefore = {}, 0
+    for tact, fo, nr, ssz, ore, idl, rel, omc, cc in secs:
+        ids_o = fo + nr * rs + ssz
+        ids = list(struct.unpack_from('<%dI' % (idl // 4), d, ids_o)) if idl else None
+        if tact and tact != DECRYPTED_TACT_ID:
+            info['encrypted_ids'].update(ids or ())
+            recbefore += nr
+            continue
+        cp_o = ids_o + idl
+        copies = [struct.unpack_from('<II', d, cp_o + 8 * i) for i in range(cc)]
+        relm = {}
+        if rel:
+            rel_o = cp_o + 8 * cc
+            n = struct.unpack_from('<I', d, rel_o)[0]
+            for k in range(n):
+                fk, ri = struct.unpack_from('<II', d, rel_o + 12 + 8 * k)
+                relm[ri] = fk
+        for r in range(nr):
+            ro = fo + r * rs
+            bits = int.from_bytes(d[ro:ro + rs] + b'\0' * 8, 'little')
+            vals = []
+            for i, (off, size, addl, ctype, a, b, c) in enumerate(fsi):
+                if ctype == 0:
+                    eb = fields[i][2]
+                    vals.append([(bits >> (off + k * eb)) & ((1 << eb) - 1) for k in range(fields[i][1])])
+                elif ctype in (1, 5):
+                    v = (bits >> off) & ((1 << b) - 1)
+                    vals.append([v - (1 << b) if ctype == 5 and v >> (b - 1) & 1 else v])
+                elif ctype == 2:
+                    vals.append(None)
+                else:
+                    idx, cnt = (bits >> off) & ((1 << b) - 1), fields[i][1]
+                    vals.append(list(struct.unpack_from('<%dI' % cnt, pallet[i], idx * cnt * 4)))
+            rid = ids[r] if ids else (vals[idxf][0] if not flags & 4 else minid + r)
+            strs = {}
+            for i, (off, size, addl, ctype, a, b, c) in enumerate(fsi):
+                if ctype != 0 or fields[i][2] != 32 or not strblk:
+                    continue
+                for k, v in enumerate(vals[i]):
+                    g = (recbefore + r) * rs + off // 8 + 4 * k + v - total_rec
+                    if v == 0:
+                        strs[(i, k)] = b''
+                    elif 0 <= g < len(strblk) and strblk.find(b'\0', g) >= 0:
+                        strs[(i, k)] = strblk[g:strblk.find(b'\0', g)]
+            if strs:
+                info['strings'][rid] = strs
+            for i, f in enumerate(fsi):
+                if f[3] == 2:
+                    vals[i] = [common[i].get(rid, f[4])]
+            if has_rel:
+                vals.append([relm.get(r, 0)])
+            rows[rid] = vals
+        for new, src in copies:
+            if src in rows:
+                rows[new] = [list(v) for v in rows[src]]
+                if not flags & 4:
+                    rows[new][idxf] = [new]
+                if src in info['strings']:
+                    info['strings'][new] = info['strings'][src]
+        recbefore += nr
     return rows, info
