@@ -292,7 +292,28 @@ fake_servers() {
     touch "$INSTALL_DIR/bin/forever.cert.pem" "$INSTALL_DIR/bin/forever.key.pem"
 }
 
+fake_gateway() {
+    printf '#!/bin/bash\nsleep 300\n' > "$INSTALL_DIR/bin/forevercore-gateway"
+    chmod +x "$INSTALL_DIR/bin/forevercore-gateway"
+    touch "$INSTALL_DIR/etc/gateway.toml"
+}
+
 reset; install_dist; cli config >/dev/null; systemctl_stub
+out=$(sd units install)
+expect_true "units install writes the world and the bnet unit" \
+    test -f "$UNITS/forever-world@.service" -a -f "$UNITS/forever-bnet.service"
+expect_true "units install writes no gateway unit when the gateway is not installed" test ! -e "$UNITS/forever-gateway.service"
+expect_not_contains "units install does not name a gateway unit it did not write" "$out" "forever-gateway.service"
+fake_gateway
+sd units install >/dev/null
+rm -f "$INSTALL_DIR/etc/gateway.toml"
+echo "# kept" >> "$UNITS/forever-gateway.service"
+out=$(sd -y units install)
+expect_contains "units install leaves the unit of a gateway that is no longer installed alone" \
+    "$(cat "$UNITS/forever-gateway.service")" "# kept"
+expect_contains "and says so" "$out" "$UNITS/forever-gateway.service" "left as it is"
+
+reset; install_dist; cli config >/dev/null; systemctl_stub; fake_gateway
 out=$(sd --dry-run units install)
 expect_contains "units install --dry-run shows the unit files" "$out" \
     "$UNITS/forever-world@.service" "$UNITS/forever-bnet.service" "$UNITS/forever-gateway.service" "Restart=on-failure"
@@ -339,8 +360,20 @@ sd units use systemd >/dev/null
 expect_status "units use systemd needs the units" 1 $?
 sd units use frob >/dev/null
 expect_status "units use takes systemd or screen" 1 $?
-RUN_MODE=frob sd status >/dev/null
+out=$(RUN_MODE=frob sd status)
 expect_status "an unknown RUN_MODE is refused" 1 $?
+expect_contains "the refusal says how to set the run mode" "$out" "./trinity-cli units use screen"
+echo "RUN_MODE=frob" >> "$TC_CONFIG"
+sd help >/dev/null
+expect_status "help works with an unknown RUN_MODE in the settings file" 0 $?
+out=$(sd settings)
+expect_status "settings works with an unknown RUN_MODE in the settings file" 0 $?
+expect_contains "settings shows the unknown RUN_MODE" "$out" "frob"
+sd units use screen >/dev/null
+expect_status "units use screen repairs an unknown RUN_MODE" 0 $?
+sd status >/dev/null
+expect_status "status works again after the repair" 0 $?
+sed -i '/^RUN_MODE=/d' "$TC_CONFIG"
 sd units install >/dev/null; fake_servers
 
 out=$(sd --dry-run start world)
@@ -409,6 +442,14 @@ if command -v screen >/dev/null; then
     expect_contains "status shows it in screen" "$(sd status)" "bnetserver   running" "screen $SESSION_PREFIX-bnetserver"
     sd stop bnet >/dev/null
     expect_contains "stop finds a screen session from systemd mode too" "$(sd status)" "bnetserver   stopped"
+
+    RUN_MODE=screen sd start bnet >/dev/null
+    echo active > "$TMP/sd/forever-bnet.service"
+    : > "$TMP/systemctl.log"
+    sd stop bnet >/dev/null
+    expect_contains "stop stops the unit of a server that also runs in screen" "$(sdlog)" "--user stop forever-bnet.service"
+    expect_true "and its screen session" bash -c "! screen -ls 2>/dev/null | grep -q '$SESSION_PREFIX-bnetserver'"
+    expect_contains "status shows it stopped in both" "$(sd status)" "bnetserver   stopped"
     screen -ls 2>/dev/null | grep -o "[0-9]*\.$SESSION_PREFIX-[a-z]*" | xargs -r -I{} screen -S {} -X quit
 else
     echo "  skip (screen not installed)"

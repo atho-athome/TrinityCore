@@ -35,7 +35,7 @@ LOGIN_HOST="trinity.actual.battle.net"   # portal name: the client logs in to it
 SIGNUP=0                # 1: launchers may create accounts (LoginREST.Registration.Enable)
 SIGNUP_INVITE=""        # code a sign-up needs (empty: none)
 SESSION_PREFIX="tc"
-RUN_MODE="screen"       # screen or systemd (user units, see ./trinity-cli units)
+RUN_MODE="screen"
 TDB_URL="https://github.com/Karrz1/TrinityCore/releases/download/forever-tdb-2026-10-14/TDB_full_forever_2026_10_14.7z"
 
 if [[ -f "$TC_CONFIG" ]]; then
@@ -779,8 +779,7 @@ cmd_setup() {
 }
 
 # ---------------------------------------------------------------------------
-# start / stop / status: each server runs in its own screen session, its pid in $INSTALL_DIR/run,
-# or with RUN_MODE=systemd as a systemd user unit (./trinity-cli units)
+# start / stop / status: each server runs in its own screen session, its pid in $INSTALL_DIR/run
 # ---------------------------------------------------------------------------
 STOP_TIMEOUT="${STOP_TIMEOUT:-120}"
 
@@ -904,17 +903,22 @@ write_unit() {
 }
 
 cmd_units_install() {
-    local name files world_unit
+    local name files world_unit names=(worldserver bnetserver) written=()
     have systemctl || [[ $DRY_RUN -eq 1 ]] || die "systemctl not found: systemd user units need systemd"
     world_unit="$(unit_of worldserver)"
     step "Writing the systemd user units into $(unit_dir)"
-    for name in worldserver bnetserver "$GATEWAY"; do
+    if gateway_installed; then names+=("$GATEWAY"); fi
+    for name in "${names[@]}"; do
         mapfile -t files < <(unit_files_of "$name")
         write_unit "${files[0]}" "$(unit_text "$name")"
         [[ ${#files[@]} -lt 2 ]] || write_unit "${files[1]}" "$(echo "[Service]"; unit_exec "$name")"
+        written+=("$(unit_of "$name")")
     done
     run systemctl --user daemon-reload
-    info "units: $world_unit, forever-bnet.service, forever-gateway.service"
+    info "units: $(printf '%s, ' "${written[@]}" | sed 's/, $//')"
+    if ! gateway_installed && unit_installed "$GATEWAY"; then
+        info "the gateway is not installed: its unit $(unit_files_of "$GATEWAY") was left as it is"
+    fi
     info "Use them for start, stop, restart and status: ./trinity-cli units use systemd (back: units use screen)"
     info "Start at boot: systemctl --user enable $world_unit forever-bnet.service"
     info "Keep them running without a login (once, needs sudo): sudo loginctl enable-linger $(id -un)"
@@ -1009,15 +1013,15 @@ start_server() {
 }
 
 stop_server() {
-    local name="$1" pid session i
+    local name="$1" pid session i unit_stopped=0
     session="$(session_of "$name")"
+    if unit_running "$name"; then
+        step "Stopping $name (systemd user unit $(unit_of "$name"))"
+        run systemctl --user stop "$(unit_of "$name")"
+        unit_stopped=1
+    fi
     if ! pid="$(server_pid "$name")"; then
-        if unit_running "$name"; then
-            step "Stopping $name (systemd user unit $(unit_of "$name"))"
-            run systemctl --user stop "$(unit_of "$name")"
-        else
-            info "$name is not running"
-        fi
+        [[ $unit_stopped -eq 1 ]] || info "$name is not running"
         return 0
     fi
     step "Stopping $name (pid $pid)"
@@ -1143,7 +1147,8 @@ ${C_B}Server${C_0}
   console [world|bnet|gateway]     attach to the server console (leave with Ctrl+A then D)
   logs [world|bnet|gateway|db]     follow a log file
   units install                    write the systemd user units forever-world@<realm id>.service, forever-bnet.service
-                                   and forever-gateway.service (no root; Restart=on-failure, output in the journal)
+                                   and, when the gateway is installed, forever-gateway.service (no root;
+                                   Restart=on-failure, output in the journal)
   units use systemd|screen         what start, stop, restart and status use from now on (default screen; for one
                                    run: RUN_MODE=systemd ./trinity-cli start). A unit has no console
 
@@ -1224,7 +1229,9 @@ main() {
     done
 
     local cmd="${1:-help}" k
-    [[ $RUN_MODE == screen || $RUN_MODE == systemd ]] || die "RUN_MODE '$RUN_MODE' is not a run mode: screen or systemd"
+    if [[ $RUN_MODE != screen && $RUN_MODE != systemd && ! $cmd =~ ^(help|-h|--help|settings|units)$ ]]; then
+        die "RUN_MODE '$RUN_MODE' is not a run mode (screen or systemd). Set it: ./trinity-cli units use screen"
+    fi
     [[ $# -gt 0 ]] && shift
     # Folders and the database login from the environment are kept for the next runs (JOBS etc. are one-off)
     # (not for the read-only data command)
