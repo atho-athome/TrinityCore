@@ -3082,8 +3082,9 @@ void Unit::_UpdateAutoRepeatSpell()
             return;
         }
 
-    // Classic 1.60: moving pauses Auto Shot and restarts its half-second wind-up; no shot leaves while the hunter moves
-    if (classicAutoShot && isMoving())
+    // Classic 1.60: moving pauses Auto Shot and restarts its half-second wind-up; no shot leaves while the hunter moves, unless a cast while
+    // moving aura covers Auto Shot (Forever spell 1231601, aura 330, lists spell 75)
+    if (classicAutoShot && isMoving() && !CanCastSpellWhileMoving(autoRepeatSpellInfo))
     {
         m_classicAutoShotStillSince = GameTime::GetGameTimeMS();
         return;
