@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package forevercore.admin.v1;
+
+message ApiVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+message HandshakeRequest {
+  ApiVersion client_version = 1;
+  string client_name = 2;
+}
+
+message HandshakeResponse {
+  ApiVersion server_version = 1;
+  string server_build = 2;
+  uint32 realm_id = 3;
+}
+
+message RequestContext {
+  uint32 operator_account_id = 1;
+  string request_id = 2;
+}
+
+message AdminRequest {
+  RequestContext context = 1;
+  oneof operation {
+    ServerStatusRequest server_status = 10;
+  }
+}
+
+message AdminResponse {
+  string request_id = 1;
+  oneof result {
+    Rejection rejection = 2;
+    ServerStatusResponse server_status = 10;
+  }
+}
+
+enum RejectionCode {
+  REJECTION_CODE_UNSPECIFIED = 0;
+  REJECTION_CODE_INVALID_REQUEST = 1;
+  REJECTION_CODE_UNKNOWN_OPERATION = 2;
+  REJECTION_CODE_PERMISSION_DENIED = 3;
+  REJECTION_CODE_UNAVAILABLE = 4;
+  REJECTION_CODE_INTERNAL = 5;
+}
+
+message Rejection {
+  RejectionCode code = 1;
+  string message = 2;
+  uint32 required_permission = 3;
+}
+
+message ServerStatusRequest {
+}
+
+message ServerStatusResponse {
+  uint32 uptime_seconds = 1;
+  uint32 players_online = 2;
+  uint32 players_online_max = 3;
+  uint32 players_queued = 4;
+  uint32 update_diff_avg_ms = 5;
+  uint32 update_diff_max_ms = 6;
+  uint32 maps_loaded = 7;
+  uint32 instances_loaded = 8;
+  uint32 build = 9;
+  string ruleset = 10;
+  string revision = 11;
+  string server_version = 12;
+  uint32 realm_id = 13;
+  bool shutting_down = 14;
+  uint32 shutdown_in_seconds = 15;
+}
