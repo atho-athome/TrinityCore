@@ -727,7 +727,8 @@ const title = `<h2>Forever-Daten${info('area.Forever-Daten')}</h2>`;
 if (!FD.enabled) { sec.innerHTML = title + '<div class="sum">abgeschaltet (--no-forever-data).</div>'; return; }
 // entity verdicts of tools/forever_data/check.py -> matrix status colours (its status_suggestion); order = check.py PRIORITY
 const VS = {missing_in_ours: 'missing', ours_outside_interval: 'missing', ours_differs: 'missing', de_missing_in_ours: 'missing',
-  de_differs: 'missing', sources_disagree: 'unknown', only_in_ours: 'unknown', single_source: 'determined', low_samples: 'na',
+  de_differs: 'missing', de_objective_missing_in_ours: 'missing', de_objective_differs: 'missing', sources_disagree: 'unknown',
+  only_in_ours: 'unknown', de_objective_no_source: 'missing', single_source: 'determined', low_samples: 'na',
   de_no_source: 'na', agree: 'confirmed', no_data: 'na'};
 const VORDER = Object.keys(VS);
 const vsort = o => Object.entries(o || {}).sort((a, b) => { const i = VORDER.indexOf(a[0]), j = VORDER.indexOf(b[0]);
@@ -900,10 +901,19 @@ function gapsCard(k) {
   }
   return card('Lücken und „existiert“', b, {info: 'fd.gaps_overlap'});
 }
+function noSourceCard(k) {
+  const ns = k.nosource_top || [];
+  if (!ns.length) return '';
+  let b = `<p class="note">${num(k.nosource || ns.length)} Befunde ohne verwendbare Quelle${ns.length < (k.nosource || 0) ? ', ' + num(ns.length) + ' hier' : ''}: die Lücke ist bekannt, aber nicht umsetzbar (zuerst eine Quelle beschaffen, nie selbst übersetzen). Ein „abgeleiteter Hinweis“ stammt aus unserer eigenen DB und ist keine Quelle.</p>`;
+  b += '<div class="fdw"><table><thead><tr><th>Entität</th><th>Feld</th><th>englischer Text</th><th>Notiz</th><th>abgeleiteter Hinweis</th></tr></thead><tbody>'
+    + ns.map(f => `<tr><td>${esc(EK[f.ekind] || f.ekind || '')} ${esc(f.id)}${f.name ? ' · ' + esc(f.name) : ''}</td><td>${esc(f.field || '')}</td><td>${esc(f.en || '')}</td><td>${esc(f.note || '')}</td><td>${esc(f.suggested_de || '')}</td></tr>`).join('')
+    + '</tbody></table></div>';
+  return `<details class="fdg"><summary>${esc(gl('v.de_objective_no_source') ? gl('v.de_objective_no_source').t : 'ohne Quelle')}${info('v.de_objective_no_source')}<span class="k">${num(k.nosource || ns.length)} nicht umsetzbar</span></summary>${b}</details>`;
+}
 const okKinds = kinds.filter(k => !k.error && k.exists !== false);
 const panels = okKinds.map(k => ({key: k.kind, label: k.label || k.kind, count: k.actionable,
   html: (k.warnings || []).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('')
-    + `<div class="fdgrid">${supCard(k)}${comboCard(k)}${allCard(k)}</div>` + (k.kind === 'gaps' ? gapsCard(k) : '') + findCard(k)}));
+    + `<div class="fdgrid">${supCard(k)}${comboCard(k)}${allCard(k)}</div>` + (k.kind === 'gaps' ? gapsCard(k) : '') + findCard(k) + noSourceCard(k)}));
 h += tabsHtml('fdkind', panels, 'Forever-Daten nach Art');
 sec.innerHTML = h;
 bindTabs(sec);
@@ -942,7 +952,8 @@ function todo(k, f) {
     else out.push('Die ID fehlt bei uns: Quellen prüfen und nachtragen.');
   } else if (fld === 'exists' && v === 'ours_differs') out.push('Wir haben die ID aktiv, die Quellen sagen „nicht in Forever“. Erst klären, ob sie wirklich fehlt (PTR, Ereignis, Phase), bevor etwas abgeschaltet wird.');
   else if (v === 'ours_outside_interval') out.push(`Unsere Drop-Chance liegt außerhalb der gemessenen Forever-Raten${f.suggested_chance != null ? ' (Vorschlag ' + f.suggested_chance + ' %)' : ''}. Prüfen, ob der Gegenstand über eine Referenz oder Gruppe kommt (eine Änderung dort trifft viele NPCs), dann ein UPDATE, das auf den alten Wert prüft.`);
-  else if (v === 'de_missing_in_ours' || v === 'de_differs') out.push(`Den deutschen Text von de.wowhead.com/forever oder aus Client/DBCache übernehmen, nie selbst übersetzen${f.note ? ' (Ziel: ' + f.note + ')' : ''}.`);
+  else if (v === 'de_missing_in_ours' || v === 'de_differs' || v === 'de_objective_missing_in_ours' || v === 'de_objective_differs') out.push(`Den deutschen Text von de.wowhead.com/forever oder aus Client/DBCache übernehmen, nie selbst übersetzen${f.note ? ' (Ziel: ' + f.note + ')' : ''}.`);
+  else if (v === 'de_objective_no_source') out.push(`Uns fehlt der deutsche Text dieses Questziels, es gibt aber keine verwendbare Quelle (siehe Notiz). Erst de.wowhead.com/forever crawlen oder einen deutschen DBCache/Client prüfen, nie selbst übersetzen${f.suggested_de ? '. Abgeleiteter Hinweis (gleicher englischer Text bei uns, keine Quelle): „' + f.suggested_de + '“' : ''}.`);
   else if (v === 'missing_in_ours') out.push('Unser Wert fehlt: den Wert der Quellen in sql/custom/world nachtragen.');
   else if (v === 'ours_differs') out.push('Unser Wert weicht ab: Quellen vergleichen, dann ein UPDATE, das auf den alten Wert prüft, in sql/custom/world.');
   else out.push('Kein Änderungsbefund: nur ansehen.');

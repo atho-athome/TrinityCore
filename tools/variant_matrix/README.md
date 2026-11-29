@@ -120,7 +120,8 @@ umsetzbar, each with ⓘ) and then has:
   of the list are also quest / NPC `exists` findings, objects and items only here, and the gaps counts per entity kind),
   and *Umsetzbare Befunde nach Feld*: "zeigt X von Y umsetzbaren Befunden (die übrigen: `./trinity-cli data check show
   <kind> --actionable`)", then one collapsible group per field (order of `actionable_by_field_detail`, `item:<id>` =
-  `item`, gaps by entity kind) with ⓘ `f.<field>`, the actionable count and example ids. A group's rows are drawn when
+  `item`, `de:objectives:<StorageIndex>` = `de:objectives`, gaps by entity kind) with ⓘ `f.<field>`, the actionable
+  count and example ids. A group's rows are drawn when
   it is opened, 25 at a time. Each row (a button) shows kind + id + name, field, verdict, "bei uns → erwartet" and one
   badge per source: ✓ bestätigt, ✗ widerspricht, – keine Daten, ≈ / ≠ lookup source passt / passt nicht, plus "kein
   Beleg" (`evidence: false`) and "= unser Wert" (`matches_ours`); the state is also in the text (title, screen reader),
@@ -161,6 +162,11 @@ Which source confirmed what (`matrix.json` → `forever_data.kinds.<kind>`):
   (check.py's `evidence` of the actionable findings), `actionable_by_field_detail` = `{field group: {n, ids}}` (up to 3
   example ids), `lookups_loaded`. The row detail shows `source_support` and `evidence_combos` as text and the first 100
   findings.
+- per kind: `nosource` / `nosource_top` = the count and the compact findings (up to `--forever-data-top`) of the
+  non-actionable gaps without a usable source (`NO_SOURCE_GAPS`: `de_objective_no_source`, e.g. quest 96607 whose
+  objectives have no German text and no de.wowhead page), with `en` and a derived `suggested_de` where check.py found
+  one. The kind tab shows them in a collapsed table *deutsches Questziel fehlt, keine Quelle* below the actionable
+  findings, the row detail as "Ohne Quelle, nicht umsetzbar"; a derived suggestion is labelled as no source.
 
 ## Reading the page: explanations, legend, detail view
 
