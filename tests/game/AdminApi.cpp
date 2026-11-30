@@ -50,6 +50,19 @@ Rejection RejectionOf(std::string_view json)
 }
 }
 
+TEST_CASE("A ScheduleShutdown request carries its delay, whether it restarts and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(R"({"context":{"operatorAccountId":7,"requestId":"req-4"},)"
+        R"("scheduleShutdown":{"delaySeconds":300,"restart":true,"reason":"update 71139"}})");
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::ScheduleShutdown);
+    CHECK(request.ScheduleShutdown.DelaySeconds == 300);
+    CHECK(request.ScheduleShutdown.Restart);
+    CHECK(request.ScheduleShutdown.Reason == "update 71139");
+}
+
 TEST_CASE("A body that is not JSON is an invalid request", "[admin]")
 {
     CHECK(RejectionOf("{not json").Code == RejectionCode::InvalidRequest);
@@ -59,6 +72,45 @@ TEST_CASE("A request without a context is an invalid request", "[admin]")
 {
     CHECK(RejectionOf(R"({"serverStatus":{}})").Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(R"([1,2])").Code == RejectionCode::InvalidRequest);
+}
+
+namespace
+{
+std::string ScheduleShutdownJson(std::string const& body)
+{
+    return R"({"context":{"operatorAccountId":7,"requestId":"r"},"scheduleShutdown":)" + body + "}";
+}
+}
+
+TEST_CASE("A shutdown is scheduled between one second and one day ahead", "[admin]")
+{
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":0,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":86401,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":-5,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":"soon","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(std::holds_alternative<AdminRequest>(ParseAdminRequest(ScheduleShutdownJson(R"({"delaySeconds":1})"))));
+    CHECK(std::holds_alternative<AdminRequest>(ParseAdminRequest(ScheduleShutdownJson(R"({"delaySeconds":"86400"})"))));
+}
+
+TEST_CASE("A shutdown reason is at most 255 bytes of text", "[admin]")
+{
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":60,"reason":")" + std::string(256, 'a') + R"("})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":60,"reason":")" + std::string(128, 'a') + "\u00e4" + std::string(126, 'a') + R"("})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":60,"reason":7})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(ScheduleShutdownJson(R"({"delaySeconds":60,"restart":"yes"})")).Code == RejectionCode::InvalidRequest);
+
+    auto parsed = ParseAdminRequest(ScheduleShutdownJson(R"({"delaySeconds":60,"reason":")" + std::string(255, 'a') + R"("})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    CHECK(std::get<AdminRequest>(parsed).ScheduleShutdown.Reason.size() == 255);
+    CHECK_FALSE(std::get<AdminRequest>(parsed).ScheduleShutdown.Restart);
+}
+
+TEST_CASE("A CancelShutdown request needs nothing but the context", "[admin]")
+{
+    auto parsed = ParseAdminRequest(R"({"context":{"operatorAccountId":7,"requestId":"r"},"cancel_shutdown":{}})");
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    CHECK(std::get<AdminRequest>(parsed).Op == Operation::CancelShutdown);
 }
 
 TEST_CASE("The operator must be a real account", "[admin]")
@@ -131,6 +183,35 @@ TEST_CASE("An operator without the server view permission is denied and told whi
     CHECK(denied->RequiredPermission == 1102);
 }
 
+TEST_CASE("Scheduling and cancelling a shutdown need the server control permission", "[admin]")
+{
+    std::set<uint32> controller = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL };
+    std::set<uint32> viewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW };
+
+    for (Operation op : { Operation::ScheduleShutdown, Operation::CancelShutdown })
+    {
+        CHECK_FALSE(CheckPermission(op, controller).has_value());
+        Optional<Rejection> denied = CheckPermission(op, viewer);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1103);
+    }
+}
+
+TEST_CASE("A scheduled shutdown answers how long is left and whether it restarts", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "req-5", .Result = ScheduleShutdownResponse{ .ShutdownInSeconds = 300, .Restart = true } });
+
+    CHECK(json == R"({"requestId":"req-5","scheduleShutdown":{"shutdownInSeconds":300,"restart":true}})");
+}
+
+TEST_CASE("A cancelled shutdown answers whether one was scheduled and how long it had left", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "req-6", .Result = CancelShutdownResponse{ .WasScheduled = true, .SecondsLeft = 42 } });
+
+    CHECK(json == R"({"requestId":"req-6","cancelShutdown":{"wasScheduled":true,"secondsLeft":42}})");
+}
+
 TEST_CASE("A server status answer is written with the proto3 JSON field names", "[admin]")
 {
     ServerStatusResponse status;
@@ -165,11 +246,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.1, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.2, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":1},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":2},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -211,6 +292,8 @@ TEST_CASE("The HTTP status follows the outcome", "[admin]")
     auto rejected = [](RejectionCode code) { return AdminResponse{ .RequestId = "r", .Result = Rejection{ .Code = code } }; };
 
     CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = ServerStatusResponse{} }) == 200);
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = ScheduleShutdownResponse{} }) == 200);
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = CancelShutdownResponse{} }) == 200);
     CHECK(HttpStatusFor(rejected(RejectionCode::InvalidRequest)) == 400);
     CHECK(HttpStatusFor(rejected(RejectionCode::UnknownOperation)) == 400);
     CHECK(HttpStatusFor(rejected(RejectionCode::PermissionDenied)) == 403);
@@ -295,6 +378,12 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
 
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{} }).c_str());
     CHECK(JsonKeys(document["rejection"]) == ProtoJsonNames(ProtoBlock(proto, "message", "Rejection")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = ScheduleShutdownResponse{} }).c_str());
+    CHECK(JsonKeys(document["scheduleShutdown"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ScheduleShutdownResponse")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = CancelShutdownResponse{} }).c_str());
+    CHECK(JsonKeys(document["cancelShutdown"]) == ProtoJsonNames(ProtoBlock(proto, "message", "CancelShutdownResponse")));
 
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
