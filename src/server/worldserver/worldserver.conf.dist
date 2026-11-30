@@ -3647,7 +3647,9 @@ StatusServer.StallSeconds = 10
 #                     HTTPS with TLS 1.3 and accepts only connections that present the client
 #                     certificate named in Admin.AllowedClientCN, signed by Admin.ClientCAFile.
 #                     Every request names the operator account; the worldserver checks that
-#                     account's RBAC permissions for this realm itself.
+#                     account's RBAC permissions for this realm itself. POST /v1/execute reads
+#                     the server status (1102) and schedules or cancels a shutdown or restart
+#                     (1103, the countdown is the usual in-game shutdown announcement).
 #                     GET /v1/events on the same port upgrades to a WebSocket (RFC 6455) and
 #                     streams events as JSON text frames, one event per frame: player login and
 #                     logout with the new player count, the shutdown countdown (when it is

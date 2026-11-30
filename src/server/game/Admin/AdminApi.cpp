@@ -39,7 +39,9 @@ struct OperationField
 
 constexpr OperationField OperationFields[] =
 {
-    { "serverStatus", "server_status", Operation::ServerStatus }
+    { "serverStatus", "server_status", Operation::ServerStatus },
+    { "scheduleShutdown", "schedule_shutdown", Operation::ScheduleShutdown },
+    { "cancelShutdown", "cancel_shutdown", Operation::CancelShutdown }
 };
 
 OperationField const* FindOperationField(std::string_view key)
@@ -124,6 +126,24 @@ void WriteBody(JsonWriter& writer, ServerStatusResponse const& status)
     writer.Key("realmId"); writer.Uint(status.RealmId);
     writer.Key("shuttingDown"); writer.Bool(status.ShuttingDown);
     writer.Key("shutdownInSeconds"); writer.Uint(status.ShutdownInSeconds);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, ScheduleShutdownResponse const& scheduled)
+{
+    writer.Key("scheduleShutdown");
+    writer.StartObject();
+    writer.Key("shutdownInSeconds"); writer.Uint(scheduled.ShutdownInSeconds);
+    writer.Key("restart"); writer.Bool(scheduled.Restart);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, CancelShutdownResponse const& cancelled)
+{
+    writer.Key("cancelShutdown");
+    writer.StartObject();
+    writer.Key("wasScheduled"); writer.Bool(cancelled.WasScheduled);
+    writer.Key("secondsLeft"); writer.Uint(cancelled.SecondsLeft);
     writer.EndObject();
 }
 
@@ -263,6 +283,39 @@ std::string ToJson(Event const& event)
     return { buffer.GetString(), buffer.GetSize() };
 }
 
+namespace
+{
+Optional<std::string> ReadScheduleShutdown(rapidjson::Value const& body, ScheduleShutdownRequest& request)
+{
+    Optional<uint32> delay = ReadUInt32(FindField(body, "delaySeconds", "delay_seconds"));
+    if (!delay || *delay < 1 || *delay > MaxShutdownDelaySeconds)
+        return "scheduleShutdown.delaySeconds must be 1 to " + std::to_string(MaxShutdownDelaySeconds);
+
+    request.DelaySeconds = *delay;
+
+    if (rapidjson::Value const* restart = FindField(body, "restart", "restart"))
+    {
+        if (!restart->IsBool())
+            return "scheduleShutdown.restart must be true or false";
+
+        request.Restart = restart->GetBool();
+    }
+
+    if (rapidjson::Value const* reason = FindField(body, "reason", "reason"))
+    {
+        if (!reason->IsString())
+            return "scheduleShutdown.reason must be text";
+
+        if (reason->GetStringLength() > MaxShutdownReasonLength)
+            return "scheduleShutdown.reason must be at most " + std::to_string(MaxShutdownReasonLength) + " bytes";
+
+        request.Reason.assign(reason->GetString(), reason->GetStringLength());
+    }
+
+    return {};
+}
+}
+
 std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view json)
 {
     rapidjson::Document document;
@@ -295,6 +348,7 @@ std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view jso
     request.Context.OperatorAccountId = *operatorAccountId;
 
     OperationField const* operation = nullptr;
+    rapidjson::Value const* body = nullptr;
     for (auto const& member : document.GetObject())
     {
         std::string_view key(member.name.GetString(), member.name.GetStringLength());
@@ -312,12 +366,17 @@ std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view jso
             return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::string(key) + " must be an object");
 
         operation = field;
+        body = &member.value;
     }
 
     if (!operation)
         return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, "the request names no operation");
 
     request.Op = operation->Op;
+    if (request.Op == Operation::ScheduleShutdown)
+        if (Optional<std::string> invalid = ReadScheduleShutdown(*body, request.ScheduleShutdown))
+            return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
+
     return request;
 }
 
@@ -336,6 +395,9 @@ uint32 RequiredPermission(Operation op)
     {
         case Operation::ServerStatus:
             return rbac::RBAC_PERM_ADMIN_SERVER_VIEW;
+        case Operation::ScheduleShutdown:
+        case Operation::CancelShutdown:
+            return rbac::RBAC_PERM_ADMIN_SERVER_CONTROL;
     }
 
     return 0;

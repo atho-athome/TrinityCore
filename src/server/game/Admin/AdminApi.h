@@ -29,6 +29,8 @@
 namespace Trinity::Admin
 {
 constexpr std::size_t MaxRequestIdLength = 64;
+constexpr uint32 MaxShutdownDelaySeconds = 86400;
+constexpr std::size_t MaxShutdownReasonLength = 255;
 
 struct ApiVersion
 {
@@ -36,7 +38,7 @@ struct ApiVersion
     uint32 Minor = 0;
 };
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 1 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 2 };
 
 struct HandshakeResponse
 {
@@ -47,7 +49,9 @@ struct HandshakeResponse
 
 enum class Operation : uint8
 {
-    ServerStatus
+    ServerStatus,
+    ScheduleShutdown,
+    CancelShutdown
 };
 
 struct RequestContext
@@ -56,10 +60,18 @@ struct RequestContext
     std::string RequestId;
 };
 
+struct ScheduleShutdownRequest
+{
+    uint32 DelaySeconds = 0;
+    bool Restart = false;
+    std::string Reason;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
     Operation Op = Operation::ServerStatus;
+    ScheduleShutdownRequest ScheduleShutdown;
 };
 
 enum class RejectionCode : uint8
@@ -98,10 +110,22 @@ struct ServerStatusResponse
     uint32 ShutdownInSeconds = 0;
 };
 
+struct ScheduleShutdownResponse
+{
+    uint32 ShutdownInSeconds = 0;
+    bool Restart = false;
+};
+
+struct CancelShutdownResponse
+{
+    bool WasScheduled = false;
+    uint32 SecondsLeft = 0;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
-    std::variant<Rejection, ServerStatusResponse> Result;
+    std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse> Result;
 };
 
 struct PlayerLoginEvent

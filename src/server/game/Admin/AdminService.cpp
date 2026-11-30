@@ -465,7 +465,7 @@ void AdminService::Update(uint32 diff)
         operation->Response.set_value(Execute(*operation));
 }
 
-AdminResponse AdminService::Execute(PendingOperation& operation) const
+AdminResponse AdminService::Execute(PendingOperation& operation)
 {
     AdminRequest const& request = operation.Request;
 
@@ -486,9 +486,39 @@ AdminResponse AdminService::Execute(PendingOperation& operation) const
     {
         case Operation::ServerStatus:
             return { .RequestId = request.Context.RequestId, .Result = CollectServerStatus() };
+        case Operation::ScheduleShutdown:
+            return ScheduleShutdown(request);
+        case Operation::CancelShutdown:
+            return CancelShutdown(request);
     }
 
     return Reject(request.Context.RequestId, RejectionCode::UnknownOperation, "operation not implemented");
+}
+
+AdminResponse AdminService::ScheduleShutdown(AdminRequest const& request)
+{
+    if (World::IsStopped())
+        return Stopping(request.Context.RequestId);
+
+    ScheduleShutdownRequest const& shutdown = request.ScheduleShutdown;
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} schedules a {} in {} seconds: {}", request.Context.RequestId,
+        request.Context.OperatorAccountId, shutdown.Restart ? "restart" : "shutdown", shutdown.DelaySeconds, shutdown.Reason);
+
+    sWorld->ShutdownServ(shutdown.DelaySeconds, shutdown.Restart ? SHUTDOWN_MASK_RESTART : 0,
+        shutdown.Restart ? RESTART_EXIT_CODE : SHUTDOWN_EXIT_CODE, shutdown.Reason);
+
+    return { .RequestId = request.Context.RequestId,
+        .Result = ScheduleShutdownResponse{ .ShutdownInSeconds = sWorld->GetShutDownTimeLeft(), .Restart = shutdown.Restart } };
+}
+
+AdminResponse AdminService::CancelShutdown(AdminRequest const& request)
+{
+    uint32 secondsLeft = sWorld->ShutdownCancel();
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} cancels the shutdown ({} seconds left)", request.Context.RequestId,
+        request.Context.OperatorAccountId, secondsLeft);
+
+    return { .RequestId = request.Context.RequestId,
+        .Result = CancelShutdownResponse{ .WasScheduled = secondsLeft > 0, .SecondsLeft = secondsLeft } };
 }
 
 ServerStatusResponse AdminService::CollectServerStatus() const

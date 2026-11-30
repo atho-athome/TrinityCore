@@ -27,6 +27,8 @@ message AdminRequest {
   RequestContext context = 1;
   oneof operation {
     ServerStatusRequest server_status = 10;
+    ScheduleShutdownRequest schedule_shutdown = 11;
+    CancelShutdownRequest cancel_shutdown = 12;
   }
 }
 
@@ -35,6 +37,8 @@ message AdminResponse {
   oneof result {
     Rejection rejection = 2;
     ServerStatusResponse server_status = 10;
+    ScheduleShutdownResponse schedule_shutdown = 11;
+    CancelShutdownResponse cancel_shutdown = 12;
   }
 }
 
@@ -72,6 +76,25 @@ message ServerStatusResponse {
   uint32 realm_id = 13;
   bool shutting_down = 14;
   uint32 shutdown_in_seconds = 15;
+}
+
+message ScheduleShutdownRequest {
+  uint32 delay_seconds = 1;
+  bool restart = 2;
+  string reason = 3;
+}
+
+message ScheduleShutdownResponse {
+  uint32 shutdown_in_seconds = 1;
+  bool restart = 2;
+}
+
+message CancelShutdownRequest {
+}
+
+message CancelShutdownResponse {
+  bool was_scheduled = 1;
+  uint32 seconds_left = 2;
 }
 
 message Event {

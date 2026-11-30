@@ -120,7 +120,9 @@ private:
     RequestHandlerResult HandleEvents(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context);
 
     void Enqueue(std::shared_ptr<PendingOperation> operation);
-    AdminResponse Execute(PendingOperation& operation) const;
+    AdminResponse Execute(PendingOperation& operation);
+    AdminResponse ScheduleShutdown(AdminRequest const& request);
+    AdminResponse CancelShutdown(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
 
     template <typename EventFactory>
