@@ -36,7 +36,7 @@ struct ApiVersion
     uint32 Minor = 0;
 };
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 0 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 1 };
 
 struct HandshakeResponse
 {

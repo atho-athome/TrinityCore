@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "AccountMgr.h"
+#include "AdminService.h"
 #include "ArenaTeam.h"
 #include "ArenaTeamMgr.h"
 #include "ArtifactPackets.h"
@@ -1936,6 +1937,8 @@ void WorldSession::HandlePlayerLogin(LoginQueryHolder const& holder)
     _player->UpdateCriteria(CriteriaType::Login, 1);
 
     sScriptMgr->OnPlayerLogin(pCurrChar, firstLogin);
+
+    sAdminService.PlayerLoggedIn(pCurrChar->GetGUID().GetCounter(), pCurrChar->GetName(), GetAccountId());
 
     // Battle.net presence: the client takes the account's BattleTag from it (Social window, Battle.net friends); online friends are told
     // (the retail client gets none, as upstream; OnLogin only updates the launcher presence for it)

@@ -18,6 +18,7 @@
 #include "WorldSession.h"
 #include "Account.h"
 #include "AccountMgr.h"
+#include "AdminService.h"
 #include "AuthenticationPackets.h"
 #include "Bag.h"
 #include "BattlePetMgr.h"
@@ -641,6 +642,7 @@ void WorldSession::LogoutPlayer(bool save)
         // Captured early because the bot-only per-character offline write
         // below runs after _player is nulled out by SetPlayer(nullptr).
         uint64 const playerGuidLow = _player->GetGUID().GetCounter();
+        std::string const playerName = _player->GetName();
 
         // a GM's combat log watch (.gm combatlog) ends with the GM's logout
         CombatLogWatch::Stop(_player->GetGUID());
@@ -765,6 +767,8 @@ void WorldSession::LogoutPlayer(bool save)
             _map->RemovePlayerFromMap(_player, true);
 
         SetPlayer(nullptr); //! Pointer already deleted during RemovePlayerFromMap
+
+        sAdminService.PlayerLoggedOut(playerGuidLow, playerName, GetAccountId());
 
         //! Send the 'logout complete' packet to the client
         //! Client will respond by sending 3x CMSG_CANCEL_TRADE, which we currently dont handle
