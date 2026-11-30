@@ -204,6 +204,65 @@ std::string ToJson(HandshakeResponse const& response)
     return { buffer.GetString(), buffer.GetSize() };
 }
 
+namespace
+{
+void WriteUInt64(JsonWriter& writer, uint64 value)
+{
+    WriteString(writer, std::to_string(value));
+}
+
+template <typename PlayerEvent>
+void WritePlayerEvent(JsonWriter& writer, char const* key, PlayerEvent const& event)
+{
+    writer.Key(key);
+    writer.StartObject();
+    writer.Key("characterGuid"); WriteUInt64(writer, event.CharacterGuid);
+    writer.Key("characterName"); WriteString(writer, event.CharacterName);
+    writer.Key("accountId"); writer.Uint(event.AccountId);
+    writer.Key("playersOnline"); writer.Uint(event.PlayersOnline);
+    writer.EndObject();
+}
+
+void WriteKind(JsonWriter& writer, PlayerLoginEvent const& event)
+{
+    WritePlayerEvent(writer, "playerLogin", event);
+}
+
+void WriteKind(JsonWriter& writer, PlayerLogoutEvent const& event)
+{
+    WritePlayerEvent(writer, "playerLogout", event);
+}
+
+void WriteKind(JsonWriter& writer, ShutdownCountdownEvent const& event)
+{
+    writer.Key("shutdownCountdown");
+    writer.StartObject();
+    writer.Key("secondsLeft"); writer.Uint(event.SecondsLeft);
+    writer.Key("restart"); writer.Bool(event.Restart);
+    writer.Key("reason"); WriteString(writer, event.Reason);
+    writer.EndObject();
+}
+
+void WriteKind(JsonWriter& writer, ShutdownCancelledEvent const&)
+{
+    writer.Key("shutdownCancelled");
+    writer.StartObject();
+    writer.EndObject();
+}
+}
+
+std::string ToJson(Event const& event)
+{
+    rapidjson::StringBuffer buffer;
+    JsonWriter writer(buffer);
+    writer.StartObject();
+    writer.Key("realmId"); writer.Uint(event.RealmId);
+    writer.Key("occurredAtUnix"); WriteString(writer, std::to_string(event.OccurredAtUnix));
+    std::visit([&writer](auto const& kind) { WriteKind(writer, kind); }, event.Kind);
+    writer.EndObject();
+    return { buffer.GetString(), buffer.GetSize() };
+}
+
 std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view json)
 {
     rapidjson::Document document;
