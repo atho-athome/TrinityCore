@@ -108,6 +108,7 @@ instead of extracting. `./trinity-cli doctor` shows what is still missing, with 
 |---|---|
 | `./trinity-cli start` / `stop` / `restart` | both servers (or add `world` / `bnet`), in the background |
 | `./trinity-cli status` | what runs, and on which ports |
+| `./trinity-cli units install`, `units use systemd` | run the servers as systemd user units instead of screen sessions (restart after a crash, output in the journal, no root); `units use screen` goes back |
 | `./trinity-cli launcher` | what players enter in the launcher to join |
 | `./trinity-cli console` | the worldserver console (leave with `Ctrl+A` then `D`; the server keeps running) |
 | `./trinity-cli logs` / `logs bnet` / `logs db` | follow a log |

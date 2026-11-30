@@ -14,6 +14,8 @@ trap 'rm -rf "$TMP"' EXIT
 export TC_CONFIG="$TMP/settings.conf"
 export INSTALL_DIR="$TMP/server"
 export BUILD_DIR="$TMP/build"
+export XDG_CONFIG_HOME="$TMP/xdg"
+UNITS="$XDG_CONFIG_HOME/systemd/user"
 
 PASS=0
 FAIL=0
@@ -260,6 +262,199 @@ else
     echo "  skip (screen not installed)"
 fi
 
+echo "systemd user units"
+# stand-in for systemctl: logs its arguments, a started unit is active until it is stopped
+systemctl_stub() {
+    mkdir -p "$TMP/stub" "$TMP/sd"
+    cat > "$TMP/stub/systemctl" <<'STUB'
+#!/bin/bash
+here="$(dirname "$0")/.."
+echo "$*" >> "$here/systemctl.log"
+[[ $1 == --user ]] || exit 64
+unit="${*: -1}"
+case "$2" in
+    daemon-reload) ;;
+    start)     [[ -f "$here/sd/fail-$unit" ]] && { echo failed > "$here/sd/$unit"; exit 0; }; echo active > "$here/sd/$unit" ;;
+    stop)      rm -f "$here/sd/$unit" ;;
+    is-active) state="$(cat "$here/sd/$unit" 2>/dev/null || echo inactive)"; echo "$state"; [[ $state == active ]] ;;
+    show)      echo 4242 ;;
+    *) exit 64 ;;
+esac
+STUB
+    chmod +x "$TMP/stub/systemctl"
+}
+sd() { PATH="$TMP/stub:$PATH" cli "$@"; }
+sdlog() { cat "$TMP/systemctl.log" 2>/dev/null; }
+fake_servers() {
+    printf '#!/bin/bash\nwhile read -r l; do [[ $l == "server shutdown"* ]] && exit 0; done\n' > "$INSTALL_DIR/bin/worldserver"
+    printf '#!/bin/bash\nsleep 300\n' > "$INSTALL_DIR/bin/bnetserver"
+    chmod +x "$INSTALL_DIR/bin/worldserver" "$INSTALL_DIR/bin/bnetserver"
+    touch "$INSTALL_DIR/bin/forever.cert.pem" "$INSTALL_DIR/bin/forever.key.pem"
+}
+
+fake_gateway() {
+    printf '#!/bin/bash\nsleep 300\n' > "$INSTALL_DIR/bin/forevercore-gateway"
+    chmod +x "$INSTALL_DIR/bin/forevercore-gateway"
+    touch "$INSTALL_DIR/etc/gateway.toml"
+}
+
+reset; install_dist; cli config >/dev/null; systemctl_stub
+out=$(sd units install)
+expect_true "units install writes the world and the bnet unit" \
+    test -f "$UNITS/forever-world@.service" -a -f "$UNITS/forever-bnet.service"
+expect_true "units install writes no gateway unit when the gateway is not installed" test ! -e "$UNITS/forever-gateway.service"
+expect_not_contains "units install does not name a gateway unit it did not write" "$out" "forever-gateway.service"
+fake_gateway
+sd units install >/dev/null
+rm -f "$INSTALL_DIR/etc/gateway.toml"
+echo "# kept" >> "$UNITS/forever-gateway.service"
+out=$(sd -y units install)
+expect_contains "units install leaves the unit of a gateway that is no longer installed alone" \
+    "$(cat "$UNITS/forever-gateway.service")" "# kept"
+expect_contains "and says so" "$out" "$UNITS/forever-gateway.service" "left as it is"
+
+reset; install_dist; cli config >/dev/null; systemctl_stub; fake_gateway
+out=$(sd --dry-run units install)
+expect_contains "units install --dry-run shows the unit files" "$out" \
+    "$UNITS/forever-world@.service" "$UNITS/forever-bnet.service" "$UNITS/forever-gateway.service" "Restart=on-failure"
+expect_true "units install --dry-run writes nothing" test ! -e "$UNITS"
+
+out=$(sd units install)
+expect_status "units install succeeds" 0 $?
+expect_true "units install writes the world template, the bnet and the gateway unit" \
+    test -f "$UNITS/forever-world@.service" -a -f "$UNITS/forever-bnet.service" -a -f "$UNITS/forever-gateway.service"
+world_unit="$(cat "$UNITS/forever-world@.service" "$UNITS/forever-world@70.service.d/install.conf" 2>/dev/null)"
+expect_contains "the world unit is restarted on a failure or the restart exit code, never after a clean shutdown" "$world_unit" \
+    "Restart=on-failure" "RestartSec=" "StartLimitBurst="
+expect_not_contains "exit code 2 (restart) does not count as a clean exit" "$world_unit" "SuccessExitStatus"
+expect_contains "the world unit of this realm runs this install's worldserver from its bin folder" "$world_unit" \
+    "WorkingDirectory=$INSTALL_DIR/bin" "ExecStart=\"$INSTALL_DIR/bin/worldserver\" -c \"$INSTALL_DIR/etc/worldserver.conf\""
+expect_contains "the world unit has no console, logs to the journal and sets resource limits" "$world_unit" \
+    "Environment=TC_CONSOLE_ENABLE=0" "StandardInput=null" "StandardOutput=journal" "SyslogIdentifier=forever-world-%i" \
+    "LimitNOFILE=" "LimitCORE=" "TimeoutStopSec=120" "WantedBy=default.target"
+expect_not_contains "the units run as the invoking user" "$world_unit$(cat "$UNITS/forever-bnet.service")" "User="
+expect_contains "the bnet unit runs bnetserver with its config" "$(cat "$UNITS/forever-bnet.service")" \
+    "ExecStart=\"$INSTALL_DIR/bin/bnetserver\" -c \"$INSTALL_DIR/etc/bnetserver.conf\"" "Restart=on-failure" "SyslogIdentifier=forever-bnet"
+expect_contains "the gateway unit gets its config as the only argument" "$(cat "$UNITS/forever-gateway.service")" \
+    "ExecStart=\"$INSTALL_DIR/bin/forevercore-gateway\" \"$INSTALL_DIR/etc/gateway.toml\"" "Restart=on-failure"
+expect_contains "units install reloads the user manager" "$(sdlog)" "--user daemon-reload"
+expect_contains "units install says how to use the units" "$out" "./trinity-cli units use systemd" "enable-linger"
+expect_not_contains "units install does not switch the run mode" "$(cat "$TC_CONFIG")" "RUN_MODE"
+
+sd units install >/dev/null
+expect_status "units install again with unchanged units is fine" 0 $?
+echo "# local change" >> "$UNITS/forever-bnet.service"
+sd units install >/dev/null
+expect_status "units install refuses to overwrite a changed unit without -y" 1 $?
+sd -y units install >/dev/null
+expect_not_contains "units install -y overwrites it" "$(cat "$UNITS/forever-bnet.service")" "# local change"
+
+setkey_test() { sed -i -E "s|^RealmID[[:space:]]*=.*|RealmID = $1|" "$INSTALL_DIR/etc/worldserver.conf"; }
+setkey_test 71
+sd units install >/dev/null
+expect_true "the world unit instance is named after the realm id of worldserver.conf" test -f "$UNITS/forever-world@71.service.d/install.conf"
+setkey_test 70
+
+reset; install_dist; cli config >/dev/null; systemctl_stub
+sd units use systemd >/dev/null
+expect_status "units use systemd needs the units" 1 $?
+sd units use frob >/dev/null
+expect_status "units use takes systemd or screen" 1 $?
+out=$(RUN_MODE=frob sd status)
+expect_status "an unknown RUN_MODE is refused" 1 $?
+expect_contains "the refusal says how to set the run mode" "$out" "./trinity-cli units use screen"
+echo "RUN_MODE=frob" >> "$TC_CONFIG"
+sd help >/dev/null
+expect_status "help works with an unknown RUN_MODE in the settings file" 0 $?
+out=$(sd settings)
+expect_status "settings works with an unknown RUN_MODE in the settings file" 0 $?
+expect_contains "settings shows the unknown RUN_MODE" "$out" "frob"
+sd units use screen >/dev/null
+expect_status "units use screen repairs an unknown RUN_MODE" 0 $?
+sd status >/dev/null
+expect_status "status works again after the repair" 0 $?
+sed -i '/^RUN_MODE=/d' "$TC_CONFIG"
+sd units install >/dev/null; fake_servers
+
+out=$(sd --dry-run start world)
+expect_contains "screen stays the default" "$out" "screen" "$SESSION_PREFIX-worldserver"
+out=$(RUN_MODE=systemd sd --dry-run start world)
+expect_contains "RUN_MODE=systemd starts through systemctl for one run" "$out" "systemctl --user start forever-world@70.service"
+expect_not_contains "RUN_MODE from the environment is not remembered" "$(cat "$TC_CONFIG")" "RUN_MODE"
+
+sd units use systemd >/dev/null
+expect_contains "units use systemd is remembered" "$(cat "$TC_CONFIG")" "RUN_MODE=systemd"
+: > "$TMP/systemctl.log"
+out=$(sd start)
+expect_status "start in systemd mode succeeds" 0 $?
+expect_contains "start in systemd mode starts the world and the bnet unit" "$(sdlog)" \
+    "--user start forever-world@70.service" "--user start forever-bnet.service"
+expect_not_contains "start all leaves out the unit of a gateway that is not installed" "$(sdlog)" "start forever-gateway.service"
+expect_true "start in systemd mode opens no screen session" bash -c "! screen -ls 2>/dev/null | grep -q '$SESSION_PREFIX-'"
+out=$(sd status)
+expect_contains "status names the unit a server runs in" "$out" \
+    "worldserver  running (pid 4242, systemd forever-world@70.service)" "bnetserver   running (pid 4242, systemd forever-bnet.service)"
+out=$(sd start world)
+expect_contains "starting a running unit only says so" "$out" "already running"
+out=$(sd console world)
+expect_status "a unit has no console" 1 $?
+expect_contains "console points at the journal" "$out" "journalctl --user -u forever-world@70.service"
+sd db update >/dev/null
+expect_status "db update refuses while the world unit runs" 1 $?
+
+out=$(RUN_MODE=screen sd start world)
+expect_status "screen mode refuses to start a server that runs as a unit" 1 $?
+expect_contains "it says where the server runs" "$out" "forever-world@70.service" "./trinity-cli stop world"
+expect_true "the refused start opened no screen session" bash -c "! screen -ls 2>/dev/null | grep -q '$SESSION_PREFIX-'"
+
+: > "$TMP/systemctl.log"
+sd stop >/dev/null
+expect_contains "stop in systemd mode stops the units, bnet first" "$(sdlog | grep -- '--user stop' | tr '\n' ' ')" \
+    "--user stop forever-bnet.service --user stop forever-world@70.service"
+out=$(sd status)
+expect_contains "status shows the units stopped" "$out" "worldserver  stopped" "bnetserver   stopped"
+
+: > "$TMP/systemctl.log"
+sd restart bnet >/dev/null
+expect_contains "restart in systemd mode goes through systemctl" "$(sdlog)" "--user start forever-bnet.service"
+RUN_MODE=screen sd stop >/dev/null
+expect_contains "stop finds a unit from screen mode too" "$(sd status)" "bnetserver   stopped"
+
+touch "$TMP/sd/fail-forever-bnet.service"
+out=$(sd start bnet)
+expect_status "a unit that fails right away fails the start" 1 $?
+expect_contains "the failed start points at the journal" "$out" "journalctl --user -u forever-bnet.service"
+expect_contains "status shows a failed unit" "$(sd status)" "bnetserver   stopped (systemd forever-bnet.service: failed)"
+rm -f "$TMP/sd/fail-forever-bnet.service" "$TMP/sd/forever-bnet.service"
+
+rm -f "$UNITS/forever-bnet.service"
+sd start bnet >/dev/null
+expect_status "start in systemd mode needs the unit file" 1 $?
+sd -y units install >/dev/null
+
+if command -v screen >/dev/null; then
+    RUN_MODE=screen sd start bnet >/dev/null
+    : > "$TMP/systemctl.log"
+    out=$(sd start bnet)
+    expect_status "systemd mode refuses to start a server that runs in screen" 1 $?
+    expect_contains "it says the server runs in screen" "$out" "screen" "./trinity-cli stop bnet"
+    expect_not_contains "the refused start did not start the unit" "$(sdlog)" "--user start"
+    expect_contains "status shows it in screen" "$(sd status)" "bnetserver   running" "screen $SESSION_PREFIX-bnetserver"
+    sd stop bnet >/dev/null
+    expect_contains "stop finds a screen session from systemd mode too" "$(sd status)" "bnetserver   stopped"
+
+    RUN_MODE=screen sd start bnet >/dev/null
+    echo active > "$TMP/sd/forever-bnet.service"
+    : > "$TMP/systemctl.log"
+    sd stop bnet >/dev/null
+    expect_contains "stop stops the unit of a server that also runs in screen" "$(sdlog)" "--user stop forever-bnet.service"
+    expect_true "and its screen session" bash -c "! screen -ls 2>/dev/null | grep -q '$SESSION_PREFIX-bnetserver'"
+    expect_contains "status shows it stopped in both" "$(sd status)" "bnetserver   stopped"
+    screen -ls 2>/dev/null | grep -o "[0-9]*\.$SESSION_PREFIX-[a-z]*" | xargs -r -I{} screen -S {} -X quit
+else
+    echo "  skip (screen not installed)"
+fi
+
 echo "db"
 reset; install_dist; cli config >/dev/null
 pass=$(grep '^DB_PASS=' "$TC_CONFIG" | cut -d= -f2)
@@ -360,7 +555,7 @@ echo "usage"
 cli frobnicate >/dev/null
 expect_status "unknown command exits with 2" 2 $?
 out=$(cli help)
-expect_contains "help lists the main commands" "$out" "setup" "build" "start" "stop" "status" "console" "doctor" "launcher" "--portal"
+expect_contains "help lists the main commands" "$out" "setup" "build" "start" "stop" "status" "console" "doctor" "launcher" "--portal" "units install" "units use systemd|screen"
 
 echo
 printf '%d passed, %d failed\n' "$PASS" "$FAIL"
