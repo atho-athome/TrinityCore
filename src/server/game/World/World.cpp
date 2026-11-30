@@ -3121,6 +3121,8 @@ void World::ShutdownServ(uint32 time, uint32 options, uint8 exitcode, const std:
         ShutdownMsg(true, nullptr, reason);
     }
 
+    sAdminService.ShutdownScheduled(time, (options & SHUTDOWN_MASK_RESTART) != 0, reason);
+
     sScriptMgr->OnShutdownInitiate(ShutdownExitCode(exitcode), ShutdownMask(options));
 }
 
@@ -3146,6 +3148,9 @@ void World::ShutdownMsg(bool show, Player* player, const std::string& reason)
         ServerMessageType msgid = (m_ShutdownMask & SHUTDOWN_MASK_RESTART) ? SERVER_MSG_RESTART_TIME : SERVER_MSG_SHUTDOWN_TIME;
 
         SendServerMessage(msgid, str, player);
+        if (!show)
+            sAdminService.ShutdownCountdown(m_ShutdownTimer, (m_ShutdownMask & SHUTDOWN_MASK_RESTART) != 0);
+
         TC_LOG_DEBUG("misc", "Server is {} in {}", (m_ShutdownMask & SHUTDOWN_MASK_RESTART ? "restart" : "shuttingdown"), str);
     }
 }
@@ -3164,6 +3169,7 @@ uint32 World::ShutdownCancel()
     m_ShutdownTimer = 0;
     m_ExitCode = SHUTDOWN_EXIT_CODE;                       // to default value
     SendServerMessage(msgid);
+    sAdminService.ShutdownCancelled();
 
     TC_LOG_DEBUG("misc", "Server {} cancelled.", (m_ShutdownMask & SHUTDOWN_MASK_RESTART ? "restart" : "shutdown"));
 

@@ -47,6 +47,13 @@ void WriteResponse(Trinity::Net::Http::RequestContext& context, AdminResponse co
     WriteJson(context, HttpStatusFor(response), ToJson(response));
 }
 
+void WriteText(Trinity::Net::Http::RequestContext& context, boost::beast::http::status status, std::string body)
+{
+    context.response.result(status);
+    context.response.set(boost::beast::http::field::content_type, "text/plain");
+    context.response.body() = std::move(body);
+}
+
 AdminResponse Stopping(std::string requestId)
 {
     return Reject(std::move(requestId), RejectionCode::Unavailable, "the worldserver is stopping");
@@ -58,8 +65,109 @@ AdminHttpSocket::AdminHttpSocket(Trinity::Net::IoContextTcpSocket&& socket) : Ss
     underlying_stream().set_verify_mode(boost::asio::ssl::verify_peer | boost::asio::ssl::verify_fail_if_no_peer_cert);
 }
 
+AdminHttpSocket::~AdminHttpSocket()
+{
+    StopEventStream();
+}
+
+void AdminHttpSocket::OnClose()
+{
+    StopEventStream();
+}
+
+void AdminHttpSocket::StopEventStream()
+{
+    if (std::shared_ptr<EventSubscription> events = std::move(_events))
+        sAdminService.GetEvents().Unsubscribe(events);
+}
+
+void AdminHttpSocket::StartEventStream(std::shared_ptr<EventSubscription> subscription, std::string_view key)
+{
+    _events = std::move(subscription);
+    _eventsIdle.emplace(EventStreamLimits::ReadIdle, WebSocket::IdleTimer::Clock::now());
+
+    std::string response = WebSocket::UpgradeResponse(key);
+    QueueBytes(response.data(), response.size());
+
+    TC_LOG_INFO("server.admin", "{} Event stream opened", GetClientInfo());
+}
+
+void AdminHttpSocket::QueueBytes(void const* data, std::size_t size)
+{
+    MessageBuffer buffer(size);
+    buffer.Write(data, size);
+    QueuePacket(std::move(buffer));
+}
+
+Optional<Trinity::Net::SocketReadCallbackResult> AdminHttpSocket::ReadUpgradedConnection()
+{
+    if (!_events)
+        return {};
+
+    return ReadEventStream() ? Trinity::Net::SocketReadCallbackResult::KeepReading : Trinity::Net::SocketReadCallbackResult::Stop;
+}
+
+bool AdminHttpSocket::ReadEventStream()
+{
+    MessageBuffer& packet = GetReadBuffer();
+    WebSocket::ClientData data = WebSocket::HandleClientData({ packet.GetReadPointer(), packet.GetActiveSize() });
+    packet.ReadCompleted(data.Consumed);
+
+    if (data.Consumed)
+        _eventsIdle->Touch(WebSocket::IdleTimer::Clock::now());
+
+    if (!data.Reply.empty())
+        QueueBytes(data.Reply.data(), data.Reply.size());
+
+    if (data.Close)
+    {
+        TC_LOG_INFO("server.admin", "{} Event stream closed", GetClientInfo());
+        StopEventStream();
+        DelayedCloseSocket();
+        return false;
+    }
+
+    if (GetWriteQueueSize() > EventStreamLimits::MaxWriteQueue)
+    {
+        TC_LOG_WARN("server.admin", "{} Event stream dropped, the subscriber does not read its answers", GetClientInfo());
+        CloseSocket();
+        return false;
+    }
+
+    return true;
+}
+
+bool AdminHttpSocket::SendEvents()
+{
+    if (_events->IsOverflowed())
+    {
+        TC_LOG_WARN("server.admin", "{} Event stream dropped, the subscriber fell behind", GetClientInfo());
+        CloseSocket();
+        return false;
+    }
+
+    if (_eventsIdle->IsExpired(WebSocket::IdleTimer::Clock::now()))
+    {
+        TC_LOG_WARN("server.admin", "{} Event stream dropped, the subscriber sent nothing for {} seconds", GetClientInfo(), EventStreamLimits::ReadIdle.count());
+        CloseSocket();
+        return false;
+    }
+
+    if (GetWriteQueueSize())
+        return true;
+
+    std::vector<uint8> frames = WebSocket::EncodeTexts(_events->Take());
+    if (!frames.empty())
+        QueueBytes(frames.data(), frames.size());
+
+    return true;
+}
+
 bool AdminHttpSocket::Update()
 {
+    if (_events && IsOpen() && !SendEvents())
+        return false;
+
     if (!SslSocket::Update())
         return false;
 
@@ -183,6 +291,11 @@ bool AdminService::Start(Trinity::Asio::IoContext& ioContext)
         return HandleExecute(std::move(session), context);
     });
 
+    RegisterHandler(boost::beast::http::verb::get, "/v1/events", [this](std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context)
+    {
+        return HandleEvents(std::move(session), context);
+    });
+
     if (!HttpService::StartNetwork(ioContext, bindIp, uint16(port), 1))
     {
         TC_LOG_ERROR("server.admin", "Admin service could not listen on {}:{}", bindIp, port);
@@ -249,6 +362,90 @@ AdminService::RequestHandlerResult AdminService::HandleExecute(std::shared_ptr<A
         }));
 
     return RequestHandlerResult::Async;
+}
+
+AdminService::RequestHandlerResult AdminService::HandleEvents(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context)
+{
+    namespace http = boost::beast::http;
+
+    std::string_view key = Trinity::Net::Http::ToStdStringView(context.request[http::field::sec_websocket_key]);
+    WebSocket::UpgradeRequest upgrade
+    {
+        .Upgrade = Trinity::Net::Http::ToStdStringView(context.request[http::field::upgrade]),
+        .Connection = Trinity::Net::Http::ToStdStringView(context.request[http::field::connection]),
+        .Version = Trinity::Net::Http::ToStdStringView(context.request[http::field::sec_websocket_version]),
+        .Key = key
+    };
+
+    if (context.request.method() != http::verb::get || !WebSocket::IsUpgradeRequest(upgrade))
+    {
+        context.response.set(http::field::upgrade, "websocket");
+        context.response.set(http::field::sec_websocket_version, "13");
+        WriteText(context, http::status::upgrade_required, "the event stream is a WebSocket (RFC 6455, version 13)");
+        return RequestHandlerResult::Handled;
+    }
+
+    if (session->HasPendingResponses())
+    {
+        WriteText(context, http::status::conflict, "an answer is still pending on this connection");
+        return RequestHandlerResult::Handled;
+    }
+
+    std::shared_ptr<EventSubscription> subscription = _events.Subscribe();
+    if (!subscription)
+    {
+        WriteText(context, http::status::service_unavailable, "too many event streams are open");
+        return RequestHandlerResult::Handled;
+    }
+
+    session->StartEventStream(std::move(subscription), key);
+    return RequestHandlerResult::Async;
+}
+
+template <typename EventFactory>
+void AdminService::PublishEvent(EventFactory&& makeEvent)
+{
+    if (!_events.HasSubscribers())
+        return;
+
+    _events.Publish(ToJson(Event{ .RealmId = _realmId, .OccurredAtUnix = int64(GameTime::GetGameTime()), .Kind = makeEvent() }));
+}
+
+void AdminService::PlayerLoggedIn(uint64 characterGuid, std::string_view characterName, uint32 accountId)
+{
+    PublishEvent([&]() -> EventKind
+    {
+        return PlayerLoginEvent{ .CharacterGuid = characterGuid, .CharacterName = std::string(characterName), .AccountId = accountId,
+            .PlayersOnline = sWorld->GetPlayerCount() };
+    });
+}
+
+void AdminService::PlayerLoggedOut(uint64 characterGuid, std::string_view characterName, uint32 accountId)
+{
+    PublishEvent([&]() -> EventKind
+    {
+        return PlayerLogoutEvent{ .CharacterGuid = characterGuid, .CharacterName = std::string(characterName), .AccountId = accountId,
+            .PlayersOnline = sWorld->GetPlayerCount() };
+    });
+}
+
+void AdminService::ShutdownScheduled(uint32 secondsLeft, bool restart, std::string_view reason)
+{
+    _shutdownReason = reason;
+    ShutdownCountdown(secondsLeft, restart);
+}
+
+void AdminService::ShutdownCountdown(uint32 secondsLeft, bool restart)
+{
+    PublishEvent([&]() -> EventKind
+    {
+        return ShutdownCountdownEvent{ .SecondsLeft = secondsLeft, .Restart = restart, .Reason = _shutdownReason };
+    });
+}
+
+void AdminService::ShutdownCancelled()
+{
+    PublishEvent([]() -> EventKind { return ShutdownCancelledEvent{}; });
 }
 
 void AdminService::Enqueue(std::shared_ptr<PendingOperation> operation)

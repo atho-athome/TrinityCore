@@ -73,3 +73,37 @@ message ServerStatusResponse {
   bool shutting_down = 14;
   uint32 shutdown_in_seconds = 15;
 }
+
+message Event {
+  uint32 realm_id = 1;
+  int64 occurred_at_unix = 2;
+  oneof kind {
+    PlayerLoginEvent player_login = 10;
+    PlayerLogoutEvent player_logout = 11;
+    ShutdownCountdownEvent shutdown_countdown = 12;
+    ShutdownCancelledEvent shutdown_cancelled = 13;
+  }
+}
+
+message PlayerLoginEvent {
+  uint64 character_guid = 1;
+  string character_name = 2;
+  uint32 account_id = 3;
+  uint32 players_online = 4;
+}
+
+message PlayerLogoutEvent {
+  uint64 character_guid = 1;
+  string character_name = 2;
+  uint32 account_id = 3;
+  uint32 players_online = 4;
+}
+
+message ShutdownCountdownEvent {
+  uint32 seconds_left = 1;
+  bool restart = 2;
+  string reason = 3;
+}
+
+message ShutdownCancelledEvent {
+}

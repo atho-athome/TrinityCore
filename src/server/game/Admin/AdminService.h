@@ -19,16 +19,21 @@
 #define TRINITYCORE_ADMIN_SERVICE_H
 
 #include "AdminApi.h"
+#include "AdminEventBus.h"
 #include "AdminOperationQueue.h"
+#include "AdminWebSocket.h"
 #include "AsyncCallbackProcessor.h"
 #include "DatabaseEnvFwd.h"
 #include "HttpService.h"
 #include "HttpSslSocket.h"
+#include "Optional.h"
 #include "QueryCallback.h"
 #include <boost/asio/ssl/context.hpp>
 #include <atomic>
 #include <future>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Trinity::Admin
@@ -37,6 +42,7 @@ class AdminHttpSocket final : public Trinity::Net::Http::SslSocket
 {
 public:
     explicit AdminHttpSocket(Trinity::Net::IoContextTcpSocket&& socket);
+    ~AdminHttpSocket();
 
     bool Update() override;
 
@@ -44,8 +50,14 @@ public:
 
     void QueueQuery(QueryCallback&& query);
     void AwaitResponse(Trinity::Net::Http::RequestContext&& context, std::future<AdminResponse> response);
+    bool HasPendingResponses() const { return !_pendingResponses.empty(); }
+    void StartEventStream(std::shared_ptr<EventSubscription> subscription, std::string_view key);
 
 protected:
+    void OnClose() override;
+
+    Optional<Trinity::Net::SocketReadCallbackResult> ReadUpgradedConnection() override;
+
     std::shared_ptr<Trinity::Net::Http::SessionState> ObtainSessionState(Trinity::Net::Http::RequestContext&) const override { return nullptr; }
 
 private:
@@ -55,8 +67,15 @@ private:
         std::future<AdminResponse> Response;
     };
 
+    bool ReadEventStream();
+    bool SendEvents();
+    void QueueBytes(void const* data, std::size_t size);
+    void StopEventStream();
+
     QueryCallbackProcessor _queryProcessor;
     std::vector<PendingResponse> _pendingResponses;
+    std::shared_ptr<EventSubscription> _events;
+    Optional<WebSocket::IdleTimer> _eventsIdle;
 };
 
 class TC_GAME_API AdminService final : public Trinity::Net::Http::HttpService<AdminHttpSocket>
@@ -72,6 +91,14 @@ public:
     bool IsRunning() const { return _running; }
 
     void Update(uint32 diff);
+
+    EventBus& GetEvents() { return _events; }
+
+    void PlayerLoggedIn(uint64 characterGuid, std::string_view characterName, uint32 accountId);
+    void PlayerLoggedOut(uint64 characterGuid, std::string_view characterName, uint32 accountId);
+    void ShutdownScheduled(uint32 secondsLeft, bool restart, std::string_view reason);
+    void ShutdownCountdown(uint32 secondsLeft, bool restart);
+    void ShutdownCancelled();
 
     boost::asio::ssl::context& GetSslContext() { return _sslContext; }
 
@@ -90,16 +117,23 @@ private:
 
     RequestHandlerResult HandleHandshake(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context) const;
     RequestHandlerResult HandleExecute(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context);
+    RequestHandlerResult HandleEvents(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context);
 
     void Enqueue(std::shared_ptr<PendingOperation> operation);
     AdminResponse Execute(PendingOperation& operation) const;
     ServerStatusResponse CollectServerStatus() const;
+
+    template <typename EventFactory>
+    void PublishEvent(EventFactory&& makeEvent);
 
     boost::asio::ssl::context _sslContext;
     std::atomic<bool> _running;
     uint32 _realmId;
 
     OperationQueue<std::shared_ptr<PendingOperation>> _queue;
+
+    EventBus _events;
+    std::string _shutdownReason;
 
     UpdateDiffWindow _diffs;
 };

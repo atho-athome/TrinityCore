@@ -156,6 +156,9 @@ public:
         MessageBuffer& packet = this->GetReadBuffer();
         while (packet.GetActiveSize() > 0)
         {
+            if (Optional<SocketReadCallbackResult> upgraded = this->ReadUpgradedConnection())
+                return *upgraded;
+
             if (!ParseRequest(packet, *_httpParser))
             {
                 // Couldn't receive the whole data this time.
@@ -231,6 +234,8 @@ public:
 
 protected:
     virtual std::shared_ptr<SessionState> ObtainSessionState(RequestContext& context) const = 0;
+
+    virtual Optional<SocketReadCallbackResult> ReadUpgradedConnection() { return {}; }
 
     Optional<RequestParser> _httpParser;
     std::shared_ptr<SessionState> _state;

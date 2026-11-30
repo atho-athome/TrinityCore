@@ -3648,6 +3648,12 @@ StatusServer.StallSeconds = 10
 #                     certificate named in Admin.AllowedClientCN, signed by Admin.ClientCAFile.
 #                     Every request names the operator account; the worldserver checks that
 #                     account's RBAC permissions for this realm itself.
+#                     GET /v1/events on the same port upgrades to a WebSocket (RFC 6455) and
+#                     streams events as JSON text frames, one event per frame: player login and
+#                     logout with the new player count, the shutdown countdown (when it is
+#                     scheduled and at every announcement) and its cancellation. At most 8
+#                     streams are open at once; a stream that falls 1024 events behind or sends
+#                     no frame (a ping is enough) for 60 seconds is closed.
 #                     With 0 no port is opened and nothing else changes. With 1 the worldserver
 #                     stops at startup if the admin service cannot start (missing certificate,
 #                     port in use).

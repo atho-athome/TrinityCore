@@ -165,11 +165,45 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.0, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.1, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":0},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":1},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+}
+
+TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
+{
+    Event event{ .RealmId = 2, .OccurredAtUnix = 1796022000, .Kind = PlayerLoginEvent{ .CharacterGuid = 18446744073709551615ull,
+        .CharacterName = "Thrall", .AccountId = 7, .PlayersOnline = 13 } };
+
+    CHECK(ToJson(event) == R"({"realmId":2,"occurredAtUnix":"1796022000","playerLogin":{"characterGuid":"18446744073709551615",)"
+        R"("characterName":"Thrall","accountId":7,"playersOnline":13}})");
+}
+
+TEST_CASE("A player logout event names the character, its account and the new player count", "[admin]")
+{
+    Event event{ .RealmId = 1, .OccurredAtUnix = 1796022060, .Kind = PlayerLogoutEvent{ .CharacterGuid = 42,
+        .CharacterName = "Jaina", .AccountId = 9, .PlayersOnline = 12 } };
+
+    CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022060","playerLogout":{"characterGuid":"42",)"
+        R"("characterName":"Jaina","accountId":9,"playersOnline":12}})");
+}
+
+TEST_CASE("A shutdown countdown event says how long is left, whether it is a restart and why", "[admin]")
+{
+    Event event{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = ShutdownCountdownEvent{ .SecondsLeft = 300, .Restart = true,
+        .Reason = "update \"71139\"" } };
+
+    CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022000","shutdownCountdown":{"secondsLeft":300,"restart":true,)"
+        R"("reason":"update \"71139\""}})");
+}
+
+TEST_CASE("A shutdown cancelled event carries nothing but its kind", "[admin]")
+{
+    Event event{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = ShutdownCancelledEvent{} };
+
+    CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022000","shutdownCancelled":{}})");
 }
 
 TEST_CASE("The HTTP status follows the outcome", "[admin]")
@@ -265,6 +299,27 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
+}
+
+TEST_CASE("The JSON written for each event matches the field names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::vector<std::string> eventFields = ProtoJsonNames(ProtoBlock(proto, "message", "Event"));
+    REQUIRE(eventFields.size() == 6);
+
+    auto check = [&](Event const& event, std::size_t kindField, std::string const& message)
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(event).c_str());
+        CHECK(JsonKeys(document) == std::vector<std::string>{ eventFields[0], eventFields[1], eventFields[kindField] });
+        CHECK(document[eventFields[1].c_str()].IsString());
+        CHECK(JsonKeys(document[eventFields[kindField].c_str()]) == ProtoJsonNames(ProtoBlock(proto, "message", message)));
+    };
+
+    check(Event{ .Kind = PlayerLoginEvent{} }, 2, "PlayerLoginEvent");
+    check(Event{ .Kind = PlayerLogoutEvent{} }, 3, "PlayerLogoutEvent");
+    check(Event{ .Kind = ShutdownCountdownEvent{} }, 4, "ShutdownCountdownEvent");
+    check(Event{ .Kind = ShutdownCancelledEvent{} }, 5, "ShutdownCancelledEvent");
 }
 
 TEST_CASE("Rejection codes are written with the enum names of admin_api.proto", "[admin]")

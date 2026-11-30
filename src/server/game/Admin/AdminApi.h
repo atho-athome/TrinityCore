@@ -36,7 +36,7 @@ struct ApiVersion
     uint32 Minor = 0;
 };
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 0 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 1 };
 
 struct HandshakeResponse
 {
@@ -104,6 +104,42 @@ struct AdminResponse
     std::variant<Rejection, ServerStatusResponse> Result;
 };
 
+struct PlayerLoginEvent
+{
+    uint64 CharacterGuid = 0;
+    std::string CharacterName;
+    uint32 AccountId = 0;
+    uint32 PlayersOnline = 0;
+};
+
+struct PlayerLogoutEvent
+{
+    uint64 CharacterGuid = 0;
+    std::string CharacterName;
+    uint32 AccountId = 0;
+    uint32 PlayersOnline = 0;
+};
+
+struct ShutdownCountdownEvent
+{
+    uint32 SecondsLeft = 0;
+    bool Restart = false;
+    std::string Reason;
+};
+
+struct ShutdownCancelledEvent
+{
+};
+
+using EventKind = std::variant<PlayerLoginEvent, PlayerLogoutEvent, ShutdownCountdownEvent, ShutdownCancelledEvent>;
+
+struct Event
+{
+    uint32 RealmId = 0;
+    int64 OccurredAtUnix = 0;
+    EventKind Kind;
+};
+
 class TC_GAME_API UpdateDiffWindow
 {
 public:
@@ -125,6 +161,7 @@ TC_GAME_API std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::str
 
 TC_GAME_API std::string ToJson(AdminResponse const& response);
 TC_GAME_API std::string ToJson(HandshakeResponse const& response);
+TC_GAME_API std::string ToJson(Event const& event);
 TC_GAME_API uint32 HttpStatusFor(AdminResponse const& response);
 
 TC_GAME_API std::string_view OperationName(Operation op);

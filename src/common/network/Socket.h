@@ -287,6 +287,8 @@ protected:
         return false;
     }
 
+    std::size_t GetWriteQueueSize() const { return _writeQueue.size(); }
+
     void SetNoDelay(bool enable)
     {
         boost::system::error_code err;
