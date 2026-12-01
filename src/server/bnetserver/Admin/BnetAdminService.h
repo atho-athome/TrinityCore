@@ -25,6 +25,7 @@
 #include "HttpService.h"
 #include "HttpSslSocket.h"
 #include "QueryCallback.h"
+#include "Transaction.h"
 #include <boost/asio/ssl/context.hpp>
 #include <ctime>
 #include <functional>
@@ -45,6 +46,8 @@ public:
     Trinity::Net::Http::RequestHandlerResult RequestHandler(Trinity::Net::Http::RequestContext& context) override;
 
     void RunQueries(std::vector<std::string> queries, std::function<void(std::vector<QueryResult>)> done);
+    void RunQuery(LoginDatabasePreparedStatement* statement, std::function<void(PreparedQueryResult)> done);
+    void Commit(LoginDatabaseTransaction transaction, std::function<void(bool)> done);
     void WhenReady(std::future<void> ready, std::function<void()> done);
 
 protected:
@@ -52,6 +55,7 @@ protected:
 
 private:
     QueryCallbackProcessor _queryProcessor;
+    AsyncCallbackProcessor<TransactionCallback> _transactionProcessor;
     std::vector<std::pair<std::future<void>, std::function<void()>>> _waiting;
 };
 

@@ -205,6 +205,7 @@ std::string_view RealmlistUpdateResultName(RealmlistUpdateResult result)
         case RealmlistUpdateResult::RealmNotFound: return "REALMLIST_UPDATE_RESULT_REALM_NOT_FOUND";
         case RealmlistUpdateResult::NameTaken: return "REALMLIST_UPDATE_RESULT_NAME_TAKEN";
         case RealmlistUpdateResult::UnknownBuild: return "REALMLIST_UPDATE_RESULT_UNKNOWN_BUILD";
+        case RealmlistUpdateResult::WriteFailed: return "REALMLIST_UPDATE_RESULT_WRITE_FAILED";
         default: return "REALMLIST_UPDATE_RESULT_UNSPECIFIED";
     }
 }
@@ -583,6 +584,14 @@ RealmlistStateResponse DescribeRealmlistRows(std::vector<RealmlistEntry> rows, s
 
     return { .UpdatedAtUnix = int64(updatedAt), .UpdateIntervalSeconds = updateIntervalSeconds, .Realms = std::move(rows),
         .AlsoAcceptBuilds = std::move(alsoAcceptBuilds) };
+}
+
+UpdateRealmlistEntryResponse RealmlistUpdateOutcome(bool written, RealmlistEntry before, std::vector<RealmlistEntry> after)
+{
+    if (!written || after.empty())
+        return { .Result = RealmlistUpdateResult::WriteFailed, .Before = std::move(before) };
+
+    return { .Result = RealmlistUpdateResult::Updated, .Before = std::move(before), .After = std::move(after.front()) };
 }
 
 void CountRealms(StatusResponse& status, RealmlistStateResponse const& realmlist)

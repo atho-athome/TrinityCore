@@ -538,7 +538,7 @@ TEST_CASE("The realmlist update results are written with the enum names of bnet_
 {
     std::string block = ProtoBlock(ReadProto("bnet/v1/bnet_admin_api.proto"), "enum", "RealmlistUpdateResult");
     for (RealmlistUpdateResult result : { RealmlistUpdateResult::Unspecified, RealmlistUpdateResult::Updated, RealmlistUpdateResult::RealmNotFound,
-        RealmlistUpdateResult::NameTaken, RealmlistUpdateResult::UnknownBuild })
+        RealmlistUpdateResult::NameTaken, RealmlistUpdateResult::UnknownBuild, RealmlistUpdateResult::WriteFailed })
     {
         rapidjson::Document document = Parse(ToJson(Response{ .RequestId = "r", .Result = UpdateRealmlistEntryResponse{ .Result = result } }));
         std::string name = document["updateRealmlistEntry"]["result"].GetString();
@@ -652,6 +652,29 @@ TEST_CASE("An updated realmlist entry is answered with the row before and after 
     CHECK(std::string(body["before"]["name"].GetString()) == "Old");
     CHECK(std::string(body["after"]["name"].GetString()) == "New");
     CHECK(body["after"]["listed"].GetBool());
+}
+
+TEST_CASE("A realmlist entry the database did not write is answered as failed, never as updated", "[admin][bnet]")
+{
+    RealmlistEntry before{ .RealmId = 2, .Name = "Old", .Port = 8085 };
+    RealmlistEntry after{ .RealmId = 2, .Name = "New", .Port = 8086, .Listed = true };
+
+    UpdateRealmlistEntryResponse failed = RealmlistUpdateOutcome(false, before, { after });
+    CHECK(failed.Result == RealmlistUpdateResult::WriteFailed);
+    CHECK(failed.Before.Name == "Old");
+
+    UpdateRealmlistEntryResponse vanished = RealmlistUpdateOutcome(true, before, {});
+    CHECK(vanished.Result == RealmlistUpdateResult::WriteFailed);
+    CHECK(vanished.Before.Name == "Old");
+
+    UpdateRealmlistEntryResponse updated = RealmlistUpdateOutcome(true, before, { after });
+    CHECK(updated.Result == RealmlistUpdateResult::Updated);
+    CHECK(updated.Before.Name == "Old");
+    CHECK(updated.After.Name == "New");
+    CHECK(updated.After.Listed);
+
+    rapidjson::Document document = Parse(ToJson(Response{ .RequestId = "r", .Result = failed }));
+    CHECK(std::string(document["updateRealmlistEntry"]["result"].GetString()) == "REALMLIST_UPDATE_RESULT_WRITE_FAILED");
 }
 
 TEST_CASE("Only WrongPass.BanType 0 bans the account, every other value bans the address like the login does", "[admin][bnet]")

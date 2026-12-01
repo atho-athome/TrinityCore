@@ -247,7 +247,8 @@ enum class RealmlistUpdateResult : uint8
     Updated       = 1,
     RealmNotFound = 2,
     NameTaken     = 3,
-    UnknownBuild  = 4
+    UnknownBuild  = 4,
+    WriteFailed   = 5
 };
 
 struct UpdateRealmlistEntryResponse
@@ -285,6 +286,7 @@ TC_SHARED_API void CountConnections(StatusResponse& status, std::vector<Connecti
 TC_SHARED_API RealmlistStateResponse DescribeRealmlist(std::vector<std::shared_ptr<Realm const>> const& realms, time_t updatedAt, uint32 updateIntervalSeconds);
 TC_SHARED_API RealmlistStateResponse DescribeRealmlistRows(std::vector<RealmlistEntry> rows, std::vector<std::shared_ptr<Realm const>> const& listed,
     time_t updatedAt, uint32 updateIntervalSeconds, std::vector<uint32> alsoAcceptBuilds);
+TC_SHARED_API UpdateRealmlistEntryResponse RealmlistUpdateOutcome(bool written, RealmlistEntry before, std::vector<RealmlistEntry> after);
 TC_SHARED_API void CountRealms(StatusResponse& status, RealmlistStateResponse const& realmlist);
 TC_SHARED_API WrongPasswordBanType WrongPasswordBanFromConfig(int32 banType);
 }
