@@ -22,11 +22,15 @@
 #include "AdminProtocol.h"
 #include "Optional.h"
 #include <boost/asio/ip/address.hpp>
+#include <ctime>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
+
+struct Realm;
 
 namespace Trinity::Admin::Bnet
 {
@@ -232,6 +236,9 @@ TC_SHARED_API void HideIpAddresses(Response& response);
 TC_SHARED_API bool IsGatewayTunnelAddress(boost::asio::ip::address const& address);
 TC_SHARED_API bool IsAutomaticBanReason(std::string_view reason);
 TC_SHARED_API void CountConnections(StatusResponse& status, std::vector<Connection> const& connections);
+TC_SHARED_API RealmlistStateResponse DescribeRealmlist(std::vector<std::shared_ptr<Realm const>> const& realms, time_t updatedAt, uint32 updateIntervalSeconds);
+TC_SHARED_API void CountRealms(StatusResponse& status, RealmlistStateResponse const& realmlist);
+TC_SHARED_API WrongPasswordBanType WrongPasswordBanFromConfig(int32 banType);
 }
 
 #endif

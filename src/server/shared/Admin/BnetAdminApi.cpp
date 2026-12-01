@@ -18,6 +18,7 @@
 
 #include "BnetAdminApi.h"
 #include "AdminJson.h"
+#include "Realm.h"
 #include <algorithm>
 
 namespace Trinity::Admin::Bnet
@@ -385,5 +386,41 @@ void CountConnections(StatusResponse& status, std::vector<Connection> const& con
     status.Connections = uint32(connections.size());
     status.AuthenticatedConnections = uint32(std::ranges::count_if(connections, &Connection::Authenticated));
     status.GatewayTunnels = uint32(std::ranges::count_if(connections, &Connection::ViaGateway));
+}
+
+RealmlistStateResponse DescribeRealmlist(std::vector<std::shared_ptr<Realm const>> const& realms, time_t updatedAt, uint32 updateIntervalSeconds)
+{
+    RealmlistStateResponse state{ .UpdatedAtUnix = int64(updatedAt), .UpdateIntervalSeconds = updateIntervalSeconds };
+    state.Realms.reserve(realms.size());
+    for (std::shared_ptr<Realm const> const& realm : realms)
+    {
+        state.Realms.push_back({
+            .RealmId = realm->Id.Realm,
+            .Name = realm->Name,
+            .Address = realm->Addresses.empty() ? std::string() : realm->Addresses.front().to_string(),
+            .Port = realm->Port,
+            .Build = realm->Build,
+            .Flags = realm->LegacyFlags,
+            .Offline = (realm->LegacyFlags & Trinity::Legacy::REALM_FLAG_OFFLINE) != 0,
+            .Type = realm->Type,
+            .Timezone = realm->Timezone,
+            .Population = realm->Population
+        });
+    }
+
+    return state;
+}
+
+void CountRealms(StatusResponse& status, RealmlistStateResponse const& realmlist)
+{
+    status.Realms = uint32(realmlist.Realms.size());
+    status.RealmsOffline = uint32(std::ranges::count_if(realmlist.Realms, &RealmlistEntry::Offline));
+    status.RealmlistUpdatedAtUnix = realmlist.UpdatedAtUnix;
+    status.RealmlistUpdateIntervalSeconds = realmlist.UpdateIntervalSeconds;
+}
+
+WrongPasswordBanType WrongPasswordBanFromConfig(int32 banType)
+{
+    return banType == 0 ? WrongPasswordBanType::Account : WrongPasswordBanType::Ip;
 }
 }

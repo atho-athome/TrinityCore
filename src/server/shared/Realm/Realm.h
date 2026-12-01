@@ -156,6 +156,8 @@ struct TC_SHARED_API Realm
     uint8 Timezone;
     AccountTypes AllowedSecurityLevel;
     RealmPopulationState PopulationLevel;
+    uint8 LegacyFlags = 0;
+    float Population = 0.0f;
     uint32 ContentSetId = 0;    // Classic (1.60+): season of the realm's ruleset (realmlist.contentSetId), see GetClassicSuperDistrictForContentSet
 
     void SetName(std::string name);

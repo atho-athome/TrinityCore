@@ -62,6 +62,9 @@ public:
     void Close();
 
     std::shared_ptr<Realm const> GetRealm(Battlenet::RealmHandle const& id) const;
+    std::vector<std::shared_ptr<Realm const>> GetRealms() const;
+    time_t GetLastUpdateTime() const;
+    uint32 GetUpdateInterval() const { return _updateInterval; }
     Battlenet::RealmHandle GetCurrentRealmId() const;
     void SetCurrentRealmId(Battlenet::RealmHandle const& id);
     std::shared_ptr<Realm const> GetCurrentRealm() const;
@@ -100,6 +103,7 @@ private:
     std::unique_ptr<Trinity::Asio::DeadlineTimer> _updateTimer;
     std::unique_ptr<Trinity::Net::Resolver> _resolver;
     Optional<Battlenet::RealmHandle> _currentRealmId;
+    time_t _lastUpdateTime;
 };
 
 #define sRealmList RealmList::Instance()

@@ -21,6 +21,7 @@
 #include "BnetAdminApi.h"
 #include "Errors.h"
 #include "RBAC.h"
+#include "Realm.h"
 #include <boost/asio/ip/address.hpp>
 #include <rapidjson/document.h>
 #include <fstream>
@@ -395,4 +396,69 @@ TEST_CASE("The wrong password ban types are written with the enum names of bnet_
         std::string name = document["status"]["rateLimits"]["wrongPasswordBanType"].GetString();
         CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(type)) + ";"));
     }
+}
+
+TEST_CASE("The realmlist state lists each realm with its first address and marks the offline ones", "[admin][bnet]")
+{
+    auto realm = [](uint32 id, std::string name, uint8 legacyFlags, std::vector<std::string> addresses)
+    {
+        std::shared_ptr<Realm> created = std::make_shared<Realm>();
+        created->Id = Battlenet::RealmHandle{ 1, 1, id };
+        created->SetName(std::move(name));
+        for (std::string const& address : addresses)
+            created->Addresses.push_back(boost::asio::ip::make_address(address));
+        created->Port = 8085;
+        created->Build = 66837;
+        created->Type = 4;
+        created->Timezone = 8;
+        created->LegacyFlags = legacyFlags;
+        created->Population = 1.5f;
+        return std::shared_ptr<Realm const>(created);
+    };
+
+    RealmlistStateResponse state = DescribeRealmlist({ realm(2, "Forever", 0x00, { "10.0.0.5", "192.168.1.5" }), realm(3, "Test", 0x02 | 0x20, { "10.0.0.6" }) },
+        1767225600, 10);
+
+    CHECK(state.UpdatedAtUnix == 1767225600);
+    CHECK(state.UpdateIntervalSeconds == 10);
+    REQUIRE(state.Realms.size() == 2);
+    CHECK(state.Realms[0].RealmId == 2);
+    CHECK(state.Realms[0].Name == "Forever");
+    CHECK(state.Realms[0].Address == "10.0.0.5");
+    CHECK(state.Realms[0].Port == 8085);
+    CHECK(state.Realms[0].Build == 66837);
+    CHECK(state.Realms[0].Flags == 0);
+    CHECK_FALSE(state.Realms[0].Offline);
+    CHECK(state.Realms[0].Type == 4);
+    CHECK(state.Realms[0].Timezone == 8);
+    CHECK(state.Realms[0].Population == 1.5f);
+    CHECK(state.Realms[1].Flags == 0x22);
+    CHECK(state.Realms[1].Offline);
+
+    StatusResponse status;
+    CountRealms(status, state);
+    CHECK(status.Realms == 2);
+    CHECK(status.RealmsOffline == 1);
+    CHECK(status.RealmlistUpdatedAtUnix == 1767225600);
+    CHECK(status.RealmlistUpdateIntervalSeconds == 10);
+}
+
+TEST_CASE("The realmlist state of a bnetserver that has not read the realmlist yet is empty", "[admin][bnet]")
+{
+    RealmlistStateResponse state = DescribeRealmlist({}, 0, 10);
+    CHECK(state.Realms.empty());
+    CHECK(state.UpdatedAtUnix == 0);
+
+    StatusResponse status;
+    CountRealms(status, state);
+    CHECK(status.Realms == 0);
+    CHECK(status.RealmsOffline == 0);
+}
+
+TEST_CASE("Only WrongPass.BanType 0 bans the account, every other value bans the address like the login does", "[admin][bnet]")
+{
+    CHECK(WrongPasswordBanFromConfig(0) == WrongPasswordBanType::Account);
+    CHECK(WrongPasswordBanFromConfig(1) == WrongPasswordBanType::Ip);
+    CHECK(WrongPasswordBanFromConfig(2) == WrongPasswordBanType::Ip);
+    CHECK(WrongPasswordBanFromConfig(-1) == WrongPasswordBanType::Ip);
 }
