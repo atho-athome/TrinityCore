@@ -16,14 +16,11 @@
  */
 
 #include "AdminApi.h"
+#include "AdminJson.h"
 #include "Errors.h"
 #include "Optional.h"
 #include "RBAC.h"
-#include <rapidjson/document.h>
-#include <rapidjson/stringbuffer.h>
-#include <rapidjson/writer.h>
 #include <algorithm>
-#include <charconv>
 #include <numeric>
 
 namespace Trinity::Admin
@@ -52,61 +49,10 @@ OperationField const* FindOperationField(std::string_view key)
 
     return nullptr;
 }
-
-rapidjson::Value const* FindField(rapidjson::Value const& object, char const* jsonName, char const* protoName)
-{
-    auto member = object.FindMember(jsonName);
-    if (member != object.MemberEnd())
-        return &member->value;
-
-    member = object.FindMember(protoName);
-    if (member != object.MemberEnd())
-        return &member->value;
-
-    return nullptr;
-}
-
-bool IsValidRequestId(std::string_view requestId)
-{
-    if (requestId.empty() || requestId.size() > MaxRequestIdLength)
-        return false;
-
-    return std::ranges::all_of(requestId, [](char c)
-    {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == ':' || c == '-';
-    });
-}
-
-Optional<uint32> ReadUInt32(rapidjson::Value const* value)
-{
-    if (!value)
-        return {};
-
-    if (value->IsUint())
-        return value->GetUint();
-
-    if (value->IsString())
-    {
-        std::string_view text(value->GetString(), value->GetStringLength());
-        uint32 number = 0;
-        auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
-        if (error == std::errc() && end == text.data() + text.size() && !text.empty())
-            return number;
-    }
-
-    return {};
-}
 }
 
 namespace
 {
-using JsonWriter = rapidjson::Writer<rapidjson::StringBuffer>;
-
-void WriteString(JsonWriter& writer, std::string_view value)
-{
-    writer.String(value.data(), rapidjson::SizeType(value.size()));
-}
-
 void WriteBody(JsonWriter& writer, ServerStatusResponse const& status)
 {
     writer.Key("serverStatus");
@@ -147,27 +93,9 @@ void WriteBody(JsonWriter& writer, CancelShutdownResponse const& cancelled)
     writer.EndObject();
 }
 
-std::string_view RejectionCodeName(RejectionCode code)
-{
-    switch (code)
-    {
-        case RejectionCode::InvalidRequest: return "REJECTION_CODE_INVALID_REQUEST";
-        case RejectionCode::UnknownOperation: return "REJECTION_CODE_UNKNOWN_OPERATION";
-        case RejectionCode::PermissionDenied: return "REJECTION_CODE_PERMISSION_DENIED";
-        case RejectionCode::Unavailable: return "REJECTION_CODE_UNAVAILABLE";
-        case RejectionCode::Internal: return "REJECTION_CODE_INTERNAL";
-        default: return "REJECTION_CODE_UNSPECIFIED";
-    }
-}
-
 void WriteBody(JsonWriter& writer, Rejection const& rejection)
 {
-    writer.Key("rejection");
-    writer.StartObject();
-    writer.Key("code"); WriteString(writer, RejectionCodeName(rejection.Code));
-    writer.Key("message"); WriteString(writer, rejection.Message);
-    writer.Key("requiredPermission"); writer.Uint(rejection.RequiredPermission);
-    writer.EndObject();
+    WriteRejection(writer, rejection);
 }
 }
 
@@ -190,22 +118,7 @@ std::string ToJson(AdminResponse const& response)
 
 uint32 HttpStatusFor(AdminResponse const& response)
 {
-    Rejection const* rejection = std::get_if<Rejection>(&response.Result);
-    if (!rejection)
-        return 200;
-
-    switch (rejection->Code)
-    {
-        case RejectionCode::InvalidRequest:
-        case RejectionCode::UnknownOperation:
-            return 400;
-        case RejectionCode::PermissionDenied:
-            return 403;
-        case RejectionCode::Unavailable:
-            return 503;
-        default:
-            return 500;
-    }
+    return HttpStatusFor(std::get_if<Rejection>(&response.Result));
 }
 
 std::string ToJson(HandshakeResponse const& response)
@@ -214,10 +127,7 @@ std::string ToJson(HandshakeResponse const& response)
     JsonWriter writer(buffer);
     writer.StartObject();
     writer.Key("serverVersion");
-    writer.StartObject();
-    writer.Key("major"); writer.Uint(response.ServerVersion.Major);
-    writer.Key("minor"); writer.Uint(response.ServerVersion.Minor);
-    writer.EndObject();
+    WriteApiVersion(writer, response.ServerVersion);
     writer.Key("serverBuild"); WriteString(writer, response.ServerBuild);
     writer.Key("realmId"); writer.Uint(response.RealmId);
     writer.EndObject();
@@ -226,11 +136,6 @@ std::string ToJson(HandshakeResponse const& response)
 
 namespace
 {
-void WriteUInt64(JsonWriter& writer, uint64 value)
-{
-    WriteString(writer, std::to_string(value));
-}
-
 template <typename PlayerEvent>
 void WritePlayerEvent(JsonWriter& writer, char const* key, PlayerEvent const& event)
 {
@@ -277,7 +182,7 @@ std::string ToJson(Event const& event)
     JsonWriter writer(buffer);
     writer.StartObject();
     writer.Key("realmId"); writer.Uint(event.RealmId);
-    writer.Key("occurredAtUnix"); WriteString(writer, std::to_string(event.OccurredAtUnix));
+    writer.Key("occurredAtUnix"); WriteInt64(writer, event.OccurredAtUnix);
     std::visit([&writer](auto const& kind) { WriteKind(writer, kind); }, event.Kind);
     writer.EndObject();
     return { buffer.GetString(), buffer.GetSize() };
@@ -319,62 +224,16 @@ Optional<std::string> ReadScheduleShutdown(rapidjson::Value const& body, Schedul
 std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view json)
 {
     rapidjson::Document document;
-    document.Parse(json.data(), json.size());
-    if (document.HasParseError())
-        return Reject("", RejectionCode::InvalidRequest, "the body is not valid JSON");
+    auto parsed = ParseRequestEnvelope(document, json, [](std::string_view key) { return FindOperationField(key) != nullptr; }, "worldserver");
+    if (EnvelopeRejection* rejected = std::get_if<EnvelopeRejection>(&parsed))
+        return AdminResponse{ .RequestId = std::move(rejected->RequestId), .Result = std::move(rejected->Reason) };
 
-    if (!document.IsObject())
-        return Reject("", RejectionCode::InvalidRequest, "the body is not a JSON object");
-
-    auto contextMember = document.FindMember("context");
-    if (contextMember == document.MemberEnd() || !contextMember->value.IsObject())
-        return Reject("", RejectionCode::InvalidRequest, "context is missing");
-
+    RequestEnvelope& envelope = std::get<RequestEnvelope>(parsed);
     AdminRequest request;
-    rapidjson::Value const& context = contextMember->value;
-    rapidjson::Value const* requestId = FindField(context, "requestId", "request_id");
-    if (!requestId || !requestId->IsString())
-        return Reject("", RejectionCode::InvalidRequest, "context.requestId is missing");
-
-    std::string_view requestIdText(requestId->GetString(), requestId->GetStringLength());
-    if (!IsValidRequestId(requestIdText))
-        return Reject("", RejectionCode::InvalidRequest, "context.requestId must be 1 to 64 characters of A-Z a-z 0-9 . _ : -");
-
-    request.Context.RequestId = requestIdText;
-    Optional<uint32> operatorAccountId = ReadUInt32(FindField(context, "operatorAccountId", "operator_account_id"));
-    if (!operatorAccountId || !*operatorAccountId)
-        return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, "context.operatorAccountId must be a positive account id");
-
-    request.Context.OperatorAccountId = *operatorAccountId;
-
-    OperationField const* operation = nullptr;
-    rapidjson::Value const* body = nullptr;
-    for (auto const& member : document.GetObject())
-    {
-        std::string_view key(member.name.GetString(), member.name.GetStringLength());
-        if (key == "context")
-            continue;
-
-        OperationField const* field = FindOperationField(key);
-        if (!field)
-            return Reject(request.Context.RequestId, RejectionCode::UnknownOperation, "this worldserver does not know the operation " + std::string(key));
-
-        if (operation)
-            return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, "the request names more than one operation");
-
-        if (!member.value.IsObject())
-            return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::string(key) + " must be an object");
-
-        operation = field;
-        body = &member.value;
-    }
-
-    if (!operation)
-        return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, "the request names no operation");
-
-    request.Op = operation->Op;
+    request.Context = std::move(envelope.Context);
+    request.Op = FindOperationField(envelope.OperationKey)->Op;
     if (request.Op == Operation::ScheduleShutdown)
-        if (Optional<std::string> invalid = ReadScheduleShutdown(*body, request.ScheduleShutdown))
+        if (Optional<std::string> invalid = ReadScheduleShutdown(*envelope.Body, request.ScheduleShutdown))
             return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
 
     return request;
@@ -409,8 +268,7 @@ Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grante
     if (required && grantedPermissions.contains(required))
         return {};
 
-    return Rejection{ .Code = RejectionCode::PermissionDenied, .Message = "the operator lacks permission " + std::to_string(required),
-        .RequiredPermission = required };
+    return PermissionDenied(required);
 }
 
 UpdateDiffWindow::UpdateDiffWindow(std::size_t capacity) : _capacity(std::max<std::size_t>(capacity, 1)), _next(0)
