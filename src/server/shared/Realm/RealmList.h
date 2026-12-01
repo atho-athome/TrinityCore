@@ -24,6 +24,7 @@
 #include "Optional.h"
 #include "Realm.h"
 #include <array>
+#include <future>
 #include <map>
 #include <memory>
 #include <shared_mutex>
@@ -65,6 +66,8 @@ public:
     std::vector<std::shared_ptr<Realm const>> GetRealms() const;
     time_t GetLastUpdateTime() const;
     uint32 GetUpdateInterval() const { return _updateInterval; }
+    std::future<void> UpdateRealmsNow();
+    static std::vector<uint32> const& GetAlsoAcceptedBuilds();
     Battlenet::RealmHandle GetCurrentRealmId() const;
     void SetCurrentRealmId(Battlenet::RealmHandle const& id);
     std::shared_ptr<Realm const> GetCurrentRealm() const;

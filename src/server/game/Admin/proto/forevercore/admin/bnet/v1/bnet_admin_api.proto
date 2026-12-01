@@ -18,6 +18,7 @@ message BnetAdminRequest {
     TerminateLauncherSessionRequest terminate_launcher_session = 13;
     ListLoginLocksRequest list_login_locks = 14;
     RealmlistStateRequest realmlist_state = 15;
+    UpdateRealmlistEntryRequest update_realmlist_entry = 16;
   }
 }
 
@@ -31,6 +32,7 @@ message BnetAdminResponse {
     TerminateLauncherSessionResponse terminate_launcher_session = 13;
     ListLoginLocksResponse list_login_locks = 14;
     RealmlistStateResponse realmlist_state = 15;
+    UpdateRealmlistEntryResponse update_realmlist_entry = 16;
   }
 }
 
@@ -163,6 +165,7 @@ message RealmlistStateResponse {
   int64 updated_at_unix = 1;
   uint32 update_interval_seconds = 2;
   repeated RealmlistEntry realms = 3;
+  repeated uint32 also_accept_builds = 4;
 }
 
 message RealmlistEntry {
@@ -176,4 +179,39 @@ message RealmlistEntry {
   uint32 type = 8;
   uint32 timezone = 9;
   float population = 10;
+  string local_address = 11;
+  uint32 allowed_security_level = 12;
+  bool listed = 13;
+}
+
+message UpdateRealmlistEntryRequest {
+  uint32 realm_id = 1;
+  RealmlistSettings settings = 2;
+  string reason = 3;
+}
+
+message RealmlistSettings {
+  string name = 1;
+  string address = 2;
+  string local_address = 3;
+  uint32 port = 4;
+  uint32 type = 5;
+  uint32 flags = 6;
+  uint32 timezone = 7;
+  uint32 allowed_security_level = 8;
+  uint32 build = 9;
+}
+
+enum RealmlistUpdateResult {
+  REALMLIST_UPDATE_RESULT_UNSPECIFIED = 0;
+  REALMLIST_UPDATE_RESULT_UPDATED = 1;
+  REALMLIST_UPDATE_RESULT_REALM_NOT_FOUND = 2;
+  REALMLIST_UPDATE_RESULT_NAME_TAKEN = 3;
+  REALMLIST_UPDATE_RESULT_UNKNOWN_BUILD = 4;
+}
+
+message UpdateRealmlistEntryResponse {
+  RealmlistUpdateResult result = 1;
+  RealmlistEntry before = 2;
+  RealmlistEntry after = 3;
 }

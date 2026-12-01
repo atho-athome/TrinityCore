@@ -60,8 +60,30 @@ std::string Describe(Response const& response)
     return "ok";
 }
 
+std::string Describe(Request const& request, UpdateRealmlistEntryResponse const& update)
+{
+    UpdateRealmlistEntryRequest const& change = request.Update;
+    if (update.Result == RealmlistUpdateResult::RealmNotFound)
+        return Trinity::StringFormat("realm {} not found, reason: {}", change.RealmId, change.Reason);
+
+    if (update.Result == RealmlistUpdateResult::NameTaken)
+        return Trinity::StringFormat("realm {} not renamed, \"{}\" is taken, reason: {}", change.RealmId, change.Settings.Name, change.Reason);
+
+    if (update.Result == RealmlistUpdateResult::UnknownBuild)
+        return Trinity::StringFormat("realm {} not changed, build {} is unknown, reason: {}", change.RealmId, change.Settings.Build, change.Reason);
+
+    RealmlistSettings const& settings = change.Settings;
+    return Trinity::StringFormat("realm {} \"{}\" set to name \"{}\", address {}, local address {}, port {}, type {}, flags {}, timezone {}, "
+        "allowed security level {}, build {}, {}listed, reason: {}", change.RealmId, update.Before.Name, settings.Name, settings.Address,
+        settings.LocalAddress, settings.Port, settings.Type, settings.Flags, settings.Timezone, settings.AllowedSecurityLevel, settings.Build,
+        update.After.Listed ? "" : "not ", change.Reason);
+}
+
 std::string Describe(Request const& request, Response const& response)
 {
+    if (UpdateRealmlistEntryResponse const* update = std::get_if<UpdateRealmlistEntryResponse>(&response.Result))
+        return Describe(request, *update);
+
     TerminateLauncherSessionResponse const* terminated = std::get_if<TerminateLauncherSessionResponse>(&response.Result);
     if (!terminated)
         return Describe(response);
@@ -115,6 +137,51 @@ std::string AccountName(Field const& field)
 {
     return field.IsNull() ? std::string() : field.GetString();
 }
+
+std::string RealmlistRowsQuery(std::string_view where)
+{
+    return Trinity::StringFormat("SELECT id, name, address, localAddress, port, icon, flag, timezone, allowedSecurityLevel, population, gamebuild "
+        "FROM realmlist {} ORDER BY id", where);
+}
+
+std::vector<RealmlistEntry> ReadRealmlistRows(QueryResult const& rows)
+{
+    std::vector<RealmlistEntry> entries;
+    if (!rows)
+        return entries;
+
+    do
+    {
+        Field* fields = rows->Fetch();
+        entries.push_back({
+            .RealmId = fields[0].GetUInt32(),
+            .Name = fields[1].GetString(),
+            .Address = fields[2].GetString(),
+            .Port = fields[4].GetUInt16(),
+            .Build = fields[10].GetUInt32(),
+            .Flags = fields[6].GetUInt8(),
+            .Type = fields[5].GetUInt8(),
+            .Timezone = fields[7].GetUInt8(),
+            .Population = fields[9].GetFloat(),
+            .LocalAddress = fields[3].GetString(),
+            .AllowedSecurityLevel = fields[8].GetUInt8()
+        });
+    } while (rows->NextRow());
+
+    return entries;
+}
+
+RealmlistStateResponse DescribeRealmlistRows(QueryResult const& rows)
+{
+    return DescribeRealmlistRows(ReadRealmlistRows(rows), sRealmList->GetRealms(), sRealmList->GetLastUpdateTime(), sRealmList->GetUpdateInterval(),
+        RealmList::GetAlsoAcceptedBuilds());
+}
+
+std::string Escaped(std::string text)
+{
+    LoginDatabase.EscapeString(text);
+    return text;
+}
 }
 
 AdminHttpSocket::AdminHttpSocket(Trinity::Net::IoContextTcpSocket&& socket) : SslSocket(std::move(socket), sBnetAdminService.GetSslContext())
@@ -128,7 +195,26 @@ bool AdminHttpSocket::Update()
         return false;
 
     _queryProcessor.ProcessReadyCallbacks();
+
+    std::vector<std::function<void()>> ready;
+    std::erase_if(_waiting, [&ready](std::pair<std::future<void>, std::function<void()>>& waiting)
+    {
+        if (waiting.first.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+            return false;
+
+        ready.push_back(std::move(waiting.second));
+        return true;
+    });
+
+    for (std::function<void()> const& done : ready)
+        done();
+
     return true;
+}
+
+void AdminHttpSocket::WhenReady(std::future<void> ready, std::function<void()> done)
+{
+    _waiting.emplace_back(std::move(ready), std::move(done));
 }
 
 Trinity::Net::Http::RequestHandlerResult AdminHttpSocket::RequestHandler(Trinity::Net::Http::RequestContext& context)
@@ -307,7 +393,10 @@ void AdminService::Execute(std::shared_ptr<PendingRequest> pending) const
             ListLoginLocks(std::move(pending));
             return;
         case Operation::RealmlistState:
-            Respond(*pending, { .RequestId = request.Context.RequestId, .Result = CollectRealmlist() });
+            RealmlistState(std::move(pending));
+            return;
+        case Operation::UpdateRealmlistEntry:
+            UpdateRealmlistEntry(std::move(pending));
             return;
     }
 
@@ -440,6 +529,64 @@ void AdminService::ListLoginLocks(std::shared_ptr<PendingRequest> pending) const
         }
 
         Respond(*pending, { .RequestId = pending->Request.Context.RequestId, .Result = std::move(locks) });
+    });
+}
+
+void AdminService::RealmlistState(std::shared_ptr<PendingRequest> pending) const
+{
+    pending->Session->RunQueries({ RealmlistRowsQuery("") }, [this, pending](std::vector<QueryResult> results)
+    {
+        Respond(*pending, { .RequestId = pending->Request.Context.RequestId, .Result = DescribeRealmlistRows(results[0]) });
+    });
+}
+
+void AdminService::UpdateRealmlistEntry(std::shared_ptr<PendingRequest> pending) const
+{
+    UpdateRealmlistEntryRequest const& update = pending->Request.Update;
+    if (!ClientBuild::GetBuildInfo(update.Settings.Build))
+    {
+        Respond(*pending, { .RequestId = pending->Request.Context.RequestId,
+            .Result = UpdateRealmlistEntryResponse{ .Result = RealmlistUpdateResult::UnknownBuild } });
+        return;
+    }
+
+    std::string const realmRow = RealmlistRowsQuery(Trinity::StringFormat("WHERE id = {}", update.RealmId));
+    pending->Session->RunQueries({
+        realmRow,
+        Trinity::StringFormat("SELECT id FROM realmlist WHERE name = '{}' AND id <> {}", Escaped(update.Settings.Name), update.RealmId)
+    }, [this, pending, realmRow](std::vector<QueryResult> results)
+    {
+        Request const& request = pending->Request;
+        RealmlistStateResponse before = DescribeRealmlistRows(results[0]);
+        if (before.Realms.empty())
+        {
+            Respond(*pending, { .RequestId = request.Context.RequestId,
+                .Result = UpdateRealmlistEntryResponse{ .Result = RealmlistUpdateResult::RealmNotFound } });
+            return;
+        }
+
+        if (results[1])
+        {
+            Respond(*pending, { .RequestId = request.Context.RequestId,
+                .Result = UpdateRealmlistEntryResponse{ .Result = RealmlistUpdateResult::NameTaken, .Before = before.Realms.front() } });
+            return;
+        }
+
+        RealmlistSettings const& settings = request.Update.Settings;
+        LoginDatabase.DirectPExecute("UPDATE realmlist SET name = '{}', address = '{}', localAddress = '{}', port = {}, icon = {}, flag = {}, timezone = {}, "
+            "allowedSecurityLevel = {}, gamebuild = {} WHERE id = {}", Escaped(settings.Name), Escaped(settings.Address), Escaped(settings.LocalAddress),
+            settings.Port, settings.Type, settings.Flags, settings.Timezone, settings.AllowedSecurityLevel, settings.Build, request.Update.RealmId);
+
+        RealmlistEntry previous = std::move(before.Realms.front());
+        pending->Session->WhenReady(sRealmList->UpdateRealmsNow(), [this, pending, realmRow, previous]
+        {
+            pending->Session->RunQueries({ realmRow }, [this, pending, previous](std::vector<QueryResult> results)
+            {
+                RealmlistStateResponse after = DescribeRealmlistRows(results[0]);
+                UpdateRealmlistEntryResponse updated{ .Result = RealmlistUpdateResult::Updated, .Before = previous, .After = after.Realms.empty() ? previous : after.Realms.front() };
+                Respond(*pending, { .RequestId = pending->Request.Context.RequestId, .Result = std::move(updated) });
+            });
+        });
     });
 }
 
