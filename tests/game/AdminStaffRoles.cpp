@@ -41,7 +41,7 @@ namespace
         friend auto operator<=>(RoleLink const&, RoleLink const&) = default;
     };
 
-    constexpr std::array<RoleLink, 24> StaffRoleLinks =
+    constexpr std::array<RoleLink, 25> StaffRoleLinks =
     { {
         { RBAC_ROLE_ADMIN_VIEWER,     RBAC_PERM_ADMIN_PANEL_LOGIN },
         { RBAC_ROLE_ADMIN_VIEWER,     RBAC_PERM_ADMIN_SERVER_VIEW },
@@ -61,6 +61,7 @@ namespace
         { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_PERM_ADMIN_SERVER_KILL },
         { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_PERM_ADMIN_COMMAND_RAW },
         { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_PERM_ADMIN_CONTENT_RUN },
+        { RBAC_ROLE_ADMIN_DEVELOPER,  RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS },
         { RBAC_ROLE_ADMIN_OWNER,      RBAC_ROLE_ADMIN_DEVELOPER },
         { RBAC_ROLE_ADMIN_OWNER,      RBAC_PERM_ADMIN_REALM_EDIT },
         { RBAC_ROLE_ADMIN_OWNER,      RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE },
@@ -84,18 +85,26 @@ namespace
         return granted;
     }
 
-    std::filesystem::path const AdminRbacSql = std::filesystem::path(TC_SOURCE_DIR) / "sql" / "custom" / "auth" / "2026_11_29_00_auth_admin_rbac.sql";
+    std::filesystem::path const AdminRbacSqlDir = std::filesystem::path(TC_SOURCE_DIR) / "sql" / "custom" / "auth";
+    std::array<std::filesystem::path, 2> const AdminRbacSql =
+    {
+        AdminRbacSqlDir / "2026_11_29_00_auth_admin_rbac.sql",
+        AdminRbacSqlDir / "2026_11_30_00_auth_admin_rbac_server_diagnostics.sql",
+    };
 
     std::vector<std::string> AdminRbacSqlStatements()
     {
-        std::ifstream in(AdminRbacSql, std::ios::binary);
-        std::stringstream text;
-        text << in.rdbuf();
         std::vector<std::string> statements;
-        std::string statement;
-        while (std::getline(text, statement, ';'))
-            if (statement.find_first_not_of(" \t\r\n") != std::string::npos)
-                statements.push_back(statement);
+        for (std::filesystem::path const& file : AdminRbacSql)
+        {
+            std::ifstream in(file, std::ios::binary);
+            std::stringstream text;
+            text << in.rdbuf();
+            std::string statement;
+            while (std::getline(text, statement, ';'))
+                if (statement.find_first_not_of(" \t\r\n") != std::string::npos)
+                    statements.push_back(statement);
+        }
         return statements;
     }
 
@@ -133,8 +142,8 @@ TEST_CASE("Admin staff roles grant the permissions of the spec, each role on top
     std::set<uint32> const support = { 1100, 1101, 1102, 1106, 1111, 1113 };
     std::set<uint32> const gamemaster = { 1100, 1101, 1102, 1106, 1108, 1109, 1110, 1111, 1113, 1117 };
     std::set<uint32> const seniorGm = { 1100, 1101, 1102, 1103, 1106, 1108, 1109, 1110, 1111, 1113, 1117 };
-    std::set<uint32> const developer = { 1100, 1101, 1102, 1103, 1104, 1106, 1108, 1109, 1110, 1111, 1112, 1113, 1117, 1118 };
-    std::set<uint32> const owner = { 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118 };
+    std::set<uint32> const developer = { 1100, 1101, 1102, 1103, 1104, 1106, 1108, 1109, 1110, 1111, 1112, 1113, 1117, 1118, 1119 };
+    std::set<uint32> const owner = { 1100, 1101, 1102, 1103, 1104, 1105, 1106, 1107, 1108, 1109, 1110, 1111, 1112, 1113, 1114, 1115, 1116, 1117, 1118, 1119 };
 
     CHECK(StaffRolePermissions(RBAC_ROLE_ADMIN_VIEWER) == viewer);
     CHECK(StaffRolePermissions(RBAC_ROLE_ADMIN_SUPPORT) == support);
@@ -144,7 +153,7 @@ TEST_CASE("Admin staff roles grant the permissions of the spec, each role on top
     CHECK(StaffRolePermissions(RBAC_ROLE_ADMIN_OWNER) == owner);
 }
 
-TEST_CASE("Content view starts at GameMaster, content runs at Developer, sensitive data and role management only for Admin/Owner", "[rbac][admin]")
+TEST_CASE("Content view starts at GameMaster, content runs and server diagnostics at Developer, sensitive data and role management only for Admin/Owner", "[rbac][admin]")
 {
     for (RBACPermissions role : { RBAC_ROLE_ADMIN_VIEWER, RBAC_ROLE_ADMIN_SUPPORT })
         CHECK_FALSE(StaffRolePermissions(role).contains(RBAC_PERM_ADMIN_CONTENT_VIEW));
@@ -153,6 +162,10 @@ TEST_CASE("Content view starts at GameMaster, content runs at Developer, sensiti
     for (RBACPermissions role : { RBAC_ROLE_ADMIN_VIEWER, RBAC_ROLE_ADMIN_SUPPORT, RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_ROLE_ADMIN_SENIOR_GM })
         CHECK_FALSE(StaffRolePermissions(role).contains(RBAC_PERM_ADMIN_CONTENT_RUN));
     CHECK(StaffRolePermissions(RBAC_ROLE_ADMIN_DEVELOPER).contains(RBAC_PERM_ADMIN_CONTENT_RUN));
+    for (RBACPermissions role : { RBAC_ROLE_ADMIN_VIEWER, RBAC_ROLE_ADMIN_SUPPORT, RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_ROLE_ADMIN_SENIOR_GM })
+        CHECK_FALSE(StaffRolePermissions(role).contains(RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS));
+    for (RBACPermissions role : { RBAC_ROLE_ADMIN_DEVELOPER, RBAC_ROLE_ADMIN_OWNER })
+        CHECK(StaffRolePermissions(role).contains(RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS));
     for (RBACPermissions role : { RBAC_ROLE_ADMIN_VIEWER, RBAC_ROLE_ADMIN_SUPPORT, RBAC_ROLE_ADMIN_GAMEMASTER, RBAC_ROLE_ADMIN_SENIOR_GM, RBAC_ROLE_ADMIN_DEVELOPER })
         for (RBACPermissions perm : { RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE, RBAC_PERM_ADMIN_ROLES_MANAGE, RBAC_PERM_ADMIN_REALM_EDIT })
             CHECK_FALSE(StaffRolePermissions(role).contains(perm));
@@ -164,10 +177,13 @@ TEST_CASE("A role id that is not an admin staff role grants no admin permissions
     CHECK(StaffRolePermissions(RBAC_PERM_ADMIN_PANEL_LOGIN).empty());
 }
 
-TEST_CASE("The admin RBAC SQL names permissions 1100-1118 as in the spec and the six staff roles", "[rbac][admin][sql]")
+TEST_CASE("The admin RBAC SQL names permissions 1100-1119 as in the spec and the six staff roles", "[rbac][admin][sql]")
 {
-    INFO("SQL expected at " << AdminRbacSql.string());
-    REQUIRE(std::filesystem::is_regular_file(AdminRbacSql));
+    for (std::filesystem::path const& file : AdminRbacSql)
+    {
+        INFO("SQL expected at " << file.string());
+        REQUIRE(std::filesystem::is_regular_file(file));
+    }
 
     std::map<uint32, std::string> const expected =
     {
@@ -190,6 +206,7 @@ TEST_CASE("The admin RBAC SQL names permissions 1100-1118 as in the spec and the
         { 1116, "ADMIN_ROLES_MANAGE" },
         { 1117, "ADMIN_CONTENT_VIEW" },
         { 1118, "ADMIN_CONTENT_RUN" },
+        { 1119, "ADMIN_SERVER_DIAGNOSTICS" },
         { 1190, "Role: Admin Viewer" },
         { 1191, "Role: Admin Support/Moderator" },
         { 1192, "Role: Admin GameMaster" },
@@ -202,7 +219,11 @@ TEST_CASE("The admin RBAC SQL names permissions 1100-1118 as in the spec and the
 
 TEST_CASE("The admin RBAC SQL links exactly the staff role mapping of the spec", "[rbac][admin][sql]")
 {
-    REQUIRE(std::filesystem::is_regular_file(AdminRbacSql));
+    for (std::filesystem::path const& file : AdminRbacSql)
+    {
+        INFO("SQL expected at " << file.string());
+        REQUIRE(std::filesystem::is_regular_file(file));
+    }
     std::set<RoleLink> const expected(StaffRoleLinks.begin(), StaffRoleLinks.end());
     CHECK(expected.size() == StaffRoleLinks.size());
     CHECK(SqlLinks() == expected);
