@@ -28,6 +28,7 @@
 #include "RequestRateLimit.h"
 #include "Socket.h"
 #include "SslStream.h"
+#include <atomic>
 #include <memory>
 
 namespace google::protobuf
@@ -93,6 +94,9 @@ namespace Battlenet
         bool IsOpen() const { return _socket->IsOpen(); }
         void CloseSocket() { return _socket->CloseSocket(); }
         void DelayedCloseSocket() { return _socket->DelayedCloseSocket(); }
+        void RequestClose() { _closeRequested = true; }
+
+        static uint32 CountAddressesAtConnectionLimit();
 
         bool IsAuthed() const { return _authed; }
 
@@ -189,6 +193,7 @@ namespace Battlenet
         bool _loginInFlight = false;
 
         QueryCallbackProcessor _queryProcessor;
+        std::atomic<bool> _closeRequested = false;
 
         std::unordered_map<uint32, std::function<void(MessageBuffer)>> _responseCallbacks;
         uint32 _requestToken;
