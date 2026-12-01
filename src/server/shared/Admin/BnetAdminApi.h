@@ -34,12 +34,15 @@ struct Realm;
 
 namespace Trinity::Admin::Bnet
 {
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 0 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 1 };
 constexpr std::size_t MaxTerminateReasonLength = 255;
+constexpr std::size_t MaxRealmNameLength = 32;
+constexpr std::size_t MaxRealmAddressLength = 255;
 
 namespace Permission
 {
 constexpr uint32 ServerView = 1102;
+constexpr uint32 RealmEdit = 1105;
 constexpr uint32 ViewSensitive = 1107;
 constexpr uint32 Sanction = 1111;
 }
@@ -57,7 +60,8 @@ enum class Operation : uint8
     ListLauncherSessions,
     TerminateLauncherSession,
     ListLoginLocks,
-    RealmlistState
+    RealmlistState,
+    UpdateRealmlistEntry
 };
 
 struct TerminateLauncherSessionRequest
@@ -66,11 +70,32 @@ struct TerminateLauncherSessionRequest
     std::string Reason;
 };
 
+struct RealmlistSettings
+{
+    std::string Name;
+    std::string Address;
+    std::string LocalAddress;
+    uint32 Port = 0;
+    uint32 Type = 0;
+    uint32 Flags = 0;
+    uint32 Timezone = 0;
+    uint32 AllowedSecurityLevel = 0;
+    uint32 Build = 0;
+};
+
+struct UpdateRealmlistEntryRequest
+{
+    uint32 RealmId = 0;
+    RealmlistSettings Settings;
+    std::string Reason;
+};
+
 struct Request
 {
     RequestContext Context;
     Operation Op = Operation::Status;
     TerminateLauncherSessionRequest Terminate;
+    UpdateRealmlistEntryRequest Update;
 };
 
 enum class WrongPasswordBanType : uint8
@@ -203,6 +228,9 @@ struct RealmlistEntry
     uint32 Type = 0;
     uint32 Timezone = 0;
     float Population = 0.0f;
+    std::string LocalAddress;
+    uint32 AllowedSecurityLevel = 0;
+    bool Listed = false;
 };
 
 struct RealmlistStateResponse
@@ -210,13 +238,31 @@ struct RealmlistStateResponse
     int64 UpdatedAtUnix = 0;
     uint32 UpdateIntervalSeconds = 0;
     std::vector<RealmlistEntry> Realms;
+    std::vector<uint32> AlsoAcceptBuilds;
+};
+
+enum class RealmlistUpdateResult : uint8
+{
+    Unspecified   = 0,
+    Updated       = 1,
+    RealmNotFound = 2,
+    NameTaken     = 3,
+    UnknownBuild  = 4,
+    WriteFailed   = 5
+};
+
+struct UpdateRealmlistEntryResponse
+{
+    RealmlistUpdateResult Result = RealmlistUpdateResult::Unspecified;
+    RealmlistEntry Before;
+    RealmlistEntry After;
 };
 
 struct Response
 {
     std::string RequestId;
     std::variant<Rejection, StatusResponse, ListConnectionsResponse, ListLauncherSessionsResponse, TerminateLauncherSessionResponse,
-        ListLoginLocksResponse, RealmlistStateResponse> Result;
+        ListLoginLocksResponse, RealmlistStateResponse, UpdateRealmlistEntryResponse> Result;
 };
 
 TC_SHARED_API Response Reject(std::string requestId, RejectionCode code, std::string message);
@@ -238,6 +284,9 @@ TC_SHARED_API bool IsAutomaticBanReason(std::string_view reason);
 TC_SHARED_API int64 UnbanAtUnixOf(int64 bannedAtUnix, int64 unbanAtUnix);
 TC_SHARED_API void CountConnections(StatusResponse& status, std::vector<Connection> const& connections);
 TC_SHARED_API RealmlistStateResponse DescribeRealmlist(std::vector<std::shared_ptr<Realm const>> const& realms, time_t updatedAt, uint32 updateIntervalSeconds);
+TC_SHARED_API RealmlistStateResponse DescribeRealmlistRows(std::vector<RealmlistEntry> rows, std::vector<std::shared_ptr<Realm const>> const& listed,
+    time_t updatedAt, uint32 updateIntervalSeconds, std::vector<uint32> alsoAcceptBuilds);
+TC_SHARED_API UpdateRealmlistEntryResponse RealmlistUpdateOutcome(bool written, RealmlistEntry before, std::vector<RealmlistEntry> after);
 TC_SHARED_API void CountRealms(StatusResponse& status, RealmlistStateResponse const& realmlist);
 TC_SHARED_API WrongPasswordBanType WrongPasswordBanFromConfig(int32 banType);
 }

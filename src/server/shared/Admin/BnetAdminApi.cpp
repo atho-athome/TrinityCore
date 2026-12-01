@@ -19,7 +19,9 @@
 #include "BnetAdminApi.h"
 #include "AdminJson.h"
 #include "Realm.h"
+#include "Util.h"
 #include <algorithm>
+#include <limits>
 
 namespace Trinity::Admin::Bnet
 {
@@ -39,7 +41,8 @@ constexpr OperationField OperationFields[] =
     { "listLauncherSessions", "list_launcher_sessions", Operation::ListLauncherSessions },
     { "terminateLauncherSession", "terminate_launcher_session", Operation::TerminateLauncherSession },
     { "listLoginLocks", "list_login_locks", Operation::ListLoginLocks },
-    { "realmlistState", "realmlist_state", Operation::RealmlistState }
+    { "realmlistState", "realmlist_state", Operation::RealmlistState },
+    { "updateRealmlistEntry", "update_realmlist_entry", Operation::UpdateRealmlistEntry }
 };
 
 OperationField const* FindOperationField(std::string_view key)
@@ -61,6 +64,23 @@ std::string_view TrimWhitespace(std::string_view text)
     return text.substr(first, text.find_last_not_of(Whitespace) - first + 1);
 }
 
+Optional<std::string> ReadReason(rapidjson::Value const& body, std::string const& operation, std::string& reason)
+{
+    rapidjson::Value const* value = FindField(body, "reason", "reason");
+    if (!value || !value->IsString())
+        return operation + ".reason must be given";
+
+    std::string_view text = TrimWhitespace({ value->GetString(), value->GetStringLength() });
+    if (text.empty())
+        return operation + ".reason must be given";
+
+    if (text.size() > MaxTerminateReasonLength)
+        return operation + ".reason must be at most " + std::to_string(MaxTerminateReasonLength) + " bytes";
+
+    reason.assign(text);
+    return {};
+}
+
 Optional<std::string> ReadTerminate(rapidjson::Value const& body, TerminateLauncherSessionRequest& request)
 {
     Optional<uint64> sessionId = ReadUInt64(FindField(body, "sessionId", "session_id"));
@@ -68,20 +88,103 @@ Optional<std::string> ReadTerminate(rapidjson::Value const& body, TerminateLaunc
         return "terminateLauncherSession.sessionId must be a positive session id";
 
     request.SessionId = *sessionId;
+    return ReadReason(body, "terminateLauncherSession", request.Reason);
+}
 
-    rapidjson::Value const* reason = FindField(body, "reason", "reason");
-    if (!reason || !reason->IsString())
-        return "terminateLauncherSession.reason must be given";
+bool ReadOptionalString(rapidjson::Value const& object, char const* jsonName, char const* protoName, std::string& target)
+{
+    rapidjson::Value const* value = FindField(object, jsonName, protoName);
+    if (!value)
+        return true;
 
-    std::string_view text = TrimWhitespace({ reason->GetString(), reason->GetStringLength() });
-    if (text.empty())
-        return "terminateLauncherSession.reason must be given";
+    if (!value->IsString())
+        return false;
 
-    if (text.size() > MaxTerminateReasonLength)
-        return "terminateLauncherSession.reason must be at most " + std::to_string(MaxTerminateReasonLength) + " bytes";
+    target.assign(value->GetString(), value->GetStringLength());
+    return true;
+}
 
-    request.Reason.assign(text);
+bool ReadOptionalUInt32(rapidjson::Value const& object, char const* jsonName, char const* protoName, uint32 max, uint32& target)
+{
+    rapidjson::Value const* value = FindField(object, jsonName, protoName);
+    if (!value)
+        return true;
+
+    Optional<uint32> number = ReadUInt32(value);
+    if (!number || *number > max)
+        return false;
+
+    target = *number;
+    return true;
+}
+
+bool IsRealmAddress(std::string_view address)
+{
+    return !address.empty() && address.size() <= MaxRealmAddressLength && std::ranges::all_of(address, [](char c)
+    {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':';
+    });
+}
+
+bool IsRealmType(uint32 type)
+{
+    return type == REALM_TYPE_NORMAL || type == REALM_TYPE_PVP || type == REALM_TYPE_NORMAL2 || type == REALM_TYPE_RP || type == REALM_TYPE_RPPVP
+        || type == REALM_TYPE_FFA_PVP;
+}
+
+Optional<std::string> ReadSettings(rapidjson::Value const& body, RealmlistSettings& settings)
+{
+    rapidjson::Value const* object = FindField(body, "settings", "settings");
+    if (!object || !object->IsObject())
+        return "updateRealmlistEntry.settings must be given";
+
+    std::string name;
+    if (!ReadOptionalString(*object, "name", "name", name))
+        return "updateRealmlistEntry.settings.name must be a string";
+
+    settings.Name.assign(TrimWhitespace(name));
+    std::size_t nameLength = utf8length(settings.Name);
+    if (!nameLength || nameLength > MaxRealmNameLength)
+        return "updateRealmlistEntry.settings.name must be 1 to " + std::to_string(MaxRealmNameLength) + " characters of UTF-8";
+
+    if (!ReadOptionalString(*object, "address", "address", settings.Address) || !IsRealmAddress(settings.Address))
+        return "updateRealmlistEntry.settings.address must be a host name or IP address of at most " + std::to_string(MaxRealmAddressLength) + " bytes";
+
+    if (!ReadOptionalString(*object, "localAddress", "local_address", settings.LocalAddress) || !IsRealmAddress(settings.LocalAddress))
+        return "updateRealmlistEntry.settings.localAddress must be a host name or IP address of at most " + std::to_string(MaxRealmAddressLength) + " bytes";
+
+    if (!ReadOptionalUInt32(*object, "port", "port", 0xFFFF, settings.Port) || !settings.Port)
+        return "updateRealmlistEntry.settings.port must be 1 to 65535";
+
+    if (!ReadOptionalUInt32(*object, "type", "type", 0xFF, settings.Type) || !IsRealmType(settings.Type))
+        return "updateRealmlistEntry.settings.type must be 0 (normal), 1 (PvP), 4 (normal), 6 (RP), 8 (RP PvP) or 16 (FFA PvP)";
+
+    if (!ReadOptionalUInt32(*object, "flags", "flags", 0xFF, settings.Flags))
+        return "updateRealmlistEntry.settings.flags must be 0 to 255";
+
+    if (!ReadOptionalUInt32(*object, "timezone", "timezone", 0xFF, settings.Timezone))
+        return "updateRealmlistEntry.settings.timezone must be 0 to 255";
+
+    if (!ReadOptionalUInt32(*object, "allowedSecurityLevel", "allowed_security_level", SEC_ADMINISTRATOR, settings.AllowedSecurityLevel))
+        return "updateRealmlistEntry.settings.allowedSecurityLevel must be 0 to " + std::to_string(SEC_ADMINISTRATOR);
+
+    if (!ReadOptionalUInt32(*object, "build", "build", std::numeric_limits<uint32>::max(), settings.Build) || !settings.Build)
+        return "updateRealmlistEntry.settings.build must be a client build";
+
     return {};
+}
+
+Optional<std::string> ReadUpdate(rapidjson::Value const& body, UpdateRealmlistEntryRequest& request)
+{
+    Optional<uint32> realmId = ReadUInt32(FindField(body, "realmId", "realm_id"));
+    if (!realmId || !*realmId)
+        return "updateRealmlistEntry.realmId must be a positive realm id";
+
+    request.RealmId = *realmId;
+    if (Optional<std::string> invalid = ReadSettings(body, request.Settings))
+        return invalid;
+
+    return ReadReason(body, "updateRealmlistEntry", request.Reason);
 }
 
 std::string_view WrongPasswordBanTypeName(WrongPasswordBanType type)
@@ -91,6 +194,19 @@ std::string_view WrongPasswordBanTypeName(WrongPasswordBanType type)
         case WrongPasswordBanType::Ip: return "WRONG_PASSWORD_BAN_TYPE_IP";
         case WrongPasswordBanType::Account: return "WRONG_PASSWORD_BAN_TYPE_ACCOUNT";
         default: return "WRONG_PASSWORD_BAN_TYPE_UNSPECIFIED";
+    }
+}
+
+std::string_view RealmlistUpdateResultName(RealmlistUpdateResult result)
+{
+    switch (result)
+    {
+        case RealmlistUpdateResult::Updated: return "REALMLIST_UPDATE_RESULT_UPDATED";
+        case RealmlistUpdateResult::RealmNotFound: return "REALMLIST_UPDATE_RESULT_REALM_NOT_FOUND";
+        case RealmlistUpdateResult::NameTaken: return "REALMLIST_UPDATE_RESULT_NAME_TAKEN";
+        case RealmlistUpdateResult::UnknownBuild: return "REALMLIST_UPDATE_RESULT_UNKNOWN_BUILD";
+        case RealmlistUpdateResult::WriteFailed: return "REALMLIST_UPDATE_RESULT_WRITE_FAILED";
+        default: return "REALMLIST_UPDATE_RESULT_UNSPECIFIED";
     }
 }
 
@@ -241,6 +357,25 @@ void WriteBody(JsonWriter& writer, ListLoginLocksResponse const& locks)
     writer.EndObject();
 }
 
+void WriteRealmlistEntry(JsonWriter& writer, RealmlistEntry const& realm)
+{
+    writer.StartObject();
+    writer.Key("realmId"); writer.Uint(realm.RealmId);
+    writer.Key("name"); WriteString(writer, realm.Name);
+    writer.Key("address"); WriteString(writer, realm.Address);
+    writer.Key("port"); writer.Uint(realm.Port);
+    writer.Key("build"); writer.Uint(realm.Build);
+    writer.Key("flags"); writer.Uint(realm.Flags);
+    writer.Key("offline"); writer.Bool(realm.Offline);
+    writer.Key("type"); writer.Uint(realm.Type);
+    writer.Key("timezone"); writer.Uint(realm.Timezone);
+    writer.Key("population"); writer.Double(realm.Population);
+    writer.Key("localAddress"); WriteString(writer, realm.LocalAddress);
+    writer.Key("allowedSecurityLevel"); writer.Uint(realm.AllowedSecurityLevel);
+    writer.Key("listed"); writer.Bool(realm.Listed);
+    writer.EndObject();
+}
+
 void WriteBody(JsonWriter& writer, RealmlistStateResponse const& state)
 {
     writer.Key("realmlistState");
@@ -250,21 +385,23 @@ void WriteBody(JsonWriter& writer, RealmlistStateResponse const& state)
     writer.Key("realms");
     writer.StartArray();
     for (RealmlistEntry const& realm : state.Realms)
-    {
-        writer.StartObject();
-        writer.Key("realmId"); writer.Uint(realm.RealmId);
-        writer.Key("name"); WriteString(writer, realm.Name);
-        writer.Key("address"); WriteString(writer, realm.Address);
-        writer.Key("port"); writer.Uint(realm.Port);
-        writer.Key("build"); writer.Uint(realm.Build);
-        writer.Key("flags"); writer.Uint(realm.Flags);
-        writer.Key("offline"); writer.Bool(realm.Offline);
-        writer.Key("type"); writer.Uint(realm.Type);
-        writer.Key("timezone"); writer.Uint(realm.Timezone);
-        writer.Key("population"); writer.Double(realm.Population);
-        writer.EndObject();
-    }
+        WriteRealmlistEntry(writer, realm);
     writer.EndArray();
+    writer.Key("alsoAcceptBuilds");
+    writer.StartArray();
+    for (uint32 build : state.AlsoAcceptBuilds)
+        writer.Uint(build);
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, UpdateRealmlistEntryResponse const& update)
+{
+    writer.Key("updateRealmlistEntry");
+    writer.StartObject();
+    writer.Key("result"); WriteString(writer, RealmlistUpdateResultName(update.Result));
+    writer.Key("before"); WriteRealmlistEntry(writer, update.Before);
+    writer.Key("after"); WriteRealmlistEntry(writer, update.After);
     writer.EndObject();
 }
 }
@@ -287,6 +424,10 @@ std::variant<Request, Response> ParseRequest(std::string_view json)
     request.Op = FindOperationField(envelope.OperationKey)->Op;
     if (request.Op == Operation::TerminateLauncherSession)
         if (Optional<std::string> invalid = ReadTerminate(*envelope.Body, request.Terminate))
+            return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
+
+    if (request.Op == Operation::UpdateRealmlistEntry)
+        if (Optional<std::string> invalid = ReadUpdate(*envelope.Body, request.Update))
             return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
 
     return request;
@@ -342,6 +483,8 @@ uint32 RequiredPermission(Operation op)
             return Permission::ServerView;
         case Operation::TerminateLauncherSession:
             return Permission::Sanction;
+        case Operation::UpdateRealmlistEntry:
+            return Permission::RealmEdit;
     }
 
     return 0;
@@ -428,6 +571,27 @@ RealmlistStateResponse DescribeRealmlist(std::vector<std::shared_ptr<Realm const
     }
 
     return state;
+}
+
+RealmlistStateResponse DescribeRealmlistRows(std::vector<RealmlistEntry> rows, std::vector<std::shared_ptr<Realm const>> const& listed,
+    time_t updatedAt, uint32 updateIntervalSeconds, std::vector<uint32> alsoAcceptBuilds)
+{
+    for (RealmlistEntry& row : rows)
+    {
+        row.Offline = (row.Flags & Trinity::Legacy::REALM_FLAG_OFFLINE) != 0;
+        row.Listed = std::ranges::any_of(listed, [&row](std::shared_ptr<Realm const> const& realm) { return realm->Id.Realm == row.RealmId; });
+    }
+
+    return { .UpdatedAtUnix = int64(updatedAt), .UpdateIntervalSeconds = updateIntervalSeconds, .Realms = std::move(rows),
+        .AlsoAcceptBuilds = std::move(alsoAcceptBuilds) };
+}
+
+UpdateRealmlistEntryResponse RealmlistUpdateOutcome(bool written, RealmlistEntry before, std::vector<RealmlistEntry> after)
+{
+    if (!written || after.empty())
+        return { .Result = RealmlistUpdateResult::WriteFailed, .Before = std::move(before) };
+
+    return { .Result = RealmlistUpdateResult::Updated, .Before = std::move(before), .After = std::move(after.front()) };
 }
 
 void CountRealms(StatusResponse& status, RealmlistStateResponse const& realmlist)

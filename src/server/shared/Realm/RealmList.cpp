@@ -30,6 +30,7 @@
 #include "RealmList.pb.h"
 #include "advstd.h"
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/post.hpp>
 #include <zlib.h>
 
 namespace
@@ -243,6 +244,24 @@ time_t RealmList::GetLastUpdateTime() const
     return _lastUpdateTime;
 }
 
+std::future<void> RealmList::UpdateRealmsNow()
+{
+    std::shared_ptr<std::promise<void>> updated = std::make_shared<std::promise<void>>();
+    std::future<void> future = updated->get_future();
+    if (!_updateTimer)
+    {
+        updated->set_value();
+        return future;
+    }
+
+    boost::asio::post(_updateTimer->get_executor(), [this, updated]
+    {
+        UpdateRealms();
+        updated->set_value();
+    });
+    return future;
+}
+
 Battlenet::RealmHandle RealmList::GetCurrentRealmId() const
 {
     return _currentRealmId ? *_currentRealmId : Battlenet::RealmHandle();
@@ -286,7 +305,7 @@ Optional<Battlenet::RealmHandle> RealmList::GetFirstRealmId() const
 
 // A realm lists for and lets in clients of its own build. Realm.AlsoAcceptBuilds (default empty) adds client builds that use the same game data and
 // protocol as the realm's build, e.g. a realm on 70532 that 70575 clients may also join.
-static std::vector<uint32> const& AlsoAcceptedBuilds()
+std::vector<uint32> const& RealmList::GetAlsoAcceptedBuilds()
 {
     static std::vector<uint32> const alsoAccepted = []()
     {
@@ -319,7 +338,7 @@ static bool RealmAcceptsBuild(Realm const& realm, uint32 clientBuild)
         && ClientBuild::IsClassicVersion(realmBuildInfo->MajorVersion) != ClientBuild::IsClassicVersion(clientBuildInfo->MajorVersion))
         return false;
 
-    return std::ranges::find(AlsoAcceptedBuilds(), clientBuild) != AlsoAcceptedBuilds().end();
+    return std::ranges::find(RealmList::GetAlsoAcceptedBuilds(), clientBuild) != RealmList::GetAlsoAcceptedBuilds().end();
 }
 
 void RealmList::FillRealmEntry(Realm const& realm, uint32 clientBuild, AccountTypes accountSecurityLevel, JSON::RealmList::RealmEntry* realmEntry) const
@@ -511,7 +530,7 @@ RealmJoinResult RealmList::JoinRealm(uint32 realmAddress, uint32 build, ClientBu
         if (!RealmAcceptsBuild(*realm, build))
         {
             std::string accepted = std::to_string(realm->Build);
-            for (uint32 alsoAccepted : AlsoAcceptedBuilds())
+            for (uint32 alsoAccepted : GetAlsoAcceptedBuilds())
                 accepted += ", " + std::to_string(alsoAccepted);
 
             TC_LOG_INFO("realmlist", "Account {} tried to join realm {} with client build {}; the realm accepts builds {}.",

@@ -25,9 +25,11 @@
 #include "HttpService.h"
 #include "HttpSslSocket.h"
 #include "QueryCallback.h"
+#include "Transaction.h"
 #include <boost/asio/ssl/context.hpp>
 #include <ctime>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <vector>
@@ -44,12 +46,17 @@ public:
     Trinity::Net::Http::RequestHandlerResult RequestHandler(Trinity::Net::Http::RequestContext& context) override;
 
     void RunQueries(std::vector<std::string> queries, std::function<void(std::vector<QueryResult>)> done);
+    void RunQuery(LoginDatabasePreparedStatement* statement, std::function<void(PreparedQueryResult)> done);
+    void Commit(LoginDatabaseTransaction transaction, std::function<void(bool)> done);
+    void WhenReady(std::future<void> ready, std::function<void()> done);
 
 protected:
     std::shared_ptr<Trinity::Net::Http::SessionState> ObtainSessionState(Trinity::Net::Http::RequestContext&) const override { return nullptr; }
 
 private:
     QueryCallbackProcessor _queryProcessor;
+    AsyncCallbackProcessor<TransactionCallback> _transactionProcessor;
+    std::vector<std::pair<std::future<void>, std::function<void()>>> _waiting;
 };
 
 struct PendingRequest;
@@ -78,6 +85,8 @@ private:
     void ListLauncherSessions(std::shared_ptr<PendingRequest> pending) const;
     void TerminateLauncherSession(std::shared_ptr<PendingRequest> pending) const;
     void ListLoginLocks(std::shared_ptr<PendingRequest> pending) const;
+    void RealmlistState(std::shared_ptr<PendingRequest> pending) const;
+    void UpdateRealmlistEntry(std::shared_ptr<PendingRequest> pending) const;
     void Respond(PendingRequest& pending, Response response) const;
 
     boost::asio::ssl::context _sslContext;
