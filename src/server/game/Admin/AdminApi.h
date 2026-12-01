@@ -18,6 +18,7 @@
 #ifndef TRINITYCORE_ADMIN_API_H
 #define TRINITYCORE_ADMIN_API_H
 
+#include "AdminProtocol.h"
 #include "Define.h"
 #include "Optional.h"
 #include <set>
@@ -28,15 +29,8 @@
 
 namespace Trinity::Admin
 {
-constexpr std::size_t MaxRequestIdLength = 64;
 constexpr uint32 MaxShutdownDelaySeconds = 86400;
 constexpr std::size_t MaxShutdownReasonLength = 255;
-
-struct ApiVersion
-{
-    uint32 Major = 0;
-    uint32 Minor = 0;
-};
 
 constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 2 };
 
@@ -54,12 +48,6 @@ enum class Operation : uint8
     CancelShutdown
 };
 
-struct RequestContext
-{
-    uint32 OperatorAccountId = 0;
-    std::string RequestId;
-};
-
 struct ScheduleShutdownRequest
 {
     uint32 DelaySeconds = 0;
@@ -72,23 +60,6 @@ struct AdminRequest
     RequestContext Context;
     Operation Op = Operation::ServerStatus;
     ScheduleShutdownRequest ScheduleShutdown;
-};
-
-enum class RejectionCode : uint8
-{
-    Unspecified      = 0,
-    InvalidRequest   = 1,
-    UnknownOperation = 2,
-    PermissionDenied = 3,
-    Unavailable      = 4,
-    Internal         = 5
-};
-
-struct Rejection
-{
-    RejectionCode Code = RejectionCode::Unspecified;
-    std::string Message;
-    uint32 RequiredPermission = 0;
 };
 
 struct ServerStatusResponse

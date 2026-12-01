@@ -1,0 +1,179 @@
+syntax = "proto3";
+
+package forevercore.admin.bnet.v1;
+
+import "forevercore/admin/v1/admin_api.proto";
+
+message BnetHandshakeResponse {
+  forevercore.admin.v1.ApiVersion server_version = 1;
+  string server_build = 2;
+}
+
+message BnetAdminRequest {
+  forevercore.admin.v1.RequestContext context = 1;
+  oneof operation {
+    BnetStatusRequest status = 10;
+    ListConnectionsRequest list_connections = 11;
+    ListLauncherSessionsRequest list_launcher_sessions = 12;
+    TerminateLauncherSessionRequest terminate_launcher_session = 13;
+    ListLoginLocksRequest list_login_locks = 14;
+    RealmlistStateRequest realmlist_state = 15;
+  }
+}
+
+message BnetAdminResponse {
+  string request_id = 1;
+  oneof result {
+    forevercore.admin.v1.Rejection rejection = 2;
+    BnetStatusResponse status = 10;
+    ListConnectionsResponse list_connections = 11;
+    ListLauncherSessionsResponse list_launcher_sessions = 12;
+    TerminateLauncherSessionResponse terminate_launcher_session = 13;
+    ListLoginLocksResponse list_login_locks = 14;
+    RealmlistStateResponse realmlist_state = 15;
+  }
+}
+
+message BnetStatusRequest {
+}
+
+message BnetStatusResponse {
+  uint32 uptime_seconds = 1;
+  string server_version = 2;
+  string revision = 3;
+  uint32 connections = 4;
+  uint32 authenticated_connections = 5;
+  uint32 gateway_tunnels = 6;
+  uint32 launcher_sessions = 7;
+  RateLimits rate_limits = 8;
+  uint32 realms = 9;
+  uint32 realms_offline = 10;
+  int64 realmlist_updated_at_unix = 11;
+  uint32 realmlist_update_interval_seconds = 12;
+}
+
+message RateLimits {
+  uint32 connections_per_ip = 1;
+  uint32 requests_per_second = 2;
+  uint32 ips_at_connection_limit = 3;
+  uint32 wrong_password_max_count = 4;
+  WrongPasswordBanType wrong_password_ban_type = 5;
+  uint32 wrong_password_ban_seconds = 6;
+  uint32 registrations_per_ip_per_hour = 7;
+}
+
+enum WrongPasswordBanType {
+  WRONG_PASSWORD_BAN_TYPE_UNSPECIFIED = 0;
+  WRONG_PASSWORD_BAN_TYPE_IP = 1;
+  WRONG_PASSWORD_BAN_TYPE_ACCOUNT = 2;
+}
+
+message ListConnectionsRequest {
+}
+
+message ListConnectionsResponse {
+  repeated Connection connections = 1;
+}
+
+message Connection {
+  uint32 session_id = 1;
+  string ip = 2;
+  bool via_gateway = 3;
+  bool authenticated = 4;
+  uint32 battlenet_account_id = 5;
+  string battlenet_account = 6;
+  int64 connected_at_unix = 7;
+}
+
+message ListLauncherSessionsRequest {
+}
+
+message ListLauncherSessionsResponse {
+  repeated LauncherSession sessions = 1;
+}
+
+message LauncherSession {
+  uint64 session_id = 1;
+  uint32 battlenet_account_id = 2;
+  string battlenet_account = 3;
+  int64 created_at_unix = 4;
+  int64 last_used_at_unix = 5;
+  int64 expires_at_unix = 6;
+  string ip = 7;
+}
+
+message TerminateLauncherSessionRequest {
+  uint64 session_id = 1;
+  string reason = 2;
+}
+
+message TerminateLauncherSessionResponse {
+  bool terminated = 1;
+  uint32 battlenet_account_id = 2;
+  uint32 closed_connections = 3;
+}
+
+message ListLoginLocksRequest {
+}
+
+message ListLoginLocksResponse {
+  repeated FailedLogins failed_logins = 1;
+  repeated AccountBan account_bans = 2;
+  repeated IpBan ip_bans = 3;
+  repeated AccountLock account_locks = 4;
+}
+
+message FailedLogins {
+  uint32 battlenet_account_id = 1;
+  string battlenet_account = 2;
+  uint32 failed_logins = 3;
+}
+
+message AccountBan {
+  uint32 battlenet_account_id = 1;
+  string battlenet_account = 2;
+  int64 banned_at_unix = 3;
+  int64 unban_at_unix = 4;
+  string banned_by = 5;
+  string reason = 6;
+  bool automatic = 7;
+}
+
+message IpBan {
+  string ip = 1;
+  int64 banned_at_unix = 2;
+  int64 unban_at_unix = 3;
+  string banned_by = 4;
+  string reason = 5;
+  bool automatic = 6;
+}
+
+message AccountLock {
+  uint32 battlenet_account_id = 1;
+  string battlenet_account = 2;
+  bool locked_to_ip = 3;
+  string last_ip = 4;
+  string lock_country = 5;
+}
+
+message RealmlistStateRequest {
+}
+
+message RealmlistStateResponse {
+  int64 updated_at_unix = 1;
+  uint32 update_interval_seconds = 2;
+  repeated RealmlistEntry realms = 3;
+}
+
+message RealmlistEntry {
+  uint32 realm_id = 1;
+  string name = 2;
+  string address = 3;
+  uint32 port = 4;
+  uint32 build = 5;
+  uint32 flags = 6;
+  bool offline = 7;
+  uint32 type = 8;
+  uint32 timezone = 9;
+  float population = 10;
+}

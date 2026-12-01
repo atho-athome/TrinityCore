@@ -8,6 +8,7 @@
 #
 #    EXAMPLE CONFIG
 #    AUTH SERVER SETTINGS
+#    ADMIN SERVICE OPTIONS
 #    MYSQL SETTINGS
 #    CRYPTOGRAPHY
 #    UPDATE SETTINGS
@@ -242,11 +243,11 @@ WrongPass.BanTime = 600
 
 #
 #    WrongPass.BanType
-#        Description: Ban type for invalid login attempts.
-#        Default:     0 - (Ban IP)
-#                     1 - (Ban Account)
+#        Description: Ban type for invalid login attempts. Every value other than 0 bans the IP.
+#        Default:     2 - (Ban IP)
+#                     0 - (Ban Account)
 
-WrongPass.BanType = 0
+WrongPass.BanType = 2
 
 #
 #    WrongPass.Logging
@@ -300,6 +301,79 @@ IPLocationFile = ""
 #
 
 AllowLoggingIPAddressesInDatabase = 1
+
+#
+###################################################################################################
+
+###################################################################################################
+# ADMIN SERVICE OPTIONS
+#
+#    Admin.Enable
+#        Description: Typed admin API for the ForeverCore admin panel (admin-server). It listens on
+#                     HTTPS with TLS 1.3 and accepts only connections that present the client
+#                     certificate named in Admin.AllowedClientCN, signed by Admin.ClientCAFile.
+#                     Every request names the operator's game account; the bnetserver checks that
+#                     account's RBAC permissions itself and counts only grants valid on all realms
+#                     (realm id -1). POST /v1/execute reads the status, the live Battle.net
+#                     connections, the launcher sessions, the login locks and the realmlist (1102,
+#                     addresses only with 1107) and ends a launcher session (1111: the token is
+#                     deleted, the login ticket cleared and the account's connections closed).
+#                     With 0 no port is opened and nothing else changes. With 1 the bnetserver
+#                     stops at startup if the admin service cannot start (missing certificate,
+#                     port in use).
+#        Default:     0 - (Disabled)
+#                     1 - (Enabled)
+
+Admin.Enable = 0
+
+#
+#    Admin.BindIP
+#        Description: Bind the admin API to IP/hostname. Keep it on 127.0.0.1 or the WireGuard/LAN
+#                     address the admin-server connects from.
+#        Default:     "127.0.0.1" - (Bind to localhost)
+
+Admin.BindIP = "127.0.0.1"
+
+#
+#    Admin.Port
+#        Description: TCP port of the admin API. It must differ from the worldserver admin ports
+#                     on the same PC.
+#        Default:     8096
+
+Admin.Port = 8096
+
+#
+#    Admin.CertFile
+#        Description: PEM certificate chain the admin API presents to the admin-server
+#                     (trinity-cli cert admin: bnetserver-server.crt).
+#        Example:     "/etc/forevercore/admin/bnetserver-server.crt"
+#        Default:     ""
+
+Admin.CertFile = ""
+
+#
+#    Admin.KeyFile
+#        Description: PEM private key of Admin.CertFile (trinity-cli cert admin: bnetserver-server.key).
+#        Default:     ""
+
+Admin.KeyFile = ""
+
+#
+#    Admin.ClientCAFile
+#        Description: PEM CA certificate that must have signed the admin-server client certificate
+#                     (trinity-cli cert admin: the forever root CA).
+#        Default:     ""
+
+Admin.ClientCAFile = ""
+
+#
+#    Admin.AllowedClientCN
+#        Description: Name the admin-server client certificate must carry (DNS SAN, or the CN when
+#                     it has no SAN). The certificate must also allow TLS client authentication.
+#        Example:     "panel-client.admin.trinity.actual.battle.net"
+#        Default:     ""
+
+Admin.AllowedClientCN = ""
 
 #
 ###################################################################################################
@@ -511,6 +585,7 @@ Appender.Bnet=2,2,0,Bnet.log,w
 
 Logger.root=3,Console Bnet
 Logger.realmlist=3,Console Bnet
+Logger.server.admin=3,Console Bnet
 Logger.server.http=3,Console Bnet
 Logger.server.http.login=3,Console Bnet
 Logger.server.http.dispatcher.login=3,Console Bnet

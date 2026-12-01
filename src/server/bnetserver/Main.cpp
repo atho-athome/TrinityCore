@@ -24,6 +24,7 @@
 */
 
 #include "AppenderDB.h"
+#include "BnetAdminService.h"
 #include "Banner.h"
 #include "BigNumber.h"
 #include "Config.h"
@@ -106,6 +107,8 @@ int main(int argc, char** argv)
     // exit if help or version is enabled
     if (vm.count("help") || vm.count("version"))
         return 0;
+
+    time_t const serverStartTime = time(nullptr);
 
     uint32 dummy = 0;
 
@@ -233,6 +236,14 @@ int main(int argc, char** argv)
     }
 
     auto sLoginServiceHandle = Trinity::make_unique_ptr_with_deleter<&Battlenet::LoginRESTService::StopNetwork>(&sLoginService);
+
+    if (sConfigMgr->GetBoolDefault("Admin.Enable", false) && !sBnetAdminService.Start(*ioContext, serverStartTime))
+    {
+        TC_LOG_ERROR("server.bnetserver", "Failed to initialize admin service");
+        return 1;
+    }
+
+    auto sBnetAdminServiceHandle = Trinity::make_unique_ptr_with_deleter<&Trinity::Admin::Bnet::AdminService::Stop>(&sBnetAdminService);
 
     // Start the listening port (acceptor) for auth connections
     int32 bnport = sConfigMgr->GetIntDefault("BattlenetPort", 1119);

@@ -19,6 +19,7 @@
 #define TRINITYCORE_IP_CONNECTION_LIMIT_H
 
 #include "Define.h"
+#include <algorithm>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -69,6 +70,15 @@ public:
         std::scoped_lock lock(_lock);
         auto itr = _counts.find(address);
         return itr != _counts.end() ? itr->second : 0;
+    }
+
+    uint32 CountAtLimit(uint32 limit) const
+    {
+        if (!limit)
+            return 0;
+
+        std::scoped_lock lock(_lock);
+        return uint32(std::ranges::count_if(_counts, [limit](auto const& count) { return count.second >= limit; }));
     }
 
 private:

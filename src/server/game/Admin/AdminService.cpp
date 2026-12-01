@@ -16,6 +16,7 @@
  */
 
 #include "AdminService.h"
+#include "AdminTls.h"
 #include "Configuration/Config.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
@@ -28,8 +29,6 @@
 #include "Ruleset.h"
 #include "World.h"
 #include <boost/beast/http/field.hpp>
-#include <openssl/ssl.h>
-#include <openssl/x509_vfy.h>
 
 namespace Trinity::Admin
 {
@@ -210,57 +209,13 @@ AdminService& AdminService::Instance()
     return instance;
 }
 
-bool AdminService::InitializeSsl(std::string const& allowedClient)
+bool AdminService::InitializeSsl(MutualTlsConfig const& tls)
 {
-    std::string certFile = sConfigMgr->GetStringDefault("Admin.CertFile", "");
-    std::string keyFile = sConfigMgr->GetStringDefault("Admin.KeyFile", "");
-    std::string clientCaFile = sConfigMgr->GetStringDefault("Admin.ClientCAFile", "");
-
-    if (certFile.empty() || keyFile.empty() || clientCaFile.empty() || allowedClient.empty())
+    if (Optional<std::string> error = ConfigureMutualTls(_sslContext, tls))
     {
-        TC_LOG_ERROR("server.admin", "Admin.CertFile, Admin.KeyFile, Admin.ClientCAFile and Admin.AllowedClientCN must all be set, admin service not started");
+        TC_LOG_ERROR("server.admin", "{}, admin service not started", *error);
         return false;
     }
-
-    SSL_CTX* native = _sslContext.native_handle();
-    if (!SSL_CTX_set_min_proto_version(native, TLS1_3_VERSION))
-    {
-        TC_LOG_ERROR("server.admin", "OpenSSL refuses TLS 1.3 only, admin service not started");
-        return false;
-    }
-
-    boost::system::error_code error;
-    auto failed = [&](std::string_view what, std::string_view file)
-    {
-        if (!error)
-            return false;
-        TC_LOG_ERROR("server.admin", "{} {}: {}, admin service not started", what, file, error.message());
-        return true;
-    };
-
-    _sslContext.use_certificate_chain_file(certFile, error);
-    if (failed("Cannot load Admin.CertFile", certFile))
-        return false;
-
-    _sslContext.use_private_key_file(keyFile, boost::asio::ssl::context::pem, error);
-    if (failed("Cannot load Admin.KeyFile", keyFile))
-        return false;
-
-    _sslContext.load_verify_file(clientCaFile, error);
-    if (failed("Cannot load Admin.ClientCAFile", clientCaFile))
-        return false;
-
-    if (STACK_OF(X509_NAME)* clientCas = SSL_load_client_CA_file(clientCaFile.c_str()))
-        SSL_CTX_set_client_CA_list(native, clientCas);
-
-    X509_VERIFY_PARAM* verifyParam = SSL_CTX_get0_param(native);
-    if (!X509_VERIFY_PARAM_set_purpose(verifyParam, X509_PURPOSE_SSL_CLIENT)
-        || !X509_VERIFY_PARAM_set1_host(verifyParam, allowedClient.c_str(), allowedClient.size()))
-    {
-        TC_LOG_ERROR("server.admin", "Cannot pin the client certificate to Admin.AllowedClientCN {}, admin service not started", allowedClient);
-        return false;
-    }
-    X509_VERIFY_PARAM_set_hostflags(verifyParam, X509_CHECK_FLAG_NO_WILDCARDS);
 
     return true;
 }
@@ -275,8 +230,8 @@ bool AdminService::Start(Trinity::Asio::IoContext& ioContext)
         return false;
     }
 
-    std::string allowedClient = sConfigMgr->GetStringDefault("Admin.AllowedClientCN", "");
-    if (!InitializeSsl(allowedClient))
+    MutualTlsConfig tls = ReadMutualTlsConfig();
+    if (!InitializeSsl(tls))
         return false;
 
     _realmId = sRealmList->GetCurrentRealmId().Realm;
@@ -304,7 +259,7 @@ bool AdminService::Start(Trinity::Asio::IoContext& ioContext)
 
     _queue.Open();
     _running = true;
-    TC_LOG_INFO("server.admin", "Admin service listening on {}:{} (mTLS, client {})", bindIp, port, allowedClient);
+    TC_LOG_INFO("server.admin", "Admin service listening on {}:{} (mTLS, client {})", bindIp, port, tls.AllowedClientCN);
     return true;
 }
 

@@ -52,7 +52,7 @@ bool CompressJson(std::string const& json, std::vector<uint8>* compressed)
 }
 }
 
-RealmList::RealmList() : _updateInterval(0)
+RealmList::RealmList() : _updateInterval(0), _lastUpdateTime(0)
 {
 }
 
@@ -165,6 +165,8 @@ void RealmList::UpdateRealms()
             UpdateRealm(*newRealms.try_emplace(id, std::make_shared<Realm>()).first->second, id, build, name, std::move(addresses), port, icon,
                 flag, timezone, (allowedSecurityLevel <= SEC_ADMINISTRATOR ? AccountTypes(allowedSecurityLevel) : SEC_ADMINISTRATOR), pop);
             newRealms[id]->ContentSetId = fields[15].GetUInt32();
+            newRealms[id]->LegacyFlags = fields[8].GetUInt8();
+            newRealms[id]->Population = fields[11].GetFloat();
 
             newSubRegions.insert(id.GetSubRegionAddress(true));
             newRetailSubRegions.insert(Battlenet::RealmHandle{ region, battlegroup, 0 }.GetAddressString());
@@ -198,6 +200,7 @@ void RealmList::UpdateRealms()
         _retailSubRegions.swap(newRetailSubRegions);
         _realms.swap(newRealms);
         _removedRealms.swap(existingRealms);
+        _lastUpdateTime = time(nullptr);
 
         if (_currentRealmId)
             if (std::shared_ptr<Realm> realm = Trinity::Containers::MapGetValuePtr(_realms, *_currentRealmId))
@@ -221,6 +224,23 @@ std::shared_ptr<Realm const> RealmList::GetRealm(Battlenet::RealmHandle const& i
 {
     std::shared_lock lock(_realmsMutex);
     return Trinity::Containers::MapGetValuePtr(_realms, id);
+}
+
+std::vector<std::shared_ptr<Realm const>> RealmList::GetRealms() const
+{
+    std::shared_lock lock(_realmsMutex);
+    std::vector<std::shared_ptr<Realm const>> realms;
+    realms.reserve(_realms.size());
+    for (auto const& [id, realm] : _realms)
+        realms.push_back(realm);
+
+    return realms;
+}
+
+time_t RealmList::GetLastUpdateTime() const
+{
+    std::shared_lock lock(_realmsMutex);
+    return _lastUpdateTime;
 }
 
 Battlenet::RealmHandle RealmList::GetCurrentRealmId() const

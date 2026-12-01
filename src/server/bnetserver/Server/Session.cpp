@@ -82,7 +82,10 @@ Battlenet::Session::Session(Trinity::Net::IoContextTcpSocket&& socket) : _socket
 {
 }
 
-Battlenet::Session::~Session() = default;
+Battlenet::Session::~Session()
+{
+    sSessionMgr.UnregisterSession(_sessionId);
+}
 
 std::shared_ptr<Battlenet::Session::Socket> Battlenet::Session::CreateSocket(Trinity::Net::IoContextTcpSocket&& socket)
 {
@@ -119,6 +122,16 @@ TimePoint DeadlineFromConfig(char const* name, int32 defaultSeconds)
     int32 const seconds = sConfigMgr->GetIntDefault(name, defaultSeconds);
     return seconds > 0 ? TimePoint::clock::now() + Seconds(seconds) : TimePoint::max();
 }
+
+uint32 ConnectionsPerIp()
+{
+    return uint32(std::max(sConfigMgr->GetIntDefault("Network.ConnectionsPerIp", 16), 0));
+}
+}
+
+uint32 Battlenet::Session::CountAddressesAtConnectionLimit()
+{
+    return BattlenetConnectionLimit.CountAtLimit(ConnectionsPerIp());
 }
 
 void Battlenet::Session::Start()
@@ -127,14 +140,15 @@ void Battlenet::Session::Start()
 
     // connections per address; the server's own PC is never limited
     boost::asio::ip::address const& address = _socket->GetRemoteIpAddress();
-    _ipConnectionSlot = BattlenetConnectionLimit.TryAcquire(address.to_string(), address.is_loopback(),
-        uint32(std::max(sConfigMgr->GetIntDefault("Network.ConnectionsPerIp", 16), 0)));
+    _ipConnectionSlot = BattlenetConnectionLimit.TryAcquire(address.to_string(), address.is_loopback(), ConnectionsPerIp());
     if (!_ipConnectionSlot)
     {
         TC_LOG_ERROR("session", "{} already has Network.ConnectionsPerIp open connections, refusing another", GetClientInfo());
         _socket->CloseSocket();
         return;
     }
+
+    sSessionMgr.RegisterSession(shared_from_this());
 
     _handshakeDeadline = DeadlineFromConfig("Network.HandshakeTimeout", 30);
     _loginDeadline = DeadlineFromConfig("Network.LoginTimeout", 600);
@@ -156,6 +170,13 @@ bool Battlenet::Session::Update()
 {
     if (!_socket->Update())
         return false;
+
+    if (_closeRequested)
+    {
+        TC_LOG_INFO("session", "{} closed by an administrator", GetClientInfo());
+        _socket->CloseSocket();
+        return false;
+    }
 
     TimePoint const now = TimePoint::clock::now();
     if ((!_handshakeDone && now > _handshakeDeadline) || (!_authed && now > _loginDeadline))
@@ -294,6 +315,7 @@ void Battlenet::Session::OnLogonSuccess(std::shared_ptr<AccountInfo> accountInfo
     _accountInfo = std::move(accountInfo);
     _ipCountry = ipCountry;
     _authed = true;
+    sSessionMgr.SetSessionAuthenticated(_sessionId, _accountInfo->Id, _accountInfo->Login);
 }
 
 void Battlenet::Session::SetClientInfo(uint32 gameAccountId, ClientBuild::VariantId buildVariant, std::array<uint8, 32> const& clientSecret)
