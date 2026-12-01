@@ -243,11 +243,11 @@ WrongPass.BanTime = 600
 
 #
 #    WrongPass.BanType
-#        Description: Ban type for invalid login attempts.
-#        Default:     0 - (Ban IP)
-#                     1 - (Ban Account)
+#        Description: Ban type for invalid login attempts. Every value other than 0 bans the IP.
+#        Default:     2 - (Ban IP)
+#                     0 - (Ban Account)
 
-WrongPass.BanType = 0
+WrongPass.BanType = 2
 
 #
 #    WrongPass.Logging

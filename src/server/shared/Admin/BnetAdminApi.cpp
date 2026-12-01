@@ -51,6 +51,16 @@ OperationField const* FindOperationField(std::string_view key)
     return nullptr;
 }
 
+std::string_view TrimWhitespace(std::string_view text)
+{
+    constexpr std::string_view Whitespace = " \t\n\v\f\r";
+    std::size_t first = text.find_first_not_of(Whitespace);
+    if (first == std::string_view::npos)
+        return {};
+
+    return text.substr(first, text.find_last_not_of(Whitespace) - first + 1);
+}
+
 Optional<std::string> ReadTerminate(rapidjson::Value const& body, TerminateLauncherSessionRequest& request)
 {
     Optional<uint64> sessionId = ReadUInt64(FindField(body, "sessionId", "session_id"));
@@ -60,13 +70,17 @@ Optional<std::string> ReadTerminate(rapidjson::Value const& body, TerminateLaunc
     request.SessionId = *sessionId;
 
     rapidjson::Value const* reason = FindField(body, "reason", "reason");
-    if (!reason || !reason->IsString() || !reason->GetStringLength())
+    if (!reason || !reason->IsString())
         return "terminateLauncherSession.reason must be given";
 
-    if (reason->GetStringLength() > MaxTerminateReasonLength)
+    std::string_view text = TrimWhitespace({ reason->GetString(), reason->GetStringLength() });
+    if (text.empty())
+        return "terminateLauncherSession.reason must be given";
+
+    if (text.size() > MaxTerminateReasonLength)
         return "terminateLauncherSession.reason must be at most " + std::to_string(MaxTerminateReasonLength) + " bytes";
 
-    request.Reason.assign(reason->GetString(), reason->GetStringLength());
+    request.Reason.assign(text);
     return {};
 }
 
@@ -379,6 +393,11 @@ bool IsGatewayTunnelAddress(boost::asio::ip::address const& address)
 bool IsAutomaticBanReason(std::string_view reason)
 {
     return reason == "Failed login autoban";
+}
+
+int64 UnbanAtUnixOf(int64 bannedAtUnix, int64 unbanAtUnix)
+{
+    return unbanAtUnix == bannedAtUnix ? 0 : unbanAtUnix;
 }
 
 void CountConnections(StatusResponse& status, std::vector<Connection> const& connections)

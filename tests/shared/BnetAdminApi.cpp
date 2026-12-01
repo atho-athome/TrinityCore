@@ -22,6 +22,7 @@
 #include "Errors.h"
 #include "RBAC.h"
 #include "Realm.h"
+#include "SharedDefines.h"
 #include <boost/asio/ip/address.hpp>
 #include <rapidjson/document.h>
 #include <fstream>
@@ -132,6 +133,13 @@ TEST_CASE("Terminating a launcher session needs a session id and a reason of at 
     CHECK(RequestOf(WithContext(R"("terminateLauncherSession":{"sessionId":"12","reason":")" + std::string(255, 'x') + R"("})")).Terminate.Reason.size() == 255);
 }
 
+TEST_CASE("A reason of only whitespace is no reason, and the reason is stored without surrounding whitespace", "[admin][bnet]")
+{
+    CHECK(RejectionOf(WithContext(R"("terminateLauncherSession":{"sessionId":"12","reason":" \t\r\n "})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RequestOf(WithContext(R"("terminateLauncherSession":{"sessionId":"12","reason":"  lost laptop\n"})")).Terminate.Reason == "lost laptop");
+    CHECK(RequestOf(WithContext(R"("terminateLauncherSession":{"sessionId":"12","reason":"  )" + std::string(255, 'x') + R"(  "})")).Terminate.Reason.size() == 255);
+}
+
 TEST_CASE("Reading bnetserver state needs the server view permission", "[admin][bnet]")
 {
     for (Operation op : { Operation::Status, Operation::ListConnections, Operation::ListLauncherSessions, Operation::ListLoginLocks, Operation::RealmlistState })
@@ -202,6 +210,18 @@ TEST_CASE("A launcher tunnel connection comes from 127.77.a.b with a of at least
     CHECK_FALSE(tunnel("127.0.0.1"));
     CHECK_FALSE(tunnel("10.77.100.2"));
     CHECK_FALSE(tunnel("::1"));
+}
+
+TEST_CASE("A ban whose unban date equals its ban date is permanent and is written with unban time 0", "[admin][bnet]")
+{
+    CHECK(UnbanAtUnixOf(1700000000, 1700000000) == 0);
+    CHECK(UnbanAtUnixOf(1700000000, 1700000600) == 1700000600);
+
+    rapidjson::Document document = Parse(ToJson(Response{ .RequestId = "r", .Result = ListLoginLocksResponse{
+        .AccountBans = { AccountBan{ .BannedAtUnix = 1700000000, .UnbanAtUnix = UnbanAtUnixOf(1700000000, 1700000000) } },
+        .IpBans = { IpBan{ .BannedAtUnix = 1700000000, .UnbanAtUnix = UnbanAtUnixOf(1700000000, 1700000000) } } } }));
+    CHECK(std::string(document["listLoginLocks"]["accountBans"][0]["unbanAtUnix"].GetString()) == "0");
+    CHECK(std::string(document["listLoginLocks"]["ipBans"][0]["unbanAtUnix"].GetString()) == "0");
 }
 
 TEST_CASE("A ban is automatic when the wrong password autoban wrote it", "[admin][bnet]")
@@ -457,8 +477,38 @@ TEST_CASE("The realmlist state of a bnetserver that has not read the realmlist y
 
 TEST_CASE("Only WrongPass.BanType 0 bans the account, every other value bans the address like the login does", "[admin][bnet]")
 {
+    CHECK(WrongPasswordBanFromConfig(BAN_ACCOUNT) == WrongPasswordBanType::Account);
+    CHECK(WrongPasswordBanFromConfig(BAN_IP) == WrongPasswordBanType::Ip);
     CHECK(WrongPasswordBanFromConfig(0) == WrongPasswordBanType::Account);
     CHECK(WrongPasswordBanFromConfig(1) == WrongPasswordBanType::Ip);
     CHECK(WrongPasswordBanFromConfig(2) == WrongPasswordBanType::Ip);
     CHECK(WrongPasswordBanFromConfig(-1) == WrongPasswordBanType::Ip);
+}
+
+TEST_CASE("bnetserver.conf.dist describes WrongPass.BanType as the login applies it", "[admin][bnet]")
+{
+    std::ifstream file(TC_SOURCE_DIR "/src/server/bnetserver/bnetserver.conf.dist");
+    REQUIRE(file.is_open());
+    std::stringstream text;
+    text << file.rdbuf();
+    std::string conf = text.str();
+
+    std::smatch block;
+    REQUIRE(std::regex_search(conf, block, std::regex("#    WrongPass\\.BanType\n((?:#[^\n]*\n)*)\nWrongPass\\.BanType = (-?[0-9]+)\n")));
+    std::string description = block[1].str();
+    int32 shipped = std::stoi(block[2].str());
+
+    std::regex value("([0-9]+) - \\(Ban (IP|Account)\\)");
+    std::size_t documented = 0;
+    for (std::sregex_iterator it(description.begin(), description.end(), value), end; it != end; ++it, ++documented)
+    {
+        WrongPasswordBanType expected = (*it)[2].str() == "IP" ? WrongPasswordBanType::Ip : WrongPasswordBanType::Account;
+        CHECK(WrongPasswordBanFromConfig(std::stoi((*it)[1].str())) == expected);
+    }
+    CHECK(documented >= 2);
+
+    std::smatch defaultLine;
+    REQUIRE(std::regex_search(description, defaultLine, std::regex("Default: +(-?[0-9]+) - ")));
+    CHECK(std::stoi(defaultLine[1].str()) == shipped);
+    CHECK(WrongPasswordBanFromConfig(shipped) == WrongPasswordBanType::Ip);
 }

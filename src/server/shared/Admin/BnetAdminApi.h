@@ -235,6 +235,7 @@ TC_SHARED_API void HideIpAddresses(Response& response);
 
 TC_SHARED_API bool IsGatewayTunnelAddress(boost::asio::ip::address const& address);
 TC_SHARED_API bool IsAutomaticBanReason(std::string_view reason);
+TC_SHARED_API int64 UnbanAtUnixOf(int64 bannedAtUnix, int64 unbanAtUnix);
 TC_SHARED_API void CountConnections(StatusResponse& status, std::vector<Connection> const& connections);
 TC_SHARED_API RealmlistStateResponse DescribeRealmlist(std::vector<std::shared_ptr<Realm const>> const& realms, time_t updatedAt, uint32 updateIntervalSeconds);
 TC_SHARED_API void CountRealms(StatusResponse& status, RealmlistStateResponse const& realmlist);

@@ -412,7 +412,7 @@ void AdminService::ListLoginLocks(std::shared_ptr<PendingRequest> pending) const
                 Field* fields = rows->Fetch();
                 std::string reason = fields[5].GetString();
                 locks.AccountBans.push_back({ .BattlenetAccountId = fields[0].GetUInt32(), .BattlenetAccount = AccountName(fields[1]),
-                    .BannedAtUnix = fields[2].GetUInt32(), .UnbanAtUnix = fields[3].GetUInt32(), .BannedBy = fields[4].GetString(),
+                    .BannedAtUnix = fields[2].GetUInt32(), .UnbanAtUnix = UnbanAtUnixOf(fields[2].GetUInt32(), fields[3].GetUInt32()), .BannedBy = fields[4].GetString(),
                     .Reason = reason, .Automatic = IsAutomaticBanReason(reason) });
             } while (rows->NextRow());
         }
@@ -423,7 +423,7 @@ void AdminService::ListLoginLocks(std::shared_ptr<PendingRequest> pending) const
             {
                 Field* fields = rows->Fetch();
                 std::string reason = fields[4].GetString();
-                locks.IpBans.push_back({ .Ip = fields[0].GetString(), .BannedAtUnix = fields[1].GetUInt32(), .UnbanAtUnix = fields[2].GetUInt32(),
+                locks.IpBans.push_back({ .Ip = fields[0].GetString(), .BannedAtUnix = fields[1].GetUInt32(), .UnbanAtUnix = UnbanAtUnixOf(fields[1].GetUInt32(), fields[2].GetUInt32()),
                     .BannedBy = fields[3].GetString(), .Reason = reason, .Automatic = IsAutomaticBanReason(reason) });
             } while (rows->NextRow());
         }
