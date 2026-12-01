@@ -38,6 +38,8 @@
 
 namespace Trinity::Admin
 {
+struct MutualTlsConfig;
+
 class AdminHttpSocket final : public Trinity::Net::Http::SslSocket
 {
 public:
@@ -113,7 +115,7 @@ private:
 
     AdminService();
 
-    bool InitializeSsl(std::string const& allowedClient);
+    bool InitializeSsl(MutualTlsConfig const& tls);
 
     RequestHandlerResult HandleHandshake(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context) const;
     RequestHandlerResult HandleExecute(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context);
