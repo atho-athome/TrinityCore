@@ -39,3 +39,18 @@ TEST_CASE("Loopback and a limit of 0 are never limited or counted", "[IpConnecti
     CHECK(limit.GetCount("127.0.0.1") == 0);
     CHECK(limit.GetCount("10.0.0.5") == 0);
 }
+
+TEST_CASE("Addresses that hold the limit of connections are counted", "[IpConnectionLimit][admin][bnet]")
+{
+    IpConnectionLimit limit;
+    auto a1 = limit.TryAcquire("10.0.0.5", false, 2);
+    auto a2 = limit.TryAcquire("10.0.0.5", false, 2);
+    auto b1 = limit.TryAcquire("10.0.0.6", false, 2);
+    auto c1 = limit.TryAcquire("10.0.0.7", false, 2);
+    auto c2 = limit.TryAcquire("10.0.0.7", false, 2);
+    CHECK(limit.CountAtLimit(2) == 2);
+    CHECK(limit.CountAtLimit(1) == 3);
+    CHECK(limit.CountAtLimit(0) == 0);
+    c2.reset();
+    CHECK(limit.CountAtLimit(2) == 1);
+}
