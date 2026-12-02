@@ -16,6 +16,7 @@
  */
 
 #include "AdminService.h"
+#include "AccountMgr.h"
 #include "AdminTls.h"
 #include "Configuration/Config.h"
 #include "DB2Stores.h"
@@ -38,6 +39,7 @@
 #include "RBAC.h"
 #include "RealmList.h"
 #include "Ruleset.h"
+#include "StringFormat.h"
 #include "TransmogMgr.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -560,27 +562,42 @@ void AdminService::Update(uint32 diff)
 
     _diffs.Add(diff);
 
+    _queries.ProcessReadyCallbacks();
+    _transactions.ProcessReadyCallbacks();
+
     for (std::shared_ptr<PendingOperation>& operation : _queue.Take())
-        operation->Response.set_value(Execute(*operation));
+        Execute(std::move(operation));
 }
 
-AdminResponse AdminService::Execute(PendingOperation& operation)
+void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
 {
-    AdminRequest const& request = operation.Request;
+    AdminRequest const& request = operation->Request;
 
-    rbac::RBACData operatorRbac(request.Context.OperatorAccountId, "", _realmId, operation.SecurityLevel);
-    operatorRbac.LoadFromDBCallback(operation.Permissions);
+    rbac::RBACData operatorRbac(request.Context.OperatorAccountId, "", _realmId, operation->SecurityLevel);
+    operatorRbac.LoadFromDBCallback(operation->Permissions);
 
     if (Optional<Rejection> denied = CheckPermission(request.Op, operatorRbac.GetPermissions()))
     {
         TC_LOG_INFO("server.admin", "Request {}: operator account {} lacks permission {} for {}", request.Context.RequestId,
             request.Context.OperatorAccountId, denied->RequiredPermission, OperationName(request.Op));
-        return { .RequestId = request.Context.RequestId, .Result = std::move(*denied) };
+        operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(*denied) });
+        return;
     }
 
     TC_LOG_DEBUG("server.admin", "Request {}: operator account {} runs {}", request.Context.RequestId,
         request.Context.OperatorAccountId, OperationName(request.Op));
 
+    if (request.Op == Operation::SetAccountPermission)
+    {
+        SetAccountPermission(std::move(operation));
+        return;
+    }
+
+    operation->Response.set_value(Run(request));
+}
+
+AdminResponse AdminService::Run(AdminRequest const& request)
+{
     switch (request.Op)
     {
         case Operation::ServerStatus:
@@ -595,9 +612,93 @@ AdminResponse AdminService::Execute(PendingOperation& operation)
             return { .RequestId = request.Context.RequestId, .Result = GetCharacter(request.GetCharacter) };
         case Operation::GetItemTooltips:
             return { .RequestId = request.Context.RequestId, .Result = GetItemTooltips(request.GetItemTooltips) };
+        case Operation::SetAccountPermission:
+            break;
     }
 
     return Reject(request.Context.RequestId, RejectionCode::UnknownOperation, "operation not implemented");
+}
+
+void AdminService::SetAccountPermission(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    SetAccountPermissionRequest const& change = request.SetAccountPermission;
+    if (!sAccountMgr->GetRBACPermission(change.PermissionId))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("setAccountPermission.permissionId {} is not a known RBAC permission", change.PermissionId)));
+        return;
+    }
+
+    LoginDatabasePreparedStatement* current = LoginDatabase.GetPreparedStatement(LOGIN_SEL_RBAC_ACCOUNT_PERMISSION_ON_REALM);
+    current->setUInt32(0, change.PermissionId);
+    current->setInt32(1, int32(_realmId));
+    current->setUInt32(2, change.GameAccountId);
+
+    _queries.AddCallback(LoginDatabase.AsyncQuery(current).WithPreparedCallback([this, operation](PreparedQueryResult result)
+    {
+        AdminRequest const& request = operation->Request;
+        SetAccountPermissionRequest const& change = request.SetAccountPermission;
+        if (!result)
+        {
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+                Trinity::StringFormat("setAccountPermission.gameAccountId {} is not a game account", change.GameAccountId)));
+            return;
+        }
+
+        Field* fields = result->Fetch();
+        AccountPermissionState previous = fields[1].IsNull() ? AccountPermissionState::Revoked
+            : fields[1].GetBool() ? AccountPermissionState::Granted : AccountPermissionState::Denied;
+
+        LoginDatabasePreparedStatement* write;
+        if (change.State == AccountPermissionState::Revoked)
+        {
+            write = LoginDatabase.GetPreparedStatement(LOGIN_DEL_RBAC_ACCOUNT_PERMISSION_ON_REALM);
+            write->setUInt32(0, change.GameAccountId);
+            write->setUInt32(1, change.PermissionId);
+            write->setInt32(2, int32(_realmId));
+        }
+        else
+        {
+            write = LoginDatabase.GetPreparedStatement(LOGIN_INS_RBAC_ACCOUNT_PERMISSION);
+            write->setUInt32(0, change.GameAccountId);
+            write->setUInt32(1, change.PermissionId);
+            write->setBool(2, change.State == AccountPermissionState::Granted);
+            write->setInt32(3, int32(_realmId));
+        }
+
+        LoginDatabaseTransaction transaction = LoginDatabase.BeginTransaction();
+        transaction->Append(write);
+        _transactions.AddCallback(LoginDatabase.AsyncCommitTransaction(transaction)).AfterComplete([this, operation, previous](bool written)
+        {
+            AdminRequest const& request = operation->Request;
+            SetAccountPermissionRequest const& change = request.SetAccountPermission;
+            if (!written)
+            {
+                TC_LOG_ERROR("server.admin", "Request {}: the auth database did not write permission {} of game account {} on realm {}",
+                    request.Context.RequestId, change.PermissionId, change.GameAccountId, _realmId);
+                operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+                    "the auth database did not write the permission change"));
+                return;
+            }
+
+            bool refreshed = false;
+            if (WorldSession* session = sWorld->FindSession(change.GameAccountId))
+            {
+                if (session->GetRBACData())
+                    session->InvalidateRBACData();
+                session->LoadPermissions();
+                refreshed = true;
+            }
+
+            TC_LOG_INFO("server.admin", "Request {}: operator account {} sets permission {} of game account {} on realm {} from {} to {}{}: {}",
+                request.Context.RequestId, request.Context.OperatorAccountId, change.PermissionId, change.GameAccountId, _realmId,
+                uint32(previous), uint32(change.State), refreshed ? ", online session refreshed" : "", change.Reason);
+
+            operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId,
+                .Result = SetAccountPermissionResponse{ .PreviousState = previous, .SessionRefreshed = refreshed } });
+        });
+    }));
 }
 
 AdminResponse AdminService::ScheduleShutdown(AdminRequest const& request)

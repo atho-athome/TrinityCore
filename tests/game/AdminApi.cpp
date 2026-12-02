@@ -201,6 +201,110 @@ TEST_CASE("Item ids are unsigned 32-bit numbers in a list", "[admin]")
     CHECK(RejectionOf(GetItemTooltipsJson(R"({"itemIds":[1.5]})")).Code == RejectionCode::InvalidRequest);
 }
 
+namespace
+{
+std::string SetAccountPermissionJson(std::string const& body)
+{
+    return R"({"context":{"operatorAccountId":7,"requestId":"r"},"setAccountPermission":)" + body + "}";
+}
+}
+
+TEST_CASE("A SetAccountPermission request names the game account, the permission, the new state and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(SetAccountPermissionJson(
+        R"({"gameAccountId":5,"permissionId":1193,"state":"ACCOUNT_PERMISSION_STATE_GRANTED","reason":"  promoted to senior GM  "})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::SetAccountPermission);
+    CHECK(request.SetAccountPermission.GameAccountId == 5);
+    CHECK(request.SetAccountPermission.PermissionId == 1193);
+    CHECK(request.SetAccountPermission.State == AccountPermissionState::Granted);
+    CHECK(request.SetAccountPermission.Reason == "promoted to senior GM");
+}
+
+TEST_CASE("A SetAccountPermission request takes proto field names and the state as enum name or number", "[admin]")
+{
+    auto denied = ParseAdminRequest(R"({"context":{"operatorAccountId":7,"requestId":"r"},"set_account_permission":)"
+        R"({"game_account_id":"9","permission_id":1100,"state":2,"reason":"left the team"}})");
+    REQUIRE(std::holds_alternative<AdminRequest>(denied));
+    CHECK(std::get<AdminRequest>(denied).SetAccountPermission.GameAccountId == 9);
+    CHECK(std::get<AdminRequest>(denied).SetAccountPermission.PermissionId == 1100);
+    CHECK(std::get<AdminRequest>(denied).SetAccountPermission.State == AccountPermissionState::Denied);
+
+    auto revoked = ParseAdminRequest(SetAccountPermissionJson(R"({"gameAccountId":9,"permissionId":1199,"state":"ACCOUNT_PERMISSION_STATE_REVOKED","reason":"x"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(revoked));
+    CHECK(std::get<AdminRequest>(revoked).SetAccountPermission.State == AccountPermissionState::Revoked);
+}
+
+TEST_CASE("A SetAccountPermission request names a real game account", "[admin]")
+{
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"permissionId":1193,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":0,"permissionId":1193,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":-5,"permissionId":1193,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("Only the admin permissions 1100 to 1199 can be set", "[admin]")
+{
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1099,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1200,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":195,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A SetAccountPermission request grants, denies or revokes, nothing else", "[admin]")
+{
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":0,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":"ACCOUNT_PERMISSION_STATE_UNSPECIFIED","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":4,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":"GRANTED","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":true,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A permission change needs a reason of at most 255 bytes", "[admin]")
+{
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":1})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":1,"reason":""})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":1,"reason":" \t\n "})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":1,"reason":7})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":1,"reason":")" + std::string(256, 'a') + R"("})")).Code == RejectionCode::InvalidRequest);
+
+    auto atLimit = ParseAdminRequest(SetAccountPermissionJson(R"({"gameAccountId":5,"permissionId":1193,"state":1,"reason":" )" + std::string(255, 'a') + R"( "})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(atLimit));
+    CHECK(std::get<AdminRequest>(atLimit).SetAccountPermission.Reason.size() == 255);
+}
+
+TEST_CASE("Setting an account permission needs the role management permission", "[admin]")
+{
+    std::set<uint32> roleManager = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_ROLES_MANAGE };
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_AUDIT_VIEW };
+
+    CHECK_FALSE(CheckPermission(Operation::SetAccountPermission, roleManager).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::SetAccountPermission, everythingElse);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1116);
+    CHECK(OperationName(Operation::SetAccountPermission) == "setAccountPermission");
+}
+
+TEST_CASE("A permission change answers the state before the change and whether a game session was refreshed", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "req-8", .Result = SetAccountPermissionResponse{
+        .PreviousState = AccountPermissionState::Denied, .SessionRefreshed = true } });
+
+    CHECK(json == R"({"requestId":"req-8","setAccountPermission":{"previousState":"ACCOUNT_PERMISSION_STATE_DENIED","sessionRefreshed":true}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = SetAccountPermissionResponse{} }) == 200);
+}
+
+TEST_CASE("A permission without an explicit row before the change was revoked", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = SetAccountPermissionResponse{} });
+
+    CHECK(json == R"({"requestId":"r","setAccountPermission":{"previousState":"ACCOUNT_PERMISSION_STATE_REVOKED","sessionRefreshed":false}})");
+}
+
 TEST_CASE("The operator must be a real account", "[admin]")
 {
     CHECK(RejectionOf(R"({"context":{"requestId":"r"},"serverStatus":{}})").Code == RejectionCode::InvalidRequest);
@@ -449,11 +553,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.3, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.4, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":3},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":4},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -607,6 +711,9 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     CHECK(JsonKeys(document["getItemTooltips"]["items"][0]["stats"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "ItemStat")));
     CHECK(JsonKeys(document["getItemTooltips"]["items"][0]["spells"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "ItemSpell")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = SetAccountPermissionResponse{} }).c_str());
+    CHECK(JsonKeys(document["setAccountPermission"]) == ProtoJsonNames(ProtoBlock(proto, "message", "SetAccountPermissionResponse")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -653,4 +760,19 @@ TEST_CASE("A rejected request still names its request id when that id is valid",
     auto parsed = ParseAdminRequest(R"({"context":{"operatorAccountId":0,"requestId":"req-7"},"serverStatus":{}})");
     REQUIRE(std::holds_alternative<AdminResponse>(parsed));
     CHECK(std::get<AdminResponse>(parsed).RequestId == "req-7");
+}
+
+TEST_CASE("Account permission states are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "AccountPermissionState");
+
+    for (AccountPermissionState state : { AccountPermissionState::Unspecified, AccountPermissionState::Granted, AccountPermissionState::Denied,
+        AccountPermissionState::Revoked })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = SetAccountPermissionResponse{ .PreviousState = state } }).c_str());
+        std::string name = document["setAccountPermission"]["previousState"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(state)) + ";"));
+    }
 }

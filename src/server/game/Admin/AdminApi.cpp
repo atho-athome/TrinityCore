@@ -41,8 +41,67 @@ constexpr OperationField OperationFields[] =
     { "cancelShutdown", "cancel_shutdown", Operation::CancelShutdown },
     { "listOnlinePlayers", "list_online_players", Operation::ListOnlinePlayers },
     { "getCharacter", "get_character", Operation::GetCharacter },
-    { "getItemTooltips", "get_item_tooltips", Operation::GetItemTooltips }
+    { "getItemTooltips", "get_item_tooltips", Operation::GetItemTooltips },
+    { "setAccountPermission", "set_account_permission", Operation::SetAccountPermission }
 };
+
+struct AccountPermissionStateName
+{
+    char const* Name;
+    AccountPermissionState State;
+};
+
+constexpr AccountPermissionStateName AccountPermissionStateNames[] =
+{
+    { "ACCOUNT_PERMISSION_STATE_UNSPECIFIED", AccountPermissionState::Unspecified },
+    { "ACCOUNT_PERMISSION_STATE_GRANTED", AccountPermissionState::Granted },
+    { "ACCOUNT_PERMISSION_STATE_DENIED", AccountPermissionState::Denied },
+    { "ACCOUNT_PERMISSION_STATE_REVOKED", AccountPermissionState::Revoked }
+};
+
+std::string_view AccountPermissionStateNameOf(AccountPermissionState state)
+{
+    for (AccountPermissionStateName const& entry : AccountPermissionStateNames)
+        if (entry.State == state)
+            return entry.Name;
+
+    return AccountPermissionStateNames[0].Name;
+}
+
+Optional<AccountPermissionState> ReadAccountPermissionState(rapidjson::Value const* value)
+{
+    if (!value)
+        return {};
+
+    if (value->IsString())
+    {
+        std::string_view name(value->GetString(), value->GetStringLength());
+        for (AccountPermissionStateName const& entry : AccountPermissionStateNames)
+            if (name == entry.Name)
+                return entry.State;
+
+        return {};
+    }
+
+    if (!value->IsUint())
+        return {};
+
+    for (AccountPermissionStateName const& entry : AccountPermissionStateNames)
+        if (value->GetUint() == uint32(entry.State))
+            return entry.State;
+
+    return {};
+}
+
+std::string_view TrimWhitespace(std::string_view text)
+{
+    constexpr std::string_view Whitespace = " \t\n\v\f\r";
+    std::size_t first = text.find_first_not_of(Whitespace);
+    if (first == std::string_view::npos)
+        return {};
+
+    return text.substr(first, text.find_last_not_of(Whitespace) - first + 1);
+}
 
 OperationField const* FindOperationField(std::string_view key)
 {
@@ -217,6 +276,15 @@ void WriteBody(JsonWriter& writer, GetItemTooltipsResponse const& tooltips)
     writer.EndObject();
 }
 
+void WriteBody(JsonWriter& writer, SetAccountPermissionResponse const& changed)
+{
+    writer.Key("setAccountPermission");
+    writer.StartObject();
+    writer.Key("previousState"); WriteString(writer, AccountPermissionStateNameOf(changed.PreviousState));
+    writer.Key("sessionRefreshed"); writer.Bool(changed.SessionRefreshed);
+    writer.EndObject();
+}
+
 void WriteBody(JsonWriter& writer, Rejection const& rejection)
 {
     WriteRejection(writer, rejection);
@@ -377,6 +445,39 @@ Optional<std::string> ReadGetItemTooltips(rapidjson::Value const& body, GetItemT
     return {};
 }
 
+Optional<std::string> ReadSetAccountPermission(rapidjson::Value const& body, SetAccountPermissionRequest& request)
+{
+    Optional<uint32> gameAccountId = ReadUInt32(FindField(body, "gameAccountId", "game_account_id"));
+    if (!gameAccountId || !*gameAccountId)
+        return "setAccountPermission.gameAccountId must be a positive game account id";
+
+    Optional<uint32> permissionId = ReadUInt32(FindField(body, "permissionId", "permission_id"));
+    if (!permissionId || *permissionId < MinManageablePermission || *permissionId > MaxManageablePermission)
+        return "setAccountPermission.permissionId must be an admin permission " + std::to_string(MinManageablePermission) + " to "
+            + std::to_string(MaxManageablePermission);
+
+    Optional<AccountPermissionState> state = ReadAccountPermissionState(FindField(body, "state", "state"));
+    if (!state || *state == AccountPermissionState::Unspecified)
+        return "setAccountPermission.state must be ACCOUNT_PERMISSION_STATE_GRANTED, ACCOUNT_PERMISSION_STATE_DENIED or ACCOUNT_PERMISSION_STATE_REVOKED";
+
+    rapidjson::Value const* reason = FindField(body, "reason", "reason");
+    if (!reason || !reason->IsString())
+        return "setAccountPermission.reason must be given";
+
+    std::string_view text = TrimWhitespace({ reason->GetString(), reason->GetStringLength() });
+    if (text.empty())
+        return "setAccountPermission.reason must be given";
+
+    if (text.size() > MaxPermissionChangeReasonLength)
+        return "setAccountPermission.reason must be at most " + std::to_string(MaxPermissionChangeReasonLength) + " bytes";
+
+    request.GameAccountId = *gameAccountId;
+    request.PermissionId = *permissionId;
+    request.State = *state;
+    request.Reason.assign(text);
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -387,6 +488,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadGetCharacter(body, request.GetCharacter);
         case Operation::GetItemTooltips:
             return ReadGetItemTooltips(body, request.GetItemTooltips);
+        case Operation::SetAccountPermission:
+            return ReadSetAccountPermission(body, request.SetAccountPermission);
         default:
             return {};
     }
@@ -432,6 +535,8 @@ uint32 RequiredPermission(Operation op)
         case Operation::GetCharacter:
         case Operation::GetItemTooltips:
             return rbac::RBAC_PERM_ADMIN_CHAR_VIEW;
+        case Operation::SetAccountPermission:
+            return rbac::RBAC_PERM_ADMIN_ROLES_MANAGE;
     }
 
     return 0;
