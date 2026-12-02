@@ -445,11 +445,14 @@ Optional<std::string> ReadGetItemTooltips(rapidjson::Value const& body, GetItemT
     return {};
 }
 
-Optional<std::string> ReadSetAccountPermission(rapidjson::Value const& body, SetAccountPermissionRequest& request)
+Optional<std::string> ReadSetAccountPermission(rapidjson::Value const& body, uint32 operatorAccountId, SetAccountPermissionRequest& request)
 {
     Optional<uint32> gameAccountId = ReadUInt32(FindField(body, "gameAccountId", "game_account_id"));
     if (!gameAccountId || !*gameAccountId)
         return "setAccountPermission.gameAccountId must be a positive game account id";
+
+    if (*gameAccountId == operatorAccountId)
+        return "setAccountPermission.gameAccountId must not be the operator's own game account";
 
     Optional<uint32> permissionId = ReadUInt32(FindField(body, "permissionId", "permission_id"));
     if (!permissionId || *permissionId < MinManageablePermission || *permissionId > MaxManageablePermission)
@@ -489,7 +492,7 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
         case Operation::GetItemTooltips:
             return ReadGetItemTooltips(body, request.GetItemTooltips);
         case Operation::SetAccountPermission:
-            return ReadSetAccountPermission(body, request.SetAccountPermission);
+            return ReadSetAccountPermission(body, request.Context.OperatorAccountId, request.SetAccountPermission);
         default:
             return {};
     }

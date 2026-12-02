@@ -244,6 +244,12 @@ TEST_CASE("A SetAccountPermission request names a real game account", "[admin]")
     CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":-5,"permissionId":1193,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
 }
 
+TEST_CASE("An operator cannot change the permissions of their own game account", "[admin]")
+{
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":7,"permissionId":1195,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":7,"permissionId":1102,"state":3,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+}
+
 TEST_CASE("Only the admin permissions 1100 to 1199 can be set", "[admin]")
 {
     CHECK(RejectionOf(SetAccountPermissionJson(R"({"gameAccountId":5,"state":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
