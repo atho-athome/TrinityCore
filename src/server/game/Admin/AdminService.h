@@ -126,6 +126,9 @@ private:
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
+    ListOnlinePlayersResponse ListOnlinePlayers() const;
+    GetCharacterResponse GetCharacter(GetCharacterRequest const& request) const;
+    GetItemTooltipsResponse GetItemTooltips(GetItemTooltipsRequest const& request) const;
 
     template <typename EventFactory>
     void PublishEvent(EventFactory&& makeEvent);

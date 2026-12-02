@@ -3649,7 +3649,9 @@ StatusServer.StallSeconds = 10
 #                     Every request names the operator account; the worldserver checks that
 #                     account's RBAC permissions for this realm itself. POST /v1/execute reads
 #                     the server status (1102) and schedules or cancels a shutdown or restart
-#                     (1103, the countdown is the usual in-game shutdown announcement).
+#                     (1103, the countdown is the usual in-game shutdown announcement). With 1106
+#                     it lists the players online, reads one character's live state and answers
+#                     item tooltips from the item data the worldserver loaded (DB2 and hotfixes).
 #                     GET /v1/events on the same port upgrades to a WebSocket (RFC 6455) and
 #                     streams events as JSON text frames, one event per frame: player login and
 #                     logout with the new player count, the shutdown countdown (when it is
