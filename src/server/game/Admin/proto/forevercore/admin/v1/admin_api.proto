@@ -29,6 +29,9 @@ message AdminRequest {
     ServerStatusRequest server_status = 10;
     ScheduleShutdownRequest schedule_shutdown = 11;
     CancelShutdownRequest cancel_shutdown = 12;
+    ListOnlinePlayersRequest list_online_players = 13;
+    GetCharacterRequest get_character = 14;
+    GetItemTooltipsRequest get_item_tooltips = 15;
   }
 }
 
@@ -39,6 +42,9 @@ message AdminResponse {
     ServerStatusResponse server_status = 10;
     ScheduleShutdownResponse schedule_shutdown = 11;
     CancelShutdownResponse cancel_shutdown = 12;
+    ListOnlinePlayersResponse list_online_players = 13;
+    GetCharacterResponse get_character = 14;
+    GetItemTooltipsResponse get_item_tooltips = 15;
   }
 }
 
@@ -95,6 +101,96 @@ message CancelShutdownRequest {
 message CancelShutdownResponse {
   bool was_scheduled = 1;
   uint32 seconds_left = 2;
+}
+
+message ListOnlinePlayersRequest {
+}
+
+message ListOnlinePlayersResponse {
+  repeated OnlinePlayer players = 1;
+}
+
+message GetCharacterRequest {
+  uint64 guid = 1;
+}
+
+message GetCharacterResponse {
+  bool online = 1;
+  OnlinePlayer player = 2;
+}
+
+message OnlinePlayer {
+  uint64 guid = 1;
+  string name = 2;
+  uint32 account_id = 3;
+  uint32 level = 4;
+  uint32 race = 5;
+  uint32 class_id = 6;
+  uint32 gender = 7;
+  uint32 map_id = 8;
+  string map_name = 9;
+  uint32 zone_id = 10;
+  string zone_name = 11;
+  uint32 area_id = 12;
+  string area_name = 13;
+  uint32 instance_id = 14;
+  float position_x = 15;
+  float position_y = 16;
+  float position_z = 17;
+  float orientation = 18;
+  uint64 guild_guid = 19;
+  string guild_name = 20;
+  uint64 group_leader_guid = 21;
+  uint32 group_size = 22;
+  uint64 money = 23;
+  uint32 total_played_seconds = 24;
+  uint32 level_played_seconds = 25;
+  uint32 latency_ms = 26;
+}
+
+message GetItemTooltipsRequest {
+  repeated uint32 item_ids = 1;
+}
+
+message GetItemTooltipsResponse {
+  repeated ItemTooltip items = 1;
+  repeated uint32 unknown_item_ids = 2;
+}
+
+message ItemTooltip {
+  uint32 item_id = 1;
+  string name = 2;
+  uint32 quality = 3;
+  uint32 item_level = 4;
+  uint32 required_level = 5;
+  uint32 item_class = 6;
+  uint32 item_subclass = 7;
+  uint32 inventory_type = 8;
+  uint32 bonding = 9;
+  uint32 armor = 10;
+  float damage_min = 11;
+  float damage_max = 12;
+  uint32 delay_ms = 13;
+  repeated ItemStat stats = 14;
+  repeated ItemSpell spells = 15;
+  uint32 max_durability = 16;
+  uint32 container_slots = 17;
+  uint32 max_stack = 18;
+  uint64 sell_price = 19;
+  int32 allowable_class = 20;
+  string description = 21;
+  uint32 icon_file_data_id = 22;
+}
+
+message ItemStat {
+  int32 type = 1;
+  int32 value = 2;
+}
+
+message ItemSpell {
+  uint32 spell_id = 1;
+  uint32 trigger = 2;
+  string description = 3;
 }
 
 message Event {
