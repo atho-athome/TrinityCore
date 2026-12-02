@@ -74,6 +74,9 @@ Optional<std::string> ConfigureMutualTls(boost::asio::ssl::context& context, Mut
     X509_VERIFY_PARAM_set_hostflags(verifyParam, X509_CHECK_FLAG_NO_WILDCARDS);
 
     context.set_verify_mode(boost::asio::ssl::verify_peer | boost::asio::ssl::verify_fail_if_no_peer_cert);
+    SSL_CTX_set_session_cache_mode(native, SSL_SESS_CACHE_OFF);
+    if (!SSL_CTX_set_num_tickets(native, 0))
+        return "OpenSSL refuses to turn off TLS session tickets";
     return {};
 }
 }
