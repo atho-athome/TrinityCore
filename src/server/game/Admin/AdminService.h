@@ -28,6 +28,7 @@
 #include "HttpSslSocket.h"
 #include "Optional.h"
 #include "QueryCallback.h"
+#include "Transaction.h"
 #include <boost/asio/ssl/context.hpp>
 #include <atomic>
 #include <future>
@@ -122,7 +123,9 @@ private:
     RequestHandlerResult HandleEvents(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context);
 
     void Enqueue(std::shared_ptr<PendingOperation> operation);
-    AdminResponse Execute(PendingOperation& operation);
+    void Execute(std::shared_ptr<PendingOperation> operation);
+    AdminResponse Run(AdminRequest const& request);
+    void SetAccountPermission(std::shared_ptr<PendingOperation> operation);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
@@ -143,6 +146,9 @@ private:
     std::string _shutdownReason;
 
     UpdateDiffWindow _diffs;
+
+    QueryCallbackProcessor _queries;
+    AsyncCallbackProcessor<TransactionCallback> _transactions;
 };
 }
 

@@ -32,6 +32,7 @@ message AdminRequest {
     ListOnlinePlayersRequest list_online_players = 13;
     GetCharacterRequest get_character = 14;
     GetItemTooltipsRequest get_item_tooltips = 15;
+    SetAccountPermissionRequest set_account_permission = 16;
   }
 }
 
@@ -45,6 +46,7 @@ message AdminResponse {
     ListOnlinePlayersResponse list_online_players = 13;
     GetCharacterResponse get_character = 14;
     GetItemTooltipsResponse get_item_tooltips = 15;
+    SetAccountPermissionResponse set_account_permission = 16;
   }
 }
 
@@ -146,6 +148,25 @@ message OnlinePlayer {
   uint32 total_played_seconds = 24;
   uint32 level_played_seconds = 25;
   uint32 latency_ms = 26;
+}
+
+enum AccountPermissionState {
+  ACCOUNT_PERMISSION_STATE_UNSPECIFIED = 0;
+  ACCOUNT_PERMISSION_STATE_GRANTED = 1;
+  ACCOUNT_PERMISSION_STATE_DENIED = 2;
+  ACCOUNT_PERMISSION_STATE_REVOKED = 3;
+}
+
+message SetAccountPermissionRequest {
+  uint32 game_account_id = 1;
+  uint32 permission_id = 2;
+  AccountPermissionState state = 3;
+  string reason = 4;
+}
+
+message SetAccountPermissionResponse {
+  AccountPermissionState previous_state = 1;
+  bool session_refreshed = 2;
 }
 
 message GetItemTooltipsRequest {

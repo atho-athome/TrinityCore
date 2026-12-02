@@ -32,8 +32,11 @@ namespace Trinity::Admin
 constexpr uint32 MaxShutdownDelaySeconds = 86400;
 constexpr std::size_t MaxShutdownReasonLength = 255;
 constexpr std::size_t MaxItemTooltipIds = 256;
+constexpr std::size_t MaxPermissionChangeReasonLength = 255;
+constexpr uint32 MinManageablePermission = 1100;
+constexpr uint32 MaxManageablePermission = 1199;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 3 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 4 };
 
 struct HandshakeResponse
 {
@@ -49,7 +52,16 @@ enum class Operation : uint8
     CancelShutdown,
     ListOnlinePlayers,
     GetCharacter,
-    GetItemTooltips
+    GetItemTooltips,
+    SetAccountPermission
+};
+
+enum class AccountPermissionState : uint8
+{
+    Unspecified = 0,
+    Granted     = 1,
+    Denied      = 2,
+    Revoked     = 3
 };
 
 struct ScheduleShutdownRequest
@@ -69,6 +81,14 @@ struct GetItemTooltipsRequest
     std::vector<uint32> ItemIds;
 };
 
+struct SetAccountPermissionRequest
+{
+    uint32 GameAccountId = 0;
+    uint32 PermissionId = 0;
+    AccountPermissionState State = AccountPermissionState::Unspecified;
+    std::string Reason;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -76,6 +96,7 @@ struct AdminRequest
     ScheduleShutdownRequest ScheduleShutdown;
     GetCharacterRequest GetCharacter;
     GetItemTooltipsRequest GetItemTooltips;
+    SetAccountPermissionRequest SetAccountPermission;
 };
 
 struct ServerStatusResponse
@@ -194,11 +215,17 @@ struct GetItemTooltipsResponse
     std::vector<uint32> UnknownItemIds;
 };
 
+struct SetAccountPermissionResponse
+{
+    AccountPermissionState PreviousState = AccountPermissionState::Revoked;
+    bool SessionRefreshed = false;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
-        GetCharacterResponse, GetItemTooltipsResponse> Result;
+        GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse> Result;
 };
 
 struct PlayerLoginEvent
