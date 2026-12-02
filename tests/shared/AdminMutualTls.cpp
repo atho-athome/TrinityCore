@@ -179,27 +179,50 @@ struct HandshakeOutcome
     bool Finished = false;
 };
 
-HandshakeOutcome Connect(Pki const& pki, Identity const* clientIdentity)
+void ConfigureServer(boost::asio::ssl::context& serverContext, Pki const& pki)
 {
-    namespace asio = boost::asio;
-    using tcp = asio::ip::tcp;
-
-    asio::ssl::context serverContext(asio::ssl::context::tls_server);
     Optional<std::string> error = ConfigureMutualTls(serverContext, pki.Files);
     REQUIRE(!error);
+}
 
-    asio::ssl::context clientContext(asio::ssl::context::tls_client);
-    clientContext.set_verify_mode(asio::ssl::verify_none);
+void ConfigureClient(boost::asio::ssl::context& clientContext, Identity const* clientIdentity)
+{
+    clientContext.set_verify_mode(boost::asio::ssl::verify_none);
     if (clientIdentity)
     {
         REQUIRE(SSL_CTX_use_certificate(clientContext.native_handle(), clientIdentity->Cert.get()) == 1);
         REQUIRE(SSL_CTX_use_PrivateKey(clientContext.native_handle(), clientIdentity->Key.get()) == 1);
     }
+}
+
+SSL_SESSION** KeptSession = nullptr;
+
+HandshakeOutcome Handshake(boost::asio::ssl::context& serverContext, boost::asio::ssl::context& clientContext,
+    SSL_SESSION* offeredSession = nullptr, SSL_SESSION** keptSession = nullptr)
+{
+    namespace asio = boost::asio;
+    using tcp = asio::ip::tcp;
 
     asio::io_context io;
     tcp::acceptor acceptor(io, tcp::endpoint(asio::ip::make_address("127.0.0.1"), 0));
     asio::ssl::stream<tcp::socket> server(io, serverContext);
     asio::ssl::stream<tcp::socket> client(io, clientContext);
+    if (offeredSession)
+        REQUIRE(SSL_set_session(client.native_handle(), offeredSession) == 1);
+    if (keptSession)
+    {
+        SSL_CTX_set_session_cache_mode(clientContext.native_handle(), SSL_SESS_CACHE_CLIENT | SSL_SESS_CACHE_NO_INTERNAL_STORE);
+        KeptSession = keptSession;
+        SSL_CTX_sess_set_new_cb(clientContext.native_handle(), [](SSL*, SSL_SESSION* session)
+        {
+            if (!KeptSession)
+                return 0;
+            if (*KeptSession)
+                SSL_SESSION_free(*KeptSession);
+            *KeptSession = SSL_SESSION_dup(session);
+            return 0;
+        });
+    }
 
     HandshakeOutcome outcome;
     std::array<char, 1> received{};
@@ -232,7 +255,17 @@ HandshakeOutcome Connect(Pki const& pki, Identity const* clientIdentity)
     REQUIRE(outcome.Finished);
     if (outcome.ServerAccepted)
         CHECK(received[0] == '!');
+    KeptSession = nullptr;
     return outcome;
+}
+
+HandshakeOutcome Connect(Pki const& pki, Identity const* clientIdentity)
+{
+    boost::asio::ssl::context serverContext(boost::asio::ssl::context::tls_server);
+    ConfigureServer(serverContext, pki);
+    boost::asio::ssl::context clientContext(boost::asio::ssl::context::tls_client);
+    ConfigureClient(clientContext, clientIdentity);
+    return Handshake(serverContext, clientContext);
 }
 }
 
@@ -240,6 +273,21 @@ TEST_CASE("The admin TLS endpoint accepts the panel's client certificate", "[adm
 {
     Pki pki;
     CHECK(Connect(pki, &pki.Panel).ServerAccepted);
+}
+
+TEST_CASE("The admin TLS endpoint accepts the next connection of a panel that offers the session of its first one", "[admin][bnet]")
+{
+    Pki pki;
+    boost::asio::ssl::context serverContext(boost::asio::ssl::context::tls_server);
+    ConfigureServer(serverContext, pki);
+    boost::asio::ssl::context clientContext(boost::asio::ssl::context::tls_client);
+    ConfigureClient(clientContext, &pki.Panel);
+
+    SSL_SESSION* firstSession = nullptr;
+    REQUIRE(Handshake(serverContext, clientContext, nullptr, &firstSession).ServerAccepted);
+    HandshakeOutcome second = Handshake(serverContext, clientContext, firstSession);
+    SSL_SESSION_free(firstSession);
+    CHECK(second.ServerAccepted);
 }
 
 TEST_CASE("The admin TLS endpoint rejects a connection without a client certificate", "[admin][bnet]")

@@ -18,17 +18,31 @@
 #include "AdminService.h"
 #include "AdminTls.h"
 #include "Configuration/Config.h"
+#include "DB2Stores.h"
 #include "DatabaseEnv.h"
+#include "GameTables.h"
 #include "GameTime.h"
 #include "GitRevision.h"
+#include "Group.h"
+#include "Guild.h"
+#include "GuildMgr.h"
+#include "ItemEnchantmentMgr.h"
+#include "ItemRules.h"
+#include "ItemTemplate.h"
 #include "Log.h"
 #include "Map.h"
 #include "MapManager.h"
+#include "ObjectAccessor.h"
+#include "ObjectMgr.h"
+#include "Player.h"
 #include "RBAC.h"
 #include "RealmList.h"
 #include "Ruleset.h"
+#include "TransmogMgr.h"
 #include "World.h"
+#include "WorldSession.h"
 #include <boost/beast/http/field.hpp>
+#include <cmath>
 
 namespace Trinity::Admin
 {
@@ -56,6 +70,136 @@ void WriteText(Trinity::Net::Http::RequestContext& context, boost::beast::http::
 AdminResponse Stopping(std::string requestId)
 {
     return Reject(std::move(requestId), RejectionCode::Unavailable, "the worldserver is stopping");
+}
+
+std::string AreaName(uint32 areaId, LocaleConstant locale)
+{
+    if (AreaTableEntry const* area = sAreaTableStore.LookupEntry(areaId))
+        return area->AreaName[locale];
+
+    return {};
+}
+
+OnlinePlayer DescribePlayer(Player const& player)
+{
+    LocaleConstant const locale = sWorld->GetDefaultDbcLocale();
+
+    OnlinePlayer described;
+    described.Guid = player.GetGUID().GetCounter();
+    described.Name = player.GetName();
+    described.AccountId = player.GetSession()->GetAccountId();
+    described.Level = player.GetLevel();
+    described.Race = player.GetRace();
+    described.ClassId = player.GetClass();
+    described.Gender = player.GetNativeGender();
+    described.MapId = player.GetMapId();
+    if (MapEntry const* map = sMapStore.LookupEntry(player.GetMapId()))
+        described.MapName = map->MapName[locale];
+    described.ZoneId = player.GetZoneId();
+    described.ZoneName = AreaName(player.GetZoneId(), locale);
+    described.AreaId = player.GetAreaId();
+    described.AreaName = AreaName(player.GetAreaId(), locale);
+    described.InstanceId = player.GetInstanceId();
+    described.PositionX = player.GetPositionX();
+    described.PositionY = player.GetPositionY();
+    described.PositionZ = player.GetPositionZ();
+    described.Orientation = player.GetOrientation();
+    if (Guild const* guild = sGuildMgr->GetGuildById(player.GetGuildId()))
+    {
+        described.GuildGuid = guild->GetId();
+        described.GuildName = guild->GetName();
+    }
+    if (Group const* group = player.GetGroup())
+    {
+        described.GroupLeaderGuid = group->GetLeaderGUID().GetCounter();
+        described.GroupSize = group->GetMembersCount();
+    }
+    described.Money = player.GetMoney();
+    described.TotalPlayedSeconds = player.GetTotalPlayedTime();
+    described.LevelPlayedSeconds = player.GetLevelPlayedTime();
+    described.LatencyMs = player.GetSession()->GetLatency();
+    return described;
+}
+
+uint32 ItemIconFileDataId(uint32 itemId)
+{
+    ItemModifiedAppearanceEntry const* modifiedAppearance = TransmogMgr::GetItemModifiedAppearance(itemId, 0);
+    if (!modifiedAppearance)
+        return 0;
+
+    if (ItemModifiedAppearanceExtraEntry const* extra = sItemModifiedAppearanceExtraStore.LookupEntry(modifiedAppearance->ID))
+        if (extra->IconFileDataID > 0)
+            return extra->IconFileDataID;
+
+    if (ItemAppearanceEntry const* appearance = sItemAppearanceStore.LookupEntry(modifiedAppearance->ItemAppearanceID))
+        return std::max(appearance->DefaultIconFileDataID, 0);
+
+    return 0;
+}
+
+std::vector<ItemStat> ItemStats(ItemTemplate const& proto, uint32 itemLevel)
+{
+    float const randomPropPoints = GetRandomPropertyPoints(itemLevel, proto.GetQuality(), proto.GetInventoryType(), proto.GetSubClass());
+    GtItemSocketCostPerLevelEntry const* socketCost = sItemSocketCostPerLevelGameTable.GetRow(itemLevel);
+
+    std::vector<ItemStat> stats;
+    for (uint32 i = 0; i < MAX_ITEM_PROTO_STATS; ++i)
+    {
+        int32 const type = proto.GetStatModifierBonusStat(i);
+        if (type == -1)
+            continue;
+
+        float value = 0.0f;
+        if (type == ITEM_MOD_CORRUPTION || type == ITEM_MOD_CORRUPTION_RESISTANCE)
+            value = float(proto.GetStatPercentEditor(i));
+        else if (randomPropPoints)
+        {
+            value = float(proto.GetStatPercentEditor(i) * randomPropPoints) * 0.0001f;
+            if (socketCost)
+                value -= float(proto.GetStatPercentageOfSocket(i) * socketCost->SocketCost);
+        }
+
+        int32 const rounded = int32(std::lround(value));
+        if (rounded != 0)
+            stats.push_back({ .Type = type, .Value = rounded });
+    }
+
+    return stats;
+}
+
+ItemTooltip DescribeItem(ItemTemplate const& proto)
+{
+    LocaleConstant const locale = sWorld->GetDefaultDbcLocale();
+    uint32 const itemLevel = proto.GetBaseItemLevel();
+
+    ItemTooltip tooltip;
+    tooltip.ItemId = proto.GetId();
+    tooltip.Name = proto.GetName(locale);
+    tooltip.Quality = proto.GetQuality();
+    tooltip.ItemLevel = itemLevel;
+    tooltip.RequiredLevel = uint32(std::max(proto.GetBaseRequiredLevel(), 0));
+    tooltip.ItemClass = proto.GetClass();
+    tooltip.ItemSubclass = proto.GetSubClass();
+    tooltip.InventoryType = proto.GetInventoryType();
+    tooltip.Bonding = proto.GetBonding();
+    tooltip.Armor = proto.GetArmor(itemLevel) + uint32(std::lround(sRuleset.Items().BonusArmor(proto)));
+    if (proto.IsWeapon())
+    {
+        proto.GetDamage(itemLevel, tooltip.DamageMin, tooltip.DamageMax);
+        tooltip.DelayMs = proto.GetDelay();
+    }
+    tooltip.Stats = ItemStats(proto, itemLevel);
+    for (ItemEffectEntry const* effect : proto.Effects)
+        if (effect->SpellID > 0)
+            tooltip.Spells.push_back({ .SpellId = uint32(effect->SpellID), .Trigger = effect->TriggerType, .Description = "" });
+    tooltip.MaxDurability = proto.MaxDurability;
+    tooltip.ContainerSlots = proto.GetContainerSlots();
+    tooltip.MaxStack = proto.GetMaxStackSize();
+    tooltip.SellPrice = proto.GetSellPrice();
+    tooltip.AllowableClass = proto.GetAllowableClass();
+    tooltip.Description = proto.ExtendedData->Description[locale];
+    tooltip.IconFileDataId = ItemIconFileDataId(proto.GetId());
+    return tooltip;
 }
 }
 
@@ -445,6 +589,12 @@ AdminResponse AdminService::Execute(PendingOperation& operation)
             return ScheduleShutdown(request);
         case Operation::CancelShutdown:
             return CancelShutdown(request);
+        case Operation::ListOnlinePlayers:
+            return { .RequestId = request.Context.RequestId, .Result = ListOnlinePlayers() };
+        case Operation::GetCharacter:
+            return { .RequestId = request.Context.RequestId, .Result = GetCharacter(request.GetCharacter) };
+        case Operation::GetItemTooltips:
+            return { .RequestId = request.Context.RequestId, .Result = GetItemTooltips(request.GetItemTooltips) };
     }
 
     return Reject(request.Context.RequestId, RejectionCode::UnknownOperation, "operation not implemented");
@@ -504,5 +654,39 @@ ServerStatusResponse AdminService::CollectServerStatus() const
     status.ShuttingDown = sWorld->IsShuttingDown();
     status.ShutdownInSeconds = sWorld->GetShutDownTimeLeft();
     return status;
+}
+
+ListOnlinePlayersResponse AdminService::ListOnlinePlayers() const
+{
+    ListOnlinePlayersResponse online;
+    for (auto const& [guid, player] : ObjectAccessor::GetPlayers())
+        if (player->IsInWorld() && player->GetSession())
+            online.Players.push_back(DescribePlayer(*player));
+
+    return online;
+}
+
+GetCharacterResponse AdminService::GetCharacter(GetCharacterRequest const& request) const
+{
+    GetCharacterResponse character;
+    if (Player const* player = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(request.Guid)))
+        if (player->GetSession())
+            character.Player = DescribePlayer(*player);
+
+    return character;
+}
+
+GetItemTooltipsResponse AdminService::GetItemTooltips(GetItemTooltipsRequest const& request) const
+{
+    GetItemTooltipsResponse tooltips;
+    for (uint32 itemId : request.ItemIds)
+    {
+        if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(itemId))
+            tooltips.Items.push_back(DescribeItem(*proto));
+        else
+            tooltips.UnknownItemIds.push_back(itemId);
+    }
+
+    return tooltips;
 }
 }

@@ -113,6 +113,94 @@ TEST_CASE("A CancelShutdown request needs nothing but the context", "[admin]")
     CHECK(std::get<AdminRequest>(parsed).Op == Operation::CancelShutdown);
 }
 
+TEST_CASE("A ListOnlinePlayers request needs nothing but the context", "[admin]")
+{
+    auto parsed = ParseAdminRequest(R"({"context":{"operatorAccountId":7,"requestId":"r"},"listOnlinePlayers":{}})");
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    CHECK(std::get<AdminRequest>(parsed).Op == Operation::ListOnlinePlayers);
+
+    auto protoNamed = ParseAdminRequest(R"({"context":{"operatorAccountId":7,"requestId":"r"},"list_online_players":{}})");
+    REQUIRE(std::holds_alternative<AdminRequest>(protoNamed));
+    CHECK(std::get<AdminRequest>(protoNamed).Op == Operation::ListOnlinePlayers);
+}
+
+namespace
+{
+std::string GetCharacterJson(std::string const& body)
+{
+    return R"({"context":{"operatorAccountId":7,"requestId":"r"},"getCharacter":)" + body + "}";
+}
+}
+
+TEST_CASE("A GetCharacter request names the character by its guid, as a number or a quoted uint64", "[admin]")
+{
+    auto parsed = ParseAdminRequest(GetCharacterJson(R"({"guid":"18446744073709551615"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    CHECK(std::get<AdminRequest>(parsed).Op == Operation::GetCharacter);
+    CHECK(std::get<AdminRequest>(parsed).GetCharacter.Guid == 18446744073709551615ull);
+
+    auto numeric = ParseAdminRequest(R"({"context":{"operatorAccountId":7,"requestId":"r"},"get_character":{"guid":42}})");
+    REQUIRE(std::holds_alternative<AdminRequest>(numeric));
+    CHECK(std::get<AdminRequest>(numeric).GetCharacter.Guid == 42);
+}
+
+TEST_CASE("A GetCharacter request without a positive guid is an invalid request", "[admin]")
+{
+    CHECK(RejectionOf(GetCharacterJson("{}")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetCharacterJson(R"({"guid":0})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetCharacterJson(R"({"guid":-1})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetCharacterJson(R"({"guid":"Thrall"})")).Code == RejectionCode::InvalidRequest);
+}
+
+namespace
+{
+std::string GetItemTooltipsJson(std::string const& body)
+{
+    return R"({"context":{"operatorAccountId":7,"requestId":"r"},"getItemTooltips":)" + body + "}";
+}
+
+std::string ItemIdList(uint32 count)
+{
+    std::string ids;
+    for (uint32 id = 1; id <= count; ++id)
+        ids += (ids.empty() ? "" : ",") + std::to_string(id);
+    return R"({"itemIds":[)" + ids + "]}";
+}
+}
+
+TEST_CASE("A GetItemTooltips request lists the item ids once each, in the order first asked", "[admin]")
+{
+    auto parsed = ParseAdminRequest(GetItemTooltipsJson(R"({"itemIds":[19019,"2589",19019,6948,2589]})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::GetItemTooltips);
+    CHECK(request.GetItemTooltips.ItemIds == std::vector<uint32>{ 19019, 2589, 6948 });
+
+    auto protoNamed = ParseAdminRequest(R"({"context":{"operatorAccountId":7,"requestId":"r"},"get_item_tooltips":{"item_ids":[25]}})");
+    REQUIRE(std::holds_alternative<AdminRequest>(protoNamed));
+    CHECK(std::get<AdminRequest>(protoNamed).GetItemTooltips.ItemIds == std::vector<uint32>{ 25 });
+}
+
+TEST_CASE("A GetItemTooltips request asks for 1 to 256 item ids", "[admin]")
+{
+    CHECK(RejectionOf(GetItemTooltipsJson("{}")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetItemTooltipsJson(R"({"itemIds":[]})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetItemTooltipsJson(ItemIdList(257))).Code == RejectionCode::InvalidRequest);
+
+    auto atLimit = ParseAdminRequest(GetItemTooltipsJson(ItemIdList(256)));
+    REQUIRE(std::holds_alternative<AdminRequest>(atLimit));
+    CHECK(std::get<AdminRequest>(atLimit).GetItemTooltips.ItemIds.size() == 256);
+}
+
+TEST_CASE("Item ids are unsigned 32-bit numbers in a list", "[admin]")
+{
+    CHECK(RejectionOf(GetItemTooltipsJson(R"({"itemIds":19019})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetItemTooltipsJson(R"({"itemIds":[-1]})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetItemTooltipsJson(R"({"itemIds":[4294967296]})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetItemTooltipsJson(R"({"itemIds":["Thunderfury"]})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GetItemTooltipsJson(R"({"itemIds":[1.5]})")).Code == RejectionCode::InvalidRequest);
+}
+
 TEST_CASE("The operator must be a real account", "[admin]")
 {
     CHECK(RejectionOf(R"({"context":{"requestId":"r"},"serverStatus":{}})").Code == RejectionCode::InvalidRequest);
@@ -198,6 +286,29 @@ TEST_CASE("Scheduling and cancelling a shutdown need the server control permissi
     }
 }
 
+TEST_CASE("Listing players, reading a character and item tooltips need the character view permission", "[admin]")
+{
+    std::set<uint32> charViewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CHAR_VIEW };
+    std::set<uint32> serverOperator = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW,
+        rbac::RBAC_PERM_ADMIN_SERVER_CONTROL, rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE };
+
+    for (Operation op : { Operation::ListOnlinePlayers, Operation::GetCharacter, Operation::GetItemTooltips })
+    {
+        CHECK_FALSE(CheckPermission(op, charViewer).has_value());
+        Optional<Rejection> denied = CheckPermission(op, serverOperator);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1106);
+    }
+}
+
+TEST_CASE("The new operations are named as in the request", "[admin]")
+{
+    CHECK(OperationName(Operation::ListOnlinePlayers) == "listOnlinePlayers");
+    CHECK(OperationName(Operation::GetCharacter) == "getCharacter");
+    CHECK(OperationName(Operation::GetItemTooltips) == "getItemTooltips");
+}
+
 TEST_CASE("A scheduled shutdown answers how long is left and whether it restarts", "[admin]")
 {
     std::string json = ToJson(AdminResponse{ .RequestId = "req-5", .Result = ScheduleShutdownResponse{ .ShutdownInSeconds = 300, .Restart = true } });
@@ -210,6 +321,98 @@ TEST_CASE("A cancelled shutdown answers whether one was scheduled and how long i
     std::string json = ToJson(AdminResponse{ .RequestId = "req-6", .Result = CancelShutdownResponse{ .WasScheduled = true, .SecondsLeft = 42 } });
 
     CHECK(json == R"({"requestId":"req-6","cancelShutdown":{"wasScheduled":true,"secondsLeft":42}})");
+}
+
+namespace
+{
+OnlinePlayer Thrall()
+{
+    OnlinePlayer player;
+    player.Guid = 18446744073709551615ull;
+    player.Name = "Thrall";
+    player.AccountId = 7;
+    player.Level = 60;
+    player.Race = 2;
+    player.ClassId = 7;
+    player.Gender = 0;
+    player.MapId = 1;
+    player.MapName = "Kalimdor";
+    player.ZoneId = 1637;
+    player.ZoneName = "Orgrimmar";
+    player.AreaId = 5170;
+    player.AreaName = "Grommash Hold";
+    player.InstanceId = 0;
+    player.PositionX = 1920.5f;
+    player.PositionY = -4139.25f;
+    player.PositionZ = 40.625f;
+    player.Orientation = 1.5f;
+    player.GuildGuid = 12;
+    player.GuildName = "Horde";
+    player.GroupLeaderGuid = 42;
+    player.GroupSize = 5;
+    player.Money = 12345678901ull;
+    player.TotalPlayedSeconds = 864000;
+    player.LevelPlayedSeconds = 3600;
+    player.LatencyMs = 48;
+    return player;
+}
+
+constexpr char const* ThrallJson = R"({"guid":"18446744073709551615","name":"Thrall","accountId":7,"level":60,"race":2,"classId":7,"gender":0,)"
+    R"("mapId":1,"mapName":"Kalimdor","zoneId":1637,"zoneName":"Orgrimmar","areaId":5170,"areaName":"Grommash Hold","instanceId":0,)"
+    R"("positionX":1920.5,"positionY":-4139.25,"positionZ":40.625,"orientation":1.5,"guildGuid":"12","guildName":"Horde",)"
+    R"("groupLeaderGuid":"42","groupSize":5,"money":"12345678901","totalPlayedSeconds":864000,"levelPlayedSeconds":3600,"latencyMs":48})";
+}
+
+TEST_CASE("The online players answer lists every player with position, guild, group, money and played time", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "req-8", .Result = ListOnlinePlayersResponse{ .Players = { Thrall() } } });
+
+    CHECK(json == std::string(R"({"requestId":"req-8","listOnlinePlayers":{"players":[)") + ThrallJson + "]}}");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = ListOnlinePlayersResponse{} }) == R"({"requestId":"r","listOnlinePlayers":{"players":[]}})");
+}
+
+TEST_CASE("A character answer carries the player only while the character is online", "[admin]")
+{
+    std::string online = ToJson(AdminResponse{ .RequestId = "req-9", .Result = GetCharacterResponse{ .Player = Thrall() } });
+    CHECK(online == std::string(R"({"requestId":"req-9","getCharacter":{"online":true,"player":)") + ThrallJson + "}}");
+
+    std::string offline = ToJson(AdminResponse{ .RequestId = "req-9", .Result = GetCharacterResponse{} });
+    CHECK(offline == R"({"requestId":"req-9","getCharacter":{"online":false}})");
+}
+
+TEST_CASE("An item tooltips answer lists the known items with stats and spells and names the unknown ids", "[admin]")
+{
+    ItemTooltip thunderfury;
+    thunderfury.ItemId = 19019;
+    thunderfury.Name = "Thunderfury, Blessed Blade of the Windseeker";
+    thunderfury.Quality = 5;
+    thunderfury.ItemLevel = 80;
+    thunderfury.RequiredLevel = 60;
+    thunderfury.ItemClass = 2;
+    thunderfury.ItemSubclass = 7;
+    thunderfury.InventoryType = 13;
+    thunderfury.Bonding = 1;
+    thunderfury.Armor = 0;
+    thunderfury.DamageMin = 44.0f;
+    thunderfury.DamageMax = 115.0f;
+    thunderfury.DelayMs = 1900;
+    thunderfury.Stats = { { .Type = 3, .Value = 5 }, { .Type = 7, .Value = 8 } };
+    thunderfury.Spells = { { .SpellId = 21992, .Trigger = 2, .Description = "" } };
+    thunderfury.MaxDurability = 125;
+    thunderfury.ContainerSlots = 0;
+    thunderfury.MaxStack = 1;
+    thunderfury.SellPrice = 255355;
+    thunderfury.AllowableClass = -1;
+    thunderfury.Description = "";
+    thunderfury.IconFileDataId = 135349;
+
+    std::string json = ToJson(AdminResponse{ .RequestId = "req-10", .Result = GetItemTooltipsResponse{ .Items = { thunderfury }, .UnknownItemIds = { 999999, 4 } } });
+
+    CHECK(json == R"({"requestId":"req-10","getItemTooltips":{"items":[{"itemId":19019,"name":"Thunderfury, Blessed Blade of the Windseeker",)"
+        R"("quality":5,"itemLevel":80,"requiredLevel":60,"itemClass":2,"itemSubclass":7,"inventoryType":13,"bonding":1,"armor":0,)"
+        R"("damageMin":44.0,"damageMax":115.0,"delayMs":1900,"stats":[{"type":3,"value":5},{"type":7,"value":8}],)"
+        R"("spells":[{"spellId":21992,"trigger":2,"description":""}],"maxDurability":125,"containerSlots":0,"maxStack":1,)"
+        R"("sellPrice":"255355","allowableClass":-1,"description":"","iconFileDataId":135349}],"unknownItemIds":[999999,4]}})");
 }
 
 TEST_CASE("A server status answer is written with the proto3 JSON field names", "[admin]")
@@ -246,11 +449,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.2, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.3, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":2},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":3},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -294,6 +497,9 @@ TEST_CASE("The HTTP status follows the outcome", "[admin]")
     CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = ServerStatusResponse{} }) == 200);
     CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = ScheduleShutdownResponse{} }) == 200);
     CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = CancelShutdownResponse{} }) == 200);
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = ListOnlinePlayersResponse{} }) == 200);
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = GetCharacterResponse{} }) == 200);
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = GetItemTooltipsResponse{} }) == 200);
     CHECK(HttpStatusFor(rejected(RejectionCode::InvalidRequest)) == 400);
     CHECK(HttpStatusFor(rejected(RejectionCode::UnknownOperation)) == 400);
     CHECK(HttpStatusFor(rejected(RejectionCode::PermissionDenied)) == 403);
@@ -384,6 +590,22 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
 
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = CancelShutdownResponse{} }).c_str());
     CHECK(JsonKeys(document["cancelShutdown"]) == ProtoJsonNames(ProtoBlock(proto, "message", "CancelShutdownResponse")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = ListOnlinePlayersResponse{ .Players = { OnlinePlayer{} } } }).c_str());
+    CHECK(JsonKeys(document["listOnlinePlayers"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ListOnlinePlayersResponse")));
+    CHECK(JsonKeys(document["listOnlinePlayers"]["players"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "OnlinePlayer")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetCharacterResponse{ .Player = OnlinePlayer{} } }).c_str());
+    CHECK(JsonKeys(document["getCharacter"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetCharacterResponse")));
+
+    ItemTooltip tooltip;
+    tooltip.Stats = { ItemStat{} };
+    tooltip.Spells = { ItemSpell{} };
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetItemTooltipsResponse{ .Items = { tooltip } } }).c_str());
+    CHECK(JsonKeys(document["getItemTooltips"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetItemTooltipsResponse")));
+    CHECK(JsonKeys(document["getItemTooltips"]["items"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "ItemTooltip")));
+    CHECK(JsonKeys(document["getItemTooltips"]["items"][0]["stats"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "ItemStat")));
+    CHECK(JsonKeys(document["getItemTooltips"]["items"][0]["spells"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "ItemSpell")));
 
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));

@@ -38,7 +38,10 @@ constexpr OperationField OperationFields[] =
 {
     { "serverStatus", "server_status", Operation::ServerStatus },
     { "scheduleShutdown", "schedule_shutdown", Operation::ScheduleShutdown },
-    { "cancelShutdown", "cancel_shutdown", Operation::CancelShutdown }
+    { "cancelShutdown", "cancel_shutdown", Operation::CancelShutdown },
+    { "listOnlinePlayers", "list_online_players", Operation::ListOnlinePlayers },
+    { "getCharacter", "get_character", Operation::GetCharacter },
+    { "getItemTooltips", "get_item_tooltips", Operation::GetItemTooltips }
 };
 
 OperationField const* FindOperationField(std::string_view key)
@@ -90,6 +93,127 @@ void WriteBody(JsonWriter& writer, CancelShutdownResponse const& cancelled)
     writer.StartObject();
     writer.Key("wasScheduled"); writer.Bool(cancelled.WasScheduled);
     writer.Key("secondsLeft"); writer.Uint(cancelled.SecondsLeft);
+    writer.EndObject();
+}
+
+void WriteOnlinePlayer(JsonWriter& writer, OnlinePlayer const& player)
+{
+    writer.StartObject();
+    writer.Key("guid"); WriteUInt64(writer, player.Guid);
+    writer.Key("name"); WriteString(writer, player.Name);
+    writer.Key("accountId"); writer.Uint(player.AccountId);
+    writer.Key("level"); writer.Uint(player.Level);
+    writer.Key("race"); writer.Uint(player.Race);
+    writer.Key("classId"); writer.Uint(player.ClassId);
+    writer.Key("gender"); writer.Uint(player.Gender);
+    writer.Key("mapId"); writer.Uint(player.MapId);
+    writer.Key("mapName"); WriteString(writer, player.MapName);
+    writer.Key("zoneId"); writer.Uint(player.ZoneId);
+    writer.Key("zoneName"); WriteString(writer, player.ZoneName);
+    writer.Key("areaId"); writer.Uint(player.AreaId);
+    writer.Key("areaName"); WriteString(writer, player.AreaName);
+    writer.Key("instanceId"); writer.Uint(player.InstanceId);
+    writer.Key("positionX"); writer.Double(player.PositionX);
+    writer.Key("positionY"); writer.Double(player.PositionY);
+    writer.Key("positionZ"); writer.Double(player.PositionZ);
+    writer.Key("orientation"); writer.Double(player.Orientation);
+    writer.Key("guildGuid"); WriteUInt64(writer, player.GuildGuid);
+    writer.Key("guildName"); WriteString(writer, player.GuildName);
+    writer.Key("groupLeaderGuid"); WriteUInt64(writer, player.GroupLeaderGuid);
+    writer.Key("groupSize"); writer.Uint(player.GroupSize);
+    writer.Key("money"); WriteUInt64(writer, player.Money);
+    writer.Key("totalPlayedSeconds"); writer.Uint(player.TotalPlayedSeconds);
+    writer.Key("levelPlayedSeconds"); writer.Uint(player.LevelPlayedSeconds);
+    writer.Key("latencyMs"); writer.Uint(player.LatencyMs);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, ListOnlinePlayersResponse const& online)
+{
+    writer.Key("listOnlinePlayers");
+    writer.StartObject();
+    writer.Key("players");
+    writer.StartArray();
+    for (OnlinePlayer const& player : online.Players)
+        WriteOnlinePlayer(writer, player);
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetCharacterResponse const& character)
+{
+    writer.Key("getCharacter");
+    writer.StartObject();
+    writer.Key("online"); writer.Bool(character.Player.has_value());
+    if (character.Player)
+    {
+        writer.Key("player");
+        WriteOnlinePlayer(writer, *character.Player);
+    }
+    writer.EndObject();
+}
+
+void WriteItemTooltip(JsonWriter& writer, ItemTooltip const& item)
+{
+    writer.StartObject();
+    writer.Key("itemId"); writer.Uint(item.ItemId);
+    writer.Key("name"); WriteString(writer, item.Name);
+    writer.Key("quality"); writer.Uint(item.Quality);
+    writer.Key("itemLevel"); writer.Uint(item.ItemLevel);
+    writer.Key("requiredLevel"); writer.Uint(item.RequiredLevel);
+    writer.Key("itemClass"); writer.Uint(item.ItemClass);
+    writer.Key("itemSubclass"); writer.Uint(item.ItemSubclass);
+    writer.Key("inventoryType"); writer.Uint(item.InventoryType);
+    writer.Key("bonding"); writer.Uint(item.Bonding);
+    writer.Key("armor"); writer.Uint(item.Armor);
+    writer.Key("damageMin"); writer.Double(item.DamageMin);
+    writer.Key("damageMax"); writer.Double(item.DamageMax);
+    writer.Key("delayMs"); writer.Uint(item.DelayMs);
+    writer.Key("stats");
+    writer.StartArray();
+    for (ItemStat const& stat : item.Stats)
+    {
+        writer.StartObject();
+        writer.Key("type"); writer.Int(stat.Type);
+        writer.Key("value"); writer.Int(stat.Value);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.Key("spells");
+    writer.StartArray();
+    for (ItemSpell const& spell : item.Spells)
+    {
+        writer.StartObject();
+        writer.Key("spellId"); writer.Uint(spell.SpellId);
+        writer.Key("trigger"); writer.Uint(spell.Trigger);
+        writer.Key("description"); WriteString(writer, spell.Description);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.Key("maxDurability"); writer.Uint(item.MaxDurability);
+    writer.Key("containerSlots"); writer.Uint(item.ContainerSlots);
+    writer.Key("maxStack"); writer.Uint(item.MaxStack);
+    writer.Key("sellPrice"); WriteUInt64(writer, item.SellPrice);
+    writer.Key("allowableClass"); writer.Int(item.AllowableClass);
+    writer.Key("description"); WriteString(writer, item.Description);
+    writer.Key("iconFileDataId"); writer.Uint(item.IconFileDataId);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetItemTooltipsResponse const& tooltips)
+{
+    writer.Key("getItemTooltips");
+    writer.StartObject();
+    writer.Key("items");
+    writer.StartArray();
+    for (ItemTooltip const& item : tooltips.Items)
+        WriteItemTooltip(writer, item);
+    writer.EndArray();
+    writer.Key("unknownItemIds");
+    writer.StartArray();
+    for (uint32 itemId : tooltips.UnknownItemIds)
+        writer.Uint(itemId);
+    writer.EndArray();
     writer.EndObject();
 }
 
@@ -219,6 +343,54 @@ Optional<std::string> ReadScheduleShutdown(rapidjson::Value const& body, Schedul
 
     return {};
 }
+
+Optional<std::string> ReadGetCharacter(rapidjson::Value const& body, GetCharacterRequest& request)
+{
+    Optional<uint64> guid = ReadUInt64(FindField(body, "guid", "guid"));
+    if (!guid || !*guid)
+        return "getCharacter.guid must be a positive character guid";
+
+    request.Guid = *guid;
+    return {};
+}
+
+Optional<std::string> ReadGetItemTooltips(rapidjson::Value const& body, GetItemTooltipsRequest& request)
+{
+    std::string const limits = "getItemTooltips.itemIds must list 1 to " + std::to_string(MaxItemTooltipIds) + " item ids";
+    rapidjson::Value const* itemIds = FindField(body, "itemIds", "item_ids");
+    if (!itemIds || !itemIds->IsArray())
+        return limits;
+
+    if (itemIds->Empty() || itemIds->Size() > MaxItemTooltipIds)
+        return limits;
+
+    for (rapidjson::Value const& value : itemIds->GetArray())
+    {
+        Optional<uint32> itemId = ReadUInt32(&value);
+        if (!itemId)
+            return "getItemTooltips.itemIds must hold unsigned 32-bit item ids";
+
+        if (std::ranges::find(request.ItemIds, *itemId) == request.ItemIds.end())
+            request.ItemIds.push_back(*itemId);
+    }
+
+    return {};
+}
+
+Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
+{
+    switch (request.Op)
+    {
+        case Operation::ScheduleShutdown:
+            return ReadScheduleShutdown(body, request.ScheduleShutdown);
+        case Operation::GetCharacter:
+            return ReadGetCharacter(body, request.GetCharacter);
+        case Operation::GetItemTooltips:
+            return ReadGetItemTooltips(body, request.GetItemTooltips);
+        default:
+            return {};
+    }
+}
 }
 
 std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view json)
@@ -232,9 +404,8 @@ std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view jso
     AdminRequest request;
     request.Context = std::move(envelope.Context);
     request.Op = FindOperationField(envelope.OperationKey)->Op;
-    if (request.Op == Operation::ScheduleShutdown)
-        if (Optional<std::string> invalid = ReadScheduleShutdown(*envelope.Body, request.ScheduleShutdown))
-            return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
+    if (Optional<std::string> invalid = ReadOperationBody(*envelope.Body, request))
+        return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
 
     return request;
 }
@@ -257,6 +428,10 @@ uint32 RequiredPermission(Operation op)
         case Operation::ScheduleShutdown:
         case Operation::CancelShutdown:
             return rbac::RBAC_PERM_ADMIN_SERVER_CONTROL;
+        case Operation::ListOnlinePlayers:
+        case Operation::GetCharacter:
+        case Operation::GetItemTooltips:
+            return rbac::RBAC_PERM_ADMIN_CHAR_VIEW;
     }
 
     return 0;
