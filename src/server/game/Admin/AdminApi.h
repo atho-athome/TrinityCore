@@ -31,8 +31,9 @@ namespace Trinity::Admin
 {
 constexpr uint32 MaxShutdownDelaySeconds = 86400;
 constexpr std::size_t MaxShutdownReasonLength = 255;
+constexpr std::size_t MaxItemTooltipIds = 256;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 2 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 3 };
 
 struct HandshakeResponse
 {
@@ -45,7 +46,10 @@ enum class Operation : uint8
 {
     ServerStatus,
     ScheduleShutdown,
-    CancelShutdown
+    CancelShutdown,
+    ListOnlinePlayers,
+    GetCharacter,
+    GetItemTooltips
 };
 
 struct ScheduleShutdownRequest
@@ -55,11 +59,23 @@ struct ScheduleShutdownRequest
     std::string Reason;
 };
 
+struct GetCharacterRequest
+{
+    uint64 Guid = 0;
+};
+
+struct GetItemTooltipsRequest
+{
+    std::vector<uint32> ItemIds;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
     Operation Op = Operation::ServerStatus;
     ScheduleShutdownRequest ScheduleShutdown;
+    GetCharacterRequest GetCharacter;
+    GetItemTooltipsRequest GetItemTooltips;
 };
 
 struct ServerStatusResponse
@@ -93,10 +109,96 @@ struct CancelShutdownResponse
     uint32 SecondsLeft = 0;
 };
 
+struct OnlinePlayer
+{
+    uint64 Guid = 0;
+    std::string Name;
+    uint32 AccountId = 0;
+    uint32 Level = 0;
+    uint32 Race = 0;
+    uint32 ClassId = 0;
+    uint32 Gender = 0;
+    uint32 MapId = 0;
+    std::string MapName;
+    uint32 ZoneId = 0;
+    std::string ZoneName;
+    uint32 AreaId = 0;
+    std::string AreaName;
+    uint32 InstanceId = 0;
+    float PositionX = 0.0f;
+    float PositionY = 0.0f;
+    float PositionZ = 0.0f;
+    float Orientation = 0.0f;
+    uint64 GuildGuid = 0;
+    std::string GuildName;
+    uint64 GroupLeaderGuid = 0;
+    uint32 GroupSize = 0;
+    uint64 Money = 0;
+    uint32 TotalPlayedSeconds = 0;
+    uint32 LevelPlayedSeconds = 0;
+    uint32 LatencyMs = 0;
+};
+
+struct ListOnlinePlayersResponse
+{
+    std::vector<OnlinePlayer> Players;
+};
+
+struct GetCharacterResponse
+{
+    Optional<OnlinePlayer> Player;
+};
+
+struct ItemStat
+{
+    int32 Type = 0;
+    int32 Value = 0;
+};
+
+struct ItemSpell
+{
+    uint32 SpellId = 0;
+    uint32 Trigger = 0;
+    std::string Description;
+};
+
+struct ItemTooltip
+{
+    uint32 ItemId = 0;
+    std::string Name;
+    uint32 Quality = 0;
+    uint32 ItemLevel = 0;
+    uint32 RequiredLevel = 0;
+    uint32 ItemClass = 0;
+    uint32 ItemSubclass = 0;
+    uint32 InventoryType = 0;
+    uint32 Bonding = 0;
+    uint32 Armor = 0;
+    float DamageMin = 0.0f;
+    float DamageMax = 0.0f;
+    uint32 DelayMs = 0;
+    std::vector<ItemStat> Stats;
+    std::vector<ItemSpell> Spells;
+    uint32 MaxDurability = 0;
+    uint32 ContainerSlots = 0;
+    uint32 MaxStack = 0;
+    uint64 SellPrice = 0;
+    int32 AllowableClass = 0;
+    std::string Description;
+    uint32 IconFileDataId = 0;
+};
+
+struct GetItemTooltipsResponse
+{
+    std::vector<ItemTooltip> Items;
+    std::vector<uint32> UnknownItemIds;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
-    std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse> Result;
+    std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
+        GetCharacterResponse, GetItemTooltipsResponse> Result;
 };
 
 struct PlayerLoginEvent
