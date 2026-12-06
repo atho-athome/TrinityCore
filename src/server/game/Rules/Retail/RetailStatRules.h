@@ -51,6 +51,7 @@ namespace Trinity::Rules
         float HealthRegenPerTick(Player const& player, bool inCombat) const override;
         void ManaRegen(Player const& player, float& regen, float& regenInterrupted) const override;
         bool ManaRegenPctScalesFlatRegen(Player const& player) const override;
+        bool ItemManaRegenStatCounts() const override;
         Optional<bool> IsManaRegenInterrupted(Player const& player) const override;
         bool RegeneratesComboPoints(Player const& player) const override;
         bool ResurrectSetsFixedPowers() const override;

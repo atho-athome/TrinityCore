@@ -21,12 +21,14 @@
 #include "Creature.h"
 #include "CreatureData.h"
 #include "Item.h"
+#include "Map.h"
 #include "ItemTemplate.h"
 #include "Player.h"
 #include "Random.h"
 #include "Spell.h"
 #include "SpellAuraEffects.h"
 #include "SpellInfo.h"
+#include "TemporarySummon.h"
 #include "Unit.h"
 #include "World.h"
 #include <algorithm>
@@ -198,6 +200,13 @@ float ForeverCombatRules::GetMeleeMissChance(Unit const& attacker, Unit const& v
     float hitChance = resistMissChance - 100.0f;
     hitChance += attType == RANGED_ATTACK ? attacker.m_modRangedHitChance : attacker.m_modMeleeHitChance;
 
+    // WoW Forever's Summon Hawk has its hunter's tamed pet's hit (wowsims/forever, MIT, docs/evidence EV-0074): the higher of the hunter's
+    // melee and ranged hit, as the tamed pet's owner scaling aura gives it; the hunter's expertise does not reach it
+    if (attacker.GetTypeId() == TYPEID_UNIT && attacker.GetEntry() == PET_HUNTER_HAWK && attacker.IsGuardian())
+        if (Unit const* owner = attacker.GetOwner())
+            if (Player const* hunter = owner->ToPlayer())
+                hitChance += std::max(hunter->m_modMeleeHitChance, hunter->m_modRangedHitChance) + hunter->GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE);
+
     // miss chance from auras after calculating skill based miss
     hitChance += attacker.GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE);
 
@@ -335,5 +344,42 @@ void ForeverCombatRules::OnDamageTakenRage(Unit& victim, uint32 damageTaken) con
 {
     // Classic 1.60 (vanilla): rage from damage taken
     RewardClassicRage(victim, float(damageTaken), false);
+}
+
+// Classic 1.60 (Blizzard, hotfix of 1 December 2026): "Damage done by all outdoor world enemies increased by 20%" and "Damage done by
+// enemies in high-level (50+) dungeons increased by 10%", with the 15 health per point of stamina. Only what a creature of the world does
+// to players and what they control, so fights between NPCs stay as they were. Raids and battlegrounds are unchanged.
+float ForeverCombatRules::EnemyDamageMod(Unit const& attacker, Unit const& victim) const
+{
+    if (attacker.GetTypeId() != TYPEID_UNIT || attacker.GetCharmerOrOwnerPlayerOrPlayerItself()
+        || !victim.GetCharmerOrOwnerPlayerOrPlayerItself())
+        return 1.0f;
+
+    Map const* map = attacker.FindMap();
+    if (!map)
+        return 1.0f;
+
+    uint32 pct = 0;
+    if (map->IsWorldMap())
+        pct = sWorld->getIntConfig(CONFIG_CLASSIC_ENEMY_DAMAGE_OUTDOOR_PCT);
+    else
+    {
+        switch (map->GetId())
+        {
+            case 229:   // Blackrock Spire
+            case 230:   // Blackrock Depths
+            case 289:   // Scholomance
+            case 329:   // Stratholme
+            case 429:   // Dire Maul
+            case 2974:  // Blackmaw Hold
+            case 3001:  // Shaper's Terrace
+                pct = sWorld->getIntConfig(CONFIG_CLASSIC_ENEMY_DAMAGE_HIGH_DUNGEON_PCT);
+                break;
+            default:
+                break;
+        }
+    }
+
+    return 1.0f + float(pct) / 100.0f;
 }
 }

@@ -102,6 +102,9 @@ namespace Trinity::Rules
         bool RecentInstanceIgnoresResetSchedule() const override;
         bool EncounterBlocksDungeonEntry() const override;
         bool MountIndoorsRules() const override;
+        bool WadingIsNotSwimming() const override;
+        bool KillAnyCreatureCompletesCriteria() const override;
+        bool ExplorationXpAuraScalesXp() const override;
         bool UnownedTrapUsesFullRadius() const override;
         bool ChestsOpenSeveralTimes() const override;
         bool TrapPlayerCastBySelf() const override;

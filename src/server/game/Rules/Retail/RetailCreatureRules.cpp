@@ -117,4 +117,29 @@ namespace Trinity::Rules
     {
         return false;
     }
+
+    bool RetailCreatureRules::PetsShareOwnerGear() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::SpawnDefensiveFlagSetsDefensive() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::ResumesMovementOnInteractionClose() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::PetsLoadWithFullFocus() const
+    {
+        return false;
+    }
+
+    bool RetailCreatureRules::PetFormationFollow() const
+    {
+        return false;
+    }
 }

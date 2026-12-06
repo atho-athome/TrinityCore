@@ -678,4 +678,20 @@ namespace Trinity::Rules
     {
         return true;
     }
+
+    // Classic 1.60: water up to the knees is not water for a mount; only swim depth counts (Unit::IsSwimmingOrSubmerged)
+    bool ForeverProgressionRules::WadingIsNotSwimming() const
+    {
+        return true;
+    }
+
+    bool ForeverProgressionRules::KillAnyCreatureCompletesCriteria() const
+    {
+        return true;
+    }
+
+    bool ForeverProgressionRules::ExplorationXpAuraScalesXp() const
+    {
+        return true;
+    }
 }

@@ -19,11 +19,14 @@
 #include "ClassicOpcodes.h"
 #include "Containers.h"
 #include "Creature.h"
+#include "CreatureRules.h"
 #include "DB2Stores.h"
 #include "Log.h"
+#include "MotionMaster.h"
 #include "NPCPackets.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Ruleset.h"
 #include "Player.h"
 #include "QuestDef.h"
 #include "QuestPackets.h"
@@ -32,6 +35,11 @@
 #include "Util.h"
 #include "World.h"
 #include "WorldSession.h"
+
+namespace
+{
+    constexpr uint32 INTERACTION_MOVEMENT_RESUME_DELAY = 500;
+}
 
 GossipMenu::GossipMenu()
 {
@@ -292,10 +300,44 @@ void PlayerMenu::SendGossipMenu(uint32 titleTextId, ObjectGuid objectGUID)
 
 void PlayerMenu::SendCloseGossip()
 {
+    ResumeInteractionMovement(_interactionData.SourceGuid);
     _interactionData.Reset();
 
     WorldPackets::NPC::GossipComplete packet;
     _session->SendPacket(packet.Write());
+}
+
+void PlayerMenu::ResumeInteractionMovement(ObjectGuid sourceGuid)
+{
+    if (!sRuleset.Creatures().ResumesMovementOnInteractionClose())
+        return;
+
+    if (!_session || !sourceGuid.IsCreature())
+        return;
+
+    Player* player = _session->GetPlayer();
+    if (!player)
+        return;
+
+    Creature* creature = ObjectAccessor::GetCreature(*player, sourceGuid);
+    if (!creature)
+        return;
+
+    // Only waypoint/random generators implement the pause/resume timer used by the interaction
+    // hello handlers. Leave chase/follow/pet movement alone.
+    MotionMaster* motionMaster = creature->GetMotionMaster();
+    if (!motionMaster)
+        return;
+
+    MovementGeneratorType movementType = motionMaster->GetCurrentMovementGeneratorType();
+    if (movementType != WAYPOINT_MOTION_TYPE && movementType != RANDOM_MOTION_TYPE)
+        return;
+
+    // The hello handlers pause movement with InteractionPauseTimer (3 minutes by default). Re-arm
+    // that pause for half a second when the UI closes, then let the generator relaunch the path.
+    // ResumeMovement also clears an indefinite pause; StopMoving keeps the NPC still during the wait.
+    creature->ResumeMovement(INTERACTION_MOVEMENT_RESUME_DELAY);
+    creature->StopMoving();
 }
 
 void PlayerMenu::SendPointOfInterest(uint32 id) const

@@ -56,7 +56,7 @@ void WorldSession::SendPartyResult(PartyOperation operation, std::string_view me
 
     packet.Name = member;
     if (ClassicOpcodes::IsClassicClient())      // the surname is Classic only
-        if (ObjectGuid memberGuid = sCharacterCache->GetCharacterGuidByName(member); !memberGuid.IsEmpty())
+        if (ObjectGuid memberGuid = sCharacterCache->GetCharacterGuidByName(std::string(member)); !memberGuid.IsEmpty())
             packet.Surname = sCharacterCache->GetCharacterSurnameByGuid(memberGuid);
     packet.Command = uint8(operation);
     packet.Result = uint8(res);
@@ -259,11 +259,14 @@ void WorldSession::HandlePartyInviteResponseOpcode(WorldPackets::Party::PartyInv
             group->RemoveInvite(leader);
             group->Create(leader);
             sGroupMgr->AddGroup(group);
+            sScriptMgr->OnGroupCreate(group, group->GetLeaderGUID());
         }
 
         // Everything is fine, do it, PLAYER'S GROUP IS SET IN ADDMEMBER!!!
         if (!group->AddMember(GetPlayer()))
             return;
+
+        sScriptMgr->OnGroupMemberAccepted(group, GetPlayer());
 
         group->BroadcastGroupUpdate();
     }

@@ -32,6 +32,7 @@
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
+#include "ScriptMgr.h"
 #include <G3D/g3dmath.h>
 
 Battlefield::Battlefield(Map* map)
@@ -527,6 +528,7 @@ bool Battlefield::AddOrSetPlayerToCorrectBfGroup(Player* player)
         group->SetBattlefieldGroup(this);
         group->Create(player);
         sGroupMgr->AddGroup(group);
+        sScriptMgr->OnGroupCreate(group, group->GetLeaderGUID());
         m_Groups[player->GetTeamId()].insert(group->GetGUID());
     }
     else if (group->IsMember(player->GetGUID()))

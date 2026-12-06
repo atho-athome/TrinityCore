@@ -36,6 +36,7 @@
 #include "ProgressionRules.h"
 #include "RealmList.h"
 #include "Ruleset.h"
+#include "ScriptMgr.h"
 #include "World.h"
 
 bool WorldSession::CanOpenMailBox(ObjectGuid guid)
@@ -369,6 +370,9 @@ void WorldSession::HandleSendMail(WorldPackets::Mail::SendMail& sendMail)
 
         player->SaveInventoryAndGoldToDB(trans);
         CharacterDatabase.CommitTransaction(trans);
+
+        sScriptMgr->OnPlayerMailSent(player, receiverGuid, mailInfo.Mailbox, mailInfo.Subject, mailInfo.Body,
+            uint64(mailInfo.SendMoney), uint64(mailInfo.Cod), !mailInfo.Attachments.empty());
     };
 
     if (Player* receiver = ObjectAccessor::FindConnectedPlayer(receiverGuid))

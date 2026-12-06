@@ -54,6 +54,8 @@ namespace Trinity::Rules
         virtual float AdjustCritChanceAgainst(Unit const& attacker, Unit const& victim, WeaponAttackType attType, float chance) const = 0;
         /// melee / ranged miss chance of an attack or a melee spell (SPELL_ATTR7_NO_ATTACK_MISS is handled by the caller)
         virtual float GetMeleeMissChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType, SpellInfo const* spellInfo) const = 0;
+        /// multiplier on the damage (melee and spells) an attacker does to a victim, on top of every other done modifier
+        virtual float EnemyDamageMod(Unit const& attacker, Unit const& victim) const = 0;
 
         // Attack table (Unit::RollMeleeOutcomeAgainst). Chances are in hundredths of a percent, 0 or less = cannot happen.
 

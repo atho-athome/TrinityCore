@@ -117,4 +117,21 @@ namespace Trinity::Rules
     {
         return 0.0f;
     }
+
+    // WoW Forever: a player's priest heal rank keeps (32 + its MaxLevel - the caster's level) / 20 of its +healing factor,
+    // at least a tenth and at most all of it; the rank's base amount stays its own. At level 60 every rank with a MaxLevel of 48 or more
+    // keeps it all. Live logs: 727 points over 28 priest heal ranks, 11 to 30 November, Heal rank 4 at level 60 reading 0.555 against the
+    // formula's 0.55 (wowsims/forever, MIT, docs/evidence EV-0243). Direct heals and heal ticks only: a rank with no MaxLevel (Prayer of
+    // Mending) and the absorbs (Power Word: Shield) keep theirs.
+    float ForeverSpellRules::HealingCoefficientFactor(Unit const& caster, SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo) const
+    {
+        if (!caster.IsPlayer() || spellInfo->SpellFamilyName != SPELLFAMILY_PRIEST || !spellInfo->MaxLevel)
+            return 1.0f;
+
+        if (!effectInfo.IsEffect(SPELL_EFFECT_HEAL) && !effectInfo.IsAura(SPELL_AURA_PERIODIC_HEAL))
+            return 1.0f;
+
+        float const share = (32.0f + float(spellInfo->MaxLevel) - float(caster.GetLevel())) / 20.0f;
+        return std::clamp(share, 0.1f, 1.0f);
+    }
 }

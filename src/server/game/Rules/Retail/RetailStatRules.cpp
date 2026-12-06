@@ -220,6 +220,11 @@ namespace Trinity::Rules
         return false;
     }
 
+    bool RetailStatRules::ItemManaRegenStatCounts() const
+    {
+        return false;
+    }
+
     Optional<bool> RetailStatRules::IsManaRegenInterrupted(Player const& /*player*/) const
     {
         return {};

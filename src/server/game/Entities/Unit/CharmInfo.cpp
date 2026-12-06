@@ -298,6 +298,8 @@ void CharmInfo::LoadPetActionBar(const std::string& data)
                 SetActionBar(index, 0, ACT_PASSIVE);
             else if (!spellInfo->IsAutocastable())
                 SetActionBar(index, PetActionBar[index].GetAction(), ACT_PASSIVE);
+            else if (PetActionBar[index].GetType() == ACT_PASSIVE && ClassicOpcodes::IsClassicClient())
+                SetActionBar(index, PetActionBar[index].GetAction(), ACT_DISABLED); // a castable spell saved as passive could never be set to autocast again
         }
     }
 }

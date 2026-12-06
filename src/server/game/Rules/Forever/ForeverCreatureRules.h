@@ -38,6 +38,11 @@ namespace Trinity::Rules
 
         bool PetsScaleWithOwner() const override;
         float PetAttackPowerPerDps() const override;
+        bool PetsShareOwnerGear() const override;
+        bool SpawnDefensiveFlagSetsDefensive() const override;
+        bool ResumesMovementOnInteractionClose() const override;
+        bool PetsLoadWithFullFocus() const override;
+        bool PetFormationFollow() const override;
         bool PetsKeepCreatureAttackSpeed() const override;
         bool HunterPetHappinessAndLoyalty() const override;
         bool PetsCatchUpWithOwner() const override;

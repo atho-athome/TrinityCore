@@ -2187,8 +2187,8 @@ void Guild::HandleDelete(WorldSession* session)
     // Only leader can disband guild
     if (_IsLeader(session->GetPlayer()))
     {
-        Disband();
-        TC_LOG_DEBUG("guild", "{} successfully deleted", GetGUID().ToString());
+        TC_LOG_DEBUG("guild", "{} is being deleted by its leader", GetGUID().ToString());
+        Disband();      // destroys this guild
     }
 }
 
@@ -3094,7 +3094,9 @@ bool Guild::DeleteMember(CharacterDatabaseTransaction trans, ObjectGuid guid, bo
     if (!isDisbanding)
         _UpdateAccountsNumber();
 
-    if (m_members.empty())
+    // Disband deletes the members itself: disbanding again from here destroyed the guild under it, and its second RemoveGuild then read
+    // a freed id and could remove another guild
+    if (m_members.empty() && !isDisbanding)
     {
         Disband();
         return true;

@@ -260,6 +260,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                 return ChatMessageResult::LevelTooLow;
             }
 
+            if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg))
+                return ChatMessageResult::BlockedByScript;
+
             sender->Say(msg, lang);
             sScriptMgr->OnPlayerChatSent(sender, type, lang, msg);
             break;
@@ -276,6 +279,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                 return ChatMessageResult::LevelTooLow;
             }
 
+            if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg))
+                return ChatMessageResult::BlockedByScript;
+
             sender->TextEmote(msg);
             break;
         }
@@ -290,6 +296,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                 SendNotification(GetTrinityString(LANG_SAY_REQ), sWorld->getIntConfig(CONFIG_CHAT_YELL_LEVEL_REQ));
                 return ChatMessageResult::LevelTooLow;
             }
+
+            if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg))
+                return ChatMessageResult::BlockedByScript;
 
             sender->Yell(msg, lang);
             sScriptMgr->OnPlayerChatSent(sender, type, lang, msg);
@@ -368,6 +377,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                     }
                 }
             }
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, receiver))
+                return ChatMessageResult::BlockedByScript;
+
             GetPlayer()->Whisper(msg, lang, receiver);
             sScriptMgr->OnPlayerChatSent(GetPlayer(), type, lang, msg, receiver);
             break;
@@ -385,6 +397,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
 
             type = group->IsLeader(sender->GetGUID()) ? CHAT_MSG_PARTY_LEADER : CHAT_MSG_PARTY;
 
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
+
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 
             WorldPackets::Chat::Chat packet;
@@ -399,6 +414,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             {
                 if (Guild* guild = sGuildMgr->GetGuildById(GetPlayer()->GetGuildId()))
                 {
+                    if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, guild))
+                        return ChatMessageResult::BlockedByScript;
+
                     sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, guild);
 
                     guild->BroadcastToGuild(this, false, msg, lang == LANG_ADDON ? LANG_ADDON : LANG_UNIVERSAL);
@@ -413,6 +431,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             {
                 if (Guild* guild = sGuildMgr->GetGuildById(GetPlayer()->GetGuildId()))
                 {
+                    if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, guild))
+                        return ChatMessageResult::BlockedByScript;
+
                     sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, guild);
 
                     guild->BroadcastToGuild(this, true, msg, lang == LANG_ADDON ? LANG_ADDON : LANG_UNIVERSAL);
@@ -429,6 +450,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
 
             if (group->IsLeader(GetPlayer()->GetGUID()))
                 type = CHAT_MSG_RAID_LEADER;
+
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
 
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 
@@ -451,6 +475,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
             }
             else if (!sWorld->getBoolConfig(CONFIG_CHAT_PARTY_RAID_WARNINGS))
                 return ChatMessageResult::RaidWarningInPartyDisabled;
+
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
 
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 
@@ -481,6 +508,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
                     if (chatChannel->GetFlags().HasFlag(ChatChannelFlags::ReadOnly))
                         return ChatMessageResult::ChannelIsReadOnly;
 
+                if (!sScriptMgr->CanPlayerChat(sender, type, lang, msg, chn))
+                    return ChatMessageResult::BlockedByScript;
+
                 sScriptMgr->OnPlayerChat(sender, type, lang, msg, chn);
                 chn->Say(sender->GetGUID(), msg, lang);
             }
@@ -494,6 +524,9 @@ ChatMessageResult WorldSession::HandleChatMessage(ChatMsg type, Language lang, s
 
             if (group->IsLeader(GetPlayer()->GetGUID()))
                 type = CHAT_MSG_INSTANCE_CHAT_LEADER;
+
+            if (!sScriptMgr->CanPlayerChat(GetPlayer(), type, lang, msg, group))
+                return ChatMessageResult::BlockedByScript;
 
             sScriptMgr->OnPlayerChat(GetPlayer(), type, lang, msg, group);
 
@@ -581,7 +614,7 @@ void WorldSession::HandleChatAddonMessage(ChatMsg type, std::string prefix, std:
             std::find(_registeredAddonPrefixes.begin(), _registeredAddonPrefixes.end(), prefix) == _registeredAddonPrefixes.end())
         {
             TC_LOG_INFO("server.combatplates", "[combat_plates] {}: '{}' dropped: build {}, prefix registered {} ({} prefixes registered)", GetPlayerInfo(),
-                text.substr(0, 16), GetClientBuild(), advstd::ranges::contains(_registeredAddonPrefixes, prefix), _registeredAddonPrefixes.size());
+                text.substr(0, 16), GetClientBuild(), std::ranges::contains(_registeredAddonPrefixes, prefix), _registeredAddonPrefixes.size());
             return;
         }
 
@@ -829,6 +862,8 @@ void WorldSession::HandleTextEmoteOpcode(WorldPackets::Chat::CTextEmote& packet)
         return;
 
     Emote emote = static_cast<Emote>(em->EmoteID);
+
+    sScriptMgr->OnPlayerEmote(_player, uint32(emote));
 
     switch (emote)
     {

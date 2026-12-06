@@ -27,6 +27,7 @@
 #include "DB2Stores.h"
 #include "Formulas.h"
 #include "GridNotifiersImpl.h"
+#include "Group.h"
 #include "Item.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -39,6 +40,7 @@
 #include "ScriptedCreature.h"
 #include "Spell.h"
 #include "StringFormat.h"
+#include "TemporarySummon.h"
 #include "World.h"
 #include "SpellAuraEffects.h"
 #include "SpellAuras.h"
@@ -1344,11 +1346,18 @@ class classic_spell_rog_mutilate_strike : public SpellScript
 
 // 14278 - Ghostly Strike (70532): "A strike that deals $s1% ($m4% if a Dagger is equipped in your Main Hand) weapon damage". Effect 0 is the
 // weapon damage percent and effect 3 the dagger percent as a dummy, so a dagger got the lower one.
-class classic_spell_rog_ghostly_strike : public SpellScript
+// 16511 - Hemorrhage (Forever talent): "deals $s4% weapon damage ($s5% if a Dagger is equipped)" in the same way: effect 3 is the weapon
+// damage percent, effect 4 the dagger percent as a dummy nothing read, so a dagger also got the lower one (145% instead of 100% in 71139).
+class classic_spell_rog_dagger_weapon_percent : public SpellScript
 {
+public:
+    classic_spell_rog_dagger_weapon_percent(SpellEffIndex weaponEffect, SpellEffIndex daggerEffect)
+        : _weaponEffect(weaponEffect), _daggerEffect(daggerEffect) { }
+
+private:
     bool Validate(SpellInfo const* spellInfo) override
     {
-        return ValidateSpellEffect({ { spellInfo->Id, EFFECT_3 } });
+        return ValidateSpellEffect({ { spellInfo->Id, _weaponEffect }, { spellInfo->Id, _daggerEffect } });
     }
 
     void CalculateDamage(SpellEffectInfo const& /*spellEffectInfo*/, Unit* /*victim*/, int32& /*damage*/, int32& /*flatMod*/, float& pctMod) const
@@ -1361,16 +1370,19 @@ class classic_spell_rog_ghostly_strike : public SpellScript
         if (!mainHand || mainHand->GetTemplate()->GetSubClass() != ITEM_SUBCLASS_WEAPON_DAGGER)
             return;
 
-        float const normal = GetSpellInfo()->GetEffect(EFFECT_0).CalcValue(rogue);
-        float const dagger = GetSpellInfo()->GetEffect(EFFECT_3).CalcValue(rogue);
+        float const normal = GetSpellInfo()->GetEffect(_weaponEffect).CalcValue(rogue);
+        float const dagger = GetSpellInfo()->GetEffect(_daggerEffect).CalcValue(rogue);
         if (normal > 0.0f)
             pctMod *= dagger / normal;
     }
 
     void Register() override
     {
-        CalcDamage += SpellCalcDamageFn(classic_spell_rog_ghostly_strike::CalculateDamage);
+        CalcDamage += SpellCalcDamageFn(classic_spell_rog_dagger_weapon_percent::CalculateDamage);
     }
+
+    SpellEffIndex _weaponEffect;
+    SpellEffIndex _daggerEffect;
 };
 
 // 438040 - Redirect (rogue ability): "Removes all your existing combo points from your target and stores them for up to 15 sec. These
@@ -1891,6 +1903,27 @@ class classic_spell_hun_mend_pet : public AuraScript
     }
 };
 
+// Hawk 264850 (Summon Hawk). Sends every hawk of this hunter that has no living enemy at the target. A hawk on a living enemy keeps
+// it: live (row 497, Karrz's capture 11-30, Arathi) a hawk stayed on its mob while its hunter called the next hawk on another one.
+// "In combat" is not the test: the hawk of a hunter who is already shooting starts in combat with no enemy of its own (row 468).
+static constexpr uint32 NPC_HUNTER_SUMMONED_HAWK = 264850;
+
+static void SendIdleHawksAt(Unit* hunter, Unit* target)
+{
+    std::list<Creature*> hawks;
+    hunter->GetCreatureListWithEntryInGrid(hawks, NPC_HUNTER_SUMMONED_HAWK, 60.0f);
+    for (Creature* hawk : hawks)
+    {
+        TempSummon* summon = hawk->ToTempSummon();
+        if (!summon || summon->GetSummonerGUID() != hunter->GetGUID() || !hawk->IsAIEnabled())
+            continue;
+        if (Unit* victim = hawk->GetVictim(); victim && victim->IsAlive())
+            continue;
+
+        hawk->AI()->AttackStart(target);
+    }
+}
+
 // 1293525, 1293526, 1293527, talent 1293241 - Summon Hawk (70532): "Command a hawk to dive-bomb your targeted enemy, dealing
 // ${$s1+($rap*($s4/100))} Physical damage". Effect 0 is the flat damage and effect 3 the percent of ranged attack power as a dummy that
 // nothing read, so the dive did only the flat damage.
@@ -1911,9 +1944,19 @@ class classic_spell_hun_summon_hawk : public SpellScript
         flatMod += int32(hunter->GetTotalAttackPowerValue(RANGED_ATTACK) * percent / 100.0f);
     }
 
+    // Live: an idle hawk joins the hunter's new target the moment the Call goes off, a second before the new hawk lands.
+    void HandleCast()
+    {
+        Unit* hunter = GetCaster();
+        Unit* target = GetExplTargetUnit();
+        if (hunter && target && target->IsAlive())
+            SendIdleHawksAt(hunter, target);
+    }
+
     void Register() override
     {
         CalcDamage += SpellCalcDamageFn(classic_spell_hun_summon_hawk::CalculateDamage);
+        AfterCast += SpellCastFn(classic_spell_hun_summon_hawk::HandleCast);
     }
 };
 
@@ -1929,7 +1972,6 @@ enum ClassicHunterSummonedHawk
     SPELL_HUNTER_HAWK_AVOIDANCE                 = 415431,   // the hawk's own aura (its SmartAI cast it on reset)
     SPELL_HUNTER_DISMISS_PET                    = 2641,
 
-    NPC_HUNTER_SUMMONED_HAWK                    = 264850,
     DATA_HUNTER_HAWK_DIVE_TARGET                = 1,
 };
 
@@ -2067,6 +2109,10 @@ private:
             && target->IsWithinDistInMap(owner, 60.0f);
     }
 
+    // The dive target while it lives, then the hunter's enemy: the melee victim, else the target of the shot it repeats (Auto Shot sets no
+    // victim on the hunter), else its selected target once it fights it, else the nearest enemy the hunter or a member of its group is in
+    // combat with. Live (Karrz's row 497, 30 Nov and 1 Dec captures): a hawk whose enemy died went to another mob already fighting the
+    // group (0.0-1.5 s), never to an uninvolved one and never off a living enemy.
     Unit* SelectNextTarget(Unit* owner) const
     {
         if (Unit* dive = ObjectAccessor::GetUnit(*me, _diveTarget); CanAttackTarget(dive))
@@ -2075,12 +2121,41 @@ private:
         if (Unit* ownerVictim = owner->GetVictim(); CanAttackTarget(ownerVictim))
             return ownerVictim;
 
-        // the owner's current target, once the owner fights (Auto Shot alone sets no victim)
-        if (Player* player = owner->ToPlayer())
+        if (Spell const* shot = owner->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
+            if (Unit* shotTarget = shot->m_targets.GetUnitTarget(); CanAttackTarget(shotTarget))
+                return shotTarget;
+
+        Player* player = owner->ToPlayer();
+        if (player)
             if (Unit* selected = player->GetSelectedUnit(); selected && player->IsInCombatWith(selected) && CanAttackTarget(selected))
                 return selected;
 
-        return nullptr;
+        Unit* nearest = NearestCombatEnemy(owner, nullptr, 0.0f);
+        if (nearest)
+            return nearest;
+        if (player)
+            if (Group* group = player->GetGroup())
+                for (GroupReference const& itr : group->GetMembers())
+                    if (Player* member = itr.GetSource(); member && member != player && member->IsInMap(me))
+                        nearest = NearestCombatEnemy(member, nearest, nearest ? me->GetDistance(nearest) : 0.0f);
+        return nearest;
+    }
+
+    Unit* NearestCombatEnemy(Unit* who, Unit* nearest, float nearestDist) const
+    {
+        for (auto const& [guid, ref] : who->GetCombatManager().GetPvECombatRefs())
+        {
+            Unit* enemy = ref->GetOther(who);
+            if (!CanAttackTarget(enemy))
+                continue;
+            float const dist = me->GetDistance(enemy);
+            if (!nearest || dist < nearestDist)
+            {
+                nearest = enemy;
+                nearestDist = dist;
+            }
+        }
+        return nearest;
     }
 
     ObjectGuid _diveTarget;
@@ -2153,6 +2228,38 @@ public:
                 return float(talent->GetAmount());
         }
 
+        // WoW Forever's Summon Hawk takes the hunter's damage done, Focused Fire included while the tamed pet is out (wowsims/forever, MIT,
+        // docs/evidence EV-0073)
+        if (Player const* hunter = GetSummonHawkHunter(attacker))
+        {
+            AuraEffect const* talent = hunter->GetAuraEffect(SPELL_HUNTER_FOCUSED_FIRE, EFFECT_0);
+            Pet* pet = hunter->GetPet();
+            return talent && pet && pet->IsAlive() ? float(talent->GetAmount()) : 0.0f;
+        }
+
+        return 0.0f;
+    }
+
+    static Player const* GetSummonHawkHunter(Unit const* attacker)
+    {
+        if (attacker->GetTypeId() != TYPEID_UNIT || attacker->GetEntry() != PET_HUNTER_HAWK || !attacker->IsGuardian())
+            return nullptr;
+
+        Unit const* owner = attacker->GetOwner();
+        return owner ? owner->ToPlayer() : nullptr;
+    }
+
+    // 19616 - Unleashed Fury: "Increases the damage done by your pets and hawks by $s1%." The tamed pet takes it through the spell modifier
+    // on its Tamed Pet Passive (8875); the hawk has no such passive, so it reads the hunter's talent here (EV-0073).
+    static float GetHawkUnleashedFuryPct(Unit const* attacker)
+    {
+        if (!attacker)
+            return 0.0f;
+
+        if (Player const* hunter = GetSummonHawkHunter(attacker))
+            if (AuraEffect const* talent = hunter->GetAuraEffect(SPELL_HUNTER_HAWK_UNLEASHED_FURY, EFFECT_0))
+                return float(talent->GetAmount());
+
         return 0.0f;
     }
 
@@ -2175,6 +2282,8 @@ public:
     void ModifyMeleeDamage(Unit* /*target*/, Unit* attacker, uint32& damage) override
     {
         if (float pct = GetFocusedFirePct(attacker); pct > 0.0f)
+            AddPct(damage, pct);
+        if (float pct = GetHawkUnleashedFuryPct(attacker); pct > 0.0f)
             AddPct(damage, pct);
     }
 
@@ -2464,7 +2573,8 @@ void AddSC_classic_talents_warrior_rogue_hunter()
     RegisterSpellScript(classic_spell_rog_offhand_poison);
     RegisterSpellAndAuraScriptPair(classic_spell_rog_redirect, classic_spell_rog_redirect_aura);
     RegisterSpellScript(classic_spell_rog_mutilate_strike);
-    RegisterSpellScript(classic_spell_rog_ghostly_strike);
+    RegisterSpellScriptWithArgs(classic_spell_rog_dagger_weapon_percent, "classic_spell_rog_ghostly_strike", EFFECT_0, EFFECT_3);
+    RegisterSpellScriptWithArgs(classic_spell_rog_dagger_weapon_percent, "classic_spell_rog_hemorrhage", EFFECT_3, EFFECT_4);
 
     // hunter
     RegisterSpellScript(classic_spell_hun_entrapment_trap);

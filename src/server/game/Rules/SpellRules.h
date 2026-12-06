@@ -54,6 +54,8 @@ namespace Trinity::Rules
 
         /// spell power coefficient of an effect, before spell mods (SpellModOp::BonusCoefficient); spell is the cast, if there is one
         virtual float BonusCoefficient(SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo, Spell const* spell = nullptr) const = 0;
+        /// factor on a heal's healing power coefficient for this caster (downranking); 1: the whole coefficient
+        virtual float HealingCoefficientFactor(Unit const& caster, SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo) const = 0;
         /// true: the victim's SPELL_AURA_MOD_DAMAGE_TAKEN adds at the spell's coefficient after the caster's done multipliers;
         /// false: it adds to the caster's spell power before them
         virtual bool DamageTakenBonusAfterDoneMods() const = 0;

@@ -214,6 +214,13 @@ namespace Trinity::Rules
         virtual bool EncounterBlocksDungeonEntry() const = 0;
         /// true if mounts are refused indoors and in closed battleground start areas, and moving there dismounts
         virtual bool MountIndoorsRules() const = 0;
+        /// true if only swim depth counts as water for mounts and the in-water / above-water aura interrupts (wading keeps a ground mount);
+        /// false: any liquid the unit stands in does
+        virtual bool WadingIsNotSwimming() const = 0;
+        // CriteriaType::KillAnyCreature counts as completed by itself
+        virtual bool KillAnyCreatureCompletesCriteria() const = 0;
+        // the exploration XP aura scales the XP (XP * mult) instead of adding to it (XP + XP * mult)
+        virtual bool ExplorationXpAuraScalesXp() const = 0;
         /// true if a trap without an owner triggers at its full template radius; false: at half of it (owned traps always use half)
         virtual bool UnownedTrapUsesFullRadius() const = 0;
         /// true if a chest (mining vein) can be looted minRestock..maxRestock times (template fields 4/5, Rate.Mining.Amount) before

@@ -166,12 +166,13 @@ namespace Trinity::Rules
         return value;
     }
 
-    // Classic 1.60 (vanilla): the first 20 points of stamina give 1 health each, every further point 10
+    // Classic 1.60 (vanilla): the first 20 points of stamina give 1 health each, every further point 10; 15 since Blizzard's hotfix of
+    // 1 December 2026 ("Stamina now provides 15 health per point (was 10 health per point) of Stamina above 20 points of Stamina")
     float ForeverStatRules::HealthFromStamina(Player const& player) const
     {
         float stamina = player.GetStat(STAT_STAMINA);
         float baseStamina = std::min(20.0f, stamina);
-        return baseStamina + std::max(0.0f, stamina - baseStamina) * 10.0f;
+        return baseStamina + std::max(0.0f, stamina - baseStamina) * 15.0f;
     }
 
     // Classic 1.60 (vanilla): the first 20 points of intellect give 1 mana each, every further point 15 (retail: none)
@@ -374,6 +375,14 @@ namespace Trinity::Rules
     // regen under it reads 5 x (Spirit regen + MP5) on 31 of 31 ledger lines, 10 of 10 with MP5 up. Periodic energize auras (Blessing of
     // Wisdom, Mana Spring) are not regen and tick the same under it (wowsims/forever, MIT, docs/evidence EV-0114).
     bool ForeverStatRules::ManaRegenPctScalesFlatRegen(Player const& /*player*/) const
+    {
+        return true;
+    }
+
+    // Classic 1.60: the item stat "Restores X mana per 5 sec." (ITEM_MOD_MANA_REGENERATION, gathered by ApplyManaRegenBonus) was
+    // collected but never used, so every item whose MP5 is a stat (Worgenbane Talisman, Gizlock's Hypertech Buckler, Rosewine Circle,
+    // Band of Rumination, ...) gave no mana (Discord, dumpins 12-01). Like the MP5 auras it ticks while casting too.
+    bool ForeverStatRules::ItemManaRegenStatCounts() const
     {
         return true;
     }

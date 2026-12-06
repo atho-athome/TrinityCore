@@ -15,6 +15,7 @@
  * with this program. If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include "ClassicOpcodes.h"
 #include "WorldSession.h"
 #include "CharmInfo.h"
 #include "Common.h"
@@ -525,6 +526,16 @@ void WorldSession::HandlePetSetAction(WorldPackets::Pet::PetSetAction& packet)
                 }
             }
 
+            // a castable spell must never sit on the bar as passive: the client then refuses to switch its autocast
+            if (act_state == ACT_PASSIVE && spell_id && ClassicOpcodes::IsClassicClient())
+                if (SpellInfo const* barSpellInfo = sSpellMgr->GetSpellInfo(spell_id, DIFFICULTY_NONE))
+                    if (barSpellInfo->IsAutocastable())
+                    {
+                        Pet const* barPet = petControlled->ToPet();
+                        bool autocast = barPet && std::find(barPet->m_autospells.begin(), barPet->m_autospells.end(), spell_id) != barPet->m_autospells.end();
+                        act_state = autocast ? ACT_ENABLED : ACT_DISABLED;
+                    }
+
             charmInfo->SetActionBar(position, spell_id, ActiveStates(act_state));
         }
     }
@@ -662,15 +673,34 @@ void WorldSession::HandlePetSpellAutocastOpcode(WorldPackets::Pet::PetSpellAutoc
 
     for (Unit* petControlled : pets)
     {
-        // do not add not learned spells/ passive spells
-        if (!petControlled->HasSpell(packet.SpellID) || !spellInfo->IsAutocastable())
-            return;
-
         CharmInfo* charmInfo = petControlled->GetCharmInfo();
         if (!charmInfo)
         {
             TC_LOG_ERROR("entities.pet", "WorldSession::HandlePetSpellAutocastOpcode: object {} is considered pet-like but doesn't have a charminfo!", petControlled->GetGUID().ToString());
             return;
+        }
+
+        // the bar can name another rank than the one the pet knows: switch the rank it knows
+        if (!petControlled->HasSpell(packet.SpellID))
+        {
+            uint32 firstRank = sSpellMgr->GetFirstSpellInChain(packet.SpellID);
+            SpellInfo const* knownRank = nullptr;
+            for (uint8 i = 0; i < MAX_UNIT_ACTION_BAR_INDEX && !knownRank; ++i)
+                if (UnitActionBarEntry const* ab = charmInfo->GetActionBarEntry(i))
+                    if (ab->GetAction() && ab->IsActionBarForSpell() && petControlled->HasSpell(ab->GetAction())
+                        && sSpellMgr->GetFirstSpellInChain(ab->GetAction()) == firstRank)
+                        knownRank = sSpellMgr->GetSpellInfo(ab->GetAction(), DIFFICULTY_NONE);
+
+            if (knownRank)
+                spellInfo = knownRank;
+        }
+
+        // do not add not learned spells/ passive spells
+        if (!petControlled->HasSpell(spellInfo->Id) || !spellInfo->IsAutocastable())
+        {
+            TC_LOG_DEBUG("entities.pet", "WorldSession::HandlePetSpellAutocastOpcode: {} dropped autocast {} for spell {} (known {}, autocastable {})",
+                petControlled->GetGUID().ToString(), packet.AutocastEnabled, packet.SpellID, petControlled->HasSpell(spellInfo->Id), spellInfo->IsAutocastable());
+            continue;
         }
 
         if (petControlled->IsPet())

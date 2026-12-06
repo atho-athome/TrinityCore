@@ -582,4 +582,19 @@ namespace Trinity::Rules
     {
         return false;
     }
+
+    bool RetailProgressionRules::WadingIsNotSwimming() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::KillAnyCreatureCompletesCriteria() const
+    {
+        return false;
+    }
+
+    bool RetailProgressionRules::ExplorationXpAuraScalesXp() const
+    {
+        return false;
+    }
 }

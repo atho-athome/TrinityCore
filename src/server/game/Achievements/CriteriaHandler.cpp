@@ -40,6 +40,7 @@
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
 #include "Player.h"
+#include "ProgressionRules.h"
 #include "QuestMgr.h"
 #include "RBAC.h"
 #include "RealmList.h"
@@ -1202,10 +1203,18 @@ bool CriteriaHandler::IsCompletedCriteria(Criteria const* criteria, uint64 requi
     if (!progress)
         return false;
 
+    // upstream counts kill-any-creature only as a statistic
+    if (CriteriaType(criteria->Entry->Type) == CriteriaType::KillAnyCreature && !sRuleset.Progression().KillAnyCreatureCompletesCriteria())
+        return false;
+
     switch (CriteriaType(criteria->Entry->Type))
     {
         case CriteriaType::WinBattleground:
         case CriteriaType::KillCreature:
+        // Classic 1.60: also a real requirement, not only a statistic ("Ragefire Chasm or Hall of Thanes" of the Legacy challenge
+        // Novice Spelunker 62031/64016 is kill-any-creature with a creature modifier tree); as a statistic it never completed and
+        // the challenge was never granted. Statistics achievements are counters and never complete anyway.
+        case CriteriaType::KillAnyCreature:
         case CriteriaType::ReachLevel:
         case CriteriaType::GuildAttainedLevel:
         case CriteriaType::SkillRaised:
@@ -1326,7 +1335,6 @@ bool CriteriaHandler::IsCompletedCriteria(Criteria const* criteria, uint64 requi
         case CriteriaType::MoneySpentAtBarberShop:
         case CriteriaType::MoneySpentOnPostage:
         case CriteriaType::LoseDuel:
-        case CriteriaType::KillAnyCreature:
         case CriteriaType::MoneyEarnedFromAuctions:
         case CriteriaType::ItemsPostedAtAuction:
         case CriteriaType::HighestAuctionBid:

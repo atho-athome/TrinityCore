@@ -34,6 +34,7 @@ namespace Trinity::Rules
         float AdjustBlockChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType, float chance) const override;
         float AdjustCritChanceAgainst(Unit const& attacker, Unit const& victim, WeaponAttackType attType, float chance) const override;
         float GetMeleeMissChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType, SpellInfo const* spellInfo) const override;
+        float EnemyDamageMod(Unit const& attacker, Unit const& victim) const override;
 
         int32 GlancingChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType) const override;
         int32 CrushingChance(Unit const& attacker, Unit const& victim, WeaponAttackType attType) const override;

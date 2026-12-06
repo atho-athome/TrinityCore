@@ -34,6 +34,7 @@
 #include "SpellAuraEffects.h"
 #include "World.h"
 #include "ClassicPetAttackSpeed.h"
+#include "ClassicOpcodes.h"
 #include <G3D/g3dmath.h>
 #include <atomic>
 #include <numeric>
@@ -160,6 +161,10 @@ bool Player::UpdateStats(Stats stat)
     UpdateArmor();
     UpdateSpellDamageAndHealingBonus();
     UpdatePowerRegen(POWER_MANA);
+
+    // WoW Forever: owner stats feed the pet's hidden scaling aura (agility drives crit/dodge here too)
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
     return true;
 }
 
@@ -216,6 +221,10 @@ void Player::UpdateSpellDamageAndHealingBonus()
         UpdateAttackPowerAndDamage(true);
     }
 
+    // WoW Forever: demon pets scale off the warlock's spell damage
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
+
     inSpellDamageUpdate = false;
 }
 
@@ -269,7 +278,10 @@ void Player::UpdateResistances(uint32 school)
 
         Pet* pet = GetPet();
         if (pet)
+        {
             pet->UpdateResistances(school);
+            pet->RecalculateOwnerScalingAuras();
+        }
     }
     else
         UpdateArmor();
@@ -299,7 +311,10 @@ void Player::UpdateArmor()
 
     Pet* pet = GetPet();
     if (pet)
+    {
         pet->UpdateArmor();
+        pet->RecalculateOwnerScalingAuras();
+    }
 
     UpdateAttackPowerAndDamage();                           // armor dependent auras update for SPELL_AURA_MOD_ATTACK_POWER_OF_ARMOR
 }
@@ -448,6 +463,10 @@ void Player::UpdateAttackPowerAndDamage(bool ranged)
         if (guardian && guardian->IsSpiritWolf()) // At melee attack power change for Shaman feral spirit
             guardian->UpdateAttackPowerAndDamage();
     }
+
+    // WoW Forever: the pet scaling aura reads max(melee, ranged) AP, so either branch moving matters
+    if (pet)
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bool addTotalPct, float& minDamage, float& maxDamage) const
@@ -559,6 +578,10 @@ void Player::UpdateCritPercentage(WeaponAttackType attType)
                 applyCritLimit(GetBaseModValue(CRIT_PERCENTAGE, FLAT_MOD) + GetBaseModValue(CRIT_PERCENTAGE, PCT_MOD) + GetRatingBonusValue(CR_CRIT_MELEE)));
             break;
     }
+
+    // WoW Forever: pets inherit the higher melee/ranged crit
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateAllCritPercentages()
@@ -746,6 +769,10 @@ void Player::UpdateDodgePercentage()
          value = value > sWorld->getFloatConfig(CONFIG_STATS_LIMITS_DODGE) ? sWorld->getFloatConfig(CONFIG_STATS_LIMITS_DODGE) : value;
 
     SetUpdateFieldStatValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::DodgePercentage), value);
+
+    // WoW Forever: the hunter scaling aura carries a dodge slot
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateSpellCritChance()
@@ -760,6 +787,10 @@ void Player::UpdateSpellCritChance()
 
     // Store crit value
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::SpellCritPercentage), crit);
+
+    // WoW Forever: the warlock scaling aura carries a spell crit slot
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateCorruption()
@@ -792,19 +823,30 @@ void Player::UpdateArmorPenetration(int32 amount)
     SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::CombatRatings, CR_ARMOR_PENETRATION), amount);
 }
 
-// The character sheet reads UiHitModifier (GetHitModifier) and UiSpellHitModifier (StatRules::SendsUiHitModifiers): the +hit auras
-// (SPELL_AURA_MOD_HIT_CHANCE: Precision, Surefooted, gear) count in Unit::MeleeSpellMissChance, the sheet gets the totals the rolls use
+// The character sheet reads UiHitModifier (GetHitModifier), UiRangedHitModifier (GetRangedHitModifier) and UiSpellHitModifier
+// (StatRules::SendsUiHitModifiers): the +hit auras (SPELL_AURA_MOD_HIT_CHANCE: Precision, Surefooted, gear) count in
+// Unit::MeleeSpellMissChance, the sheet gets the totals the rolls use
 void Player::UpdateMeleeHitChances()
 {
     m_modMeleeHitChance = sRuleset.Stats().InnateHitChance(*this, BASE_ATTACK) + GetRatingBonusValue(CR_HIT_MELEE);
     if (sRuleset.Stats().SendsUiHitModifiers())
         SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiHitModifier),
             m_modMeleeHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
+
+    // WoW Forever: pets inherit owner hit through the scaling aura
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateRangedHitChances()
 {
     m_modRangedHitChance = sRuleset.Stats().InnateHitChance(*this, RANGED_ATTACK) + GetRatingBonusValue(CR_HIT_RANGED);
+    if (sRuleset.Stats().SendsUiHitModifiers())
+        SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiRangedHitModifier),
+            m_modRangedHitChance + GetTotalAuraModifier(SPELL_AURA_MOD_HIT_CHANCE));
+
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateSpellHitChances()
@@ -813,6 +855,9 @@ void Player::UpdateSpellHitChances()
     m_modSpellHitChance += GetRatingBonusValue(CR_HIT_SPELL);
     if (sRuleset.Stats().SendsUiHitModifiers())
         SetUpdateFieldValue(m_values.ModifyValue(&Player::m_activePlayerData).ModifyValue(&UF::ActivePlayerData::UiSpellHitModifier), m_modSpellHitChance);
+
+    if (Pet* pet = GetPet())
+        pet->RecalculateOwnerScalingAuras();
 }
 
 void Player::UpdateExpertise(WeaponAttackType attack)
@@ -929,6 +974,11 @@ void Player::UpdatePowerRegen(Powers power)
     float const regenPercentAuras = GetTotalAuraMultiplierByMiscValue(SPELL_AURA_MOD_POWER_REGEN_PERCENT, AsUnderlyingType(power));
     pct_modifier                *= regenPercentAuras;
     flat_modifier               += GetTotalAuraModifierByMiscValue(SPELL_AURA_MOD_POWER_REGEN, AsUnderlyingType(power)) / 5.f;
+    // Classic 1.60: the item stat "Restores X mana per 5 sec." (ITEM_MOD_MANA_REGENERATION, gathered by ApplyManaRegenBonus) was
+    // collected but never used, so every item whose MP5 is a stat (Worgenbane Talisman, Gizlock's Hypertech Buckler, Rosewine Circle,
+    // Band of Rumination, ...) gave no mana (Discord, dumpins 12-01). Like the MP5 auras it ticks while casting too.
+    if (power == POWER_MANA && sRuleset.Stats().ItemManaRegenStatCounts())
+        flat_modifier           += float(m_baseManaRegen) / 5.f;
     if (power == POWER_MANA && sRuleset.Stats().ManaRegenPctScalesFlatRegen(*this))
         flat_modifier           *= regenPercentAuras;
 
@@ -944,6 +994,11 @@ void Player::UpdatePowerRegen(Powers power)
 
     SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::PowerRegenFlatModifier, powerIndex), result_regen);
     SetUpdateFieldValue(m_values.ModifyValue(&Unit::m_unitData).ModifyValue(&UF::UnitData::PowerRegenInterruptedFlatModifier, powerIndex), result_regen_interrupted);
+
+    // WoW Forever: the warlock scaling aura carries a mana regen slot
+    if (power == POWER_MANA)
+        if (Pet* pet = GetPet())
+            pet->RecalculateOwnerScalingAuras();
 }
 
 float Player::GetPowerRegen(Powers power) const
@@ -1370,27 +1425,46 @@ void Guardian::UpdateResistances(uint32 school)
 
 void Guardian::UpdateArmor()
 {
-    float baseValue = 0.0f;
-    float value = 0.0f;
-    float bonus_armor = 0.0f;
     UnitMods unitMod = UNIT_MOD_ARMOR;
 
-    // hunter pets gain 35% of owner's armor value, warlock pets gain 100% of owner's armor (forever, vanilla: nothing)
-    if (!sRuleset.Creatures().PetsScaleWithOwner())
+    // hunter pets gain 35% of owner's armor value, warlock pets gain 100% of owner's armor (retail)
+    if (sRuleset.Creatures().PetsScaleWithOwner())
     {
-    }
-    else if (IsHunterPet())
-        bonus_armor = float(CalculatePct(m_owner->GetArmor(), 70));
-    else if (IsPet())
-        bonus_armor = m_owner->GetArmor();
+        float bonus_armor = 0.0f;
+        if (IsHunterPet())
+            bonus_armor = float(CalculatePct(m_owner->GetArmor(), 70));
+        else if (IsPet())
+            bonus_armor = m_owner->GetArmor();
 
-    value  = GetFlatModifierValue(unitMod, BASE_VALUE);
-    baseValue = value;
+        float value = GetFlatModifierValue(unitMod, BASE_VALUE);
+        float baseValue = value;
+        value *= GetPctModifierValue(unitMod, BASE_PCT);
+        value += GetFlatModifierValue(unitMod, TOTAL_VALUE) + bonus_armor;
+        value *= GetPctModifierValue(unitMod, TOTAL_PCT);
+
+        SetArmor(int32(baseValue), int32(value - baseValue));
+        return;
+    }
+
+    // Classic 1.60: same math as Player::UpdateArmor and Creature::UpdateArmor: the full total must land in the main armor field - it is
+    // what GetArmor() (combat damage reduction) reads and what the character sheet displays. Writing only BASE_VALUE there
+    // shunted every TOTAL_VALUE contribution (trained Natural Armor ranks, owner-scaling pass-through) into the unread
+    // bonus field.
+    float value = GetFlatModifierValue(unitMod, BASE_VALUE);
     value *= GetPctModifierValue(unitMod, BASE_PCT);
-    value += GetFlatModifierValue(unitMod, TOTAL_VALUE) + bonus_armor;
+
+    float baseValue = value;
+
+    value += GetFlatModifierValue(unitMod, TOTAL_VALUE);
     value *= GetPctModifierValue(unitMod, TOTAL_PCT);
 
-    SetArmor(int32(baseValue), int32(value - baseValue));
+    // Classic 1.60 (vanilla): pets do not inherit their owner's armor. WoW Forever's Summon Hawk takes 30% of its hunter's (wowsims/forever,
+    // MIT, docs/evidence EV-0074).
+    if (IsHunterHawk())
+        if (Unit const* owner = GetOwner())
+            value += owner->GetArmor() * 0.3f;
+
+    SetArmor(int32(value), int32(value - baseValue));
 }
 
 void Guardian::UpdateMaxHealth()
@@ -1445,6 +1519,8 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
 
     if (GetEntry() == ENTRY_IMP)                                   // imp's attack power
         val = GetStat(STAT_STRENGTH) - 10.0f;
+    else if (IsHunterHawk())                                       // Classic 1.60: the hawk has no attack power of its own
+        val = 0.0f;
     else
         val = 2 * GetStat(STAT_STRENGTH) - 20.0f;
 
@@ -1460,6 +1536,15 @@ void Guardian::UpdateAttackPowerAndDamage(bool ranged)
                 bonusAP = owner->GetTotalAttackPowerValue(RANGED_ATTACK) * 0.22f * mod;
                 SetBonusDamage(int32(owner->GetTotalAttackPowerValue(RANGED_ATTACK) * 0.1287f * mod));
             }
+        }
+        // Classic 1.60 (WoW Forever) Summon Hawk: 80% of the hunter's attack power as the combat log shows it, the ranged attack power plus
+        // 14 a point of the main hand's damage per second (7 with no main hand) (wowsims/forever, MIT, docs/evidence EV-0073)
+        else if (IsHunterHawk())
+        {
+            float weaponPart = 7.0f;
+            if (Item const* mainHand = owner->GetWeaponForAttack(BASE_ATTACK, true))
+                weaponPart = 14.0f * mainHand->GetTemplate()->GetDPS(mainHand->GetItemLevel(owner));
+            bonusAP = (owner->GetTotalAttackPowerValue(RANGED_ATTACK) + weaponPart) * 0.8f;
         }
         else if (IsPetGhoul()) //ghouls benefit from deathknight's attack power (may be summon pet or not)
         {
@@ -1545,8 +1630,14 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
         if (ClassicPetAttackSpeed::Step const* step = ClassicPetAttackSpeed::ForWildAttackTime(GetCreatureTemplate()->BaseAttackTime))
             att_speed = ClassicPetAttackSpeed::SwingMs(step->pct) / 1000.0f;
 
-    // forever: vanilla 14 attack power per 1 damage per second (retail: 3.5)
-    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / sRuleset.Creatures().PetAttackPowerPerDps() * att_speed + bonusDamage;
+    // forever: vanilla 14 attack power per 1 damage per second (retail: 3.5). WoW Forever's Summon Hawk takes 112 attack power a point of
+    // damage per second over a fixed 2.5 sec, whatever its haste: 60 until Blizzard's hotfix of 4 December 2026 cut it on the server
+    // (wowsims/forever, MIT, docs/evidence EV-0073, 1,421 hits after the hotfix), read with Unleashed Fury 5/5 and Focused Fire 2/2 in
+    // the hit (taken out here).
+    float const apPerDps = IsHunterHawk() ? 112.0f * HUNTER_HAWK_LOG_TALENT_MULTIPLIER : sRuleset.Creatures().PetAttackPowerPerDps();
+    if (IsHunterHawk())
+        att_speed = 2.5f;
+    float base_value  = GetFlatModifierValue(unitMod, BASE_VALUE) + GetTotalAttackPowerValue(attType, false) / apPerDps * att_speed + bonusDamage;
     float base_pct    = GetPctModifierValue(unitMod, BASE_PCT);
     float total_value = GetFlatModifierValue(unitMod, TOTAL_VALUE);
     float total_pct   = GetPctModifierValue(unitMod, TOTAL_PCT);
@@ -1563,7 +1654,9 @@ void Guardian::UpdateDamagePhysical(WeaponAttackType attType)
 
 void Guardian::SetBonusDamage(int32 damage)
 {
+    // Classic 1.60 has no PetSpellPower field (its bit is the owner's ranged hit, UF::ActivePlayerData::UiRangedHitModifier)
     m_bonusSpellDamage = damage;
-    if (Player* playerOwner = GetOwner()->ToPlayer())
-        playerOwner->SetPetSpellPower(damage);
+    if (!ClassicOpcodes::IsClassicClient())
+        if (Player* playerOwner = GetOwner()->ToPlayer())
+            playerOwner->SetPetSpellPower(damage);
 }

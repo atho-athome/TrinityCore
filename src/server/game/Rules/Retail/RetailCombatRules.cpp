@@ -259,4 +259,9 @@ void RetailCombatRules::OnDamageTakenRage(Unit& /*victim*/, uint32 /*damageTaken
 {
     // upstream grants no rage for damage taken here
 }
+
+float RetailCombatRules::EnemyDamageMod(Unit const& /*attacker*/, Unit const& /*victim*/) const
+{
+    return 1.0f;
+}
 }

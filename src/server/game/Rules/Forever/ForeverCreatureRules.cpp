@@ -170,4 +170,30 @@ namespace Trinity::Rules
     {
         return true;
     }
+
+    // WoW Forever: pets share their owner's gear through a hidden owner scaling aura (Classic.PetGearScaling)
+    bool ForeverCreatureRules::PetsShareOwnerGear() const
+    {
+        return sWorld->getBoolConfig(CONFIG_CLASSIC_PET_GEAR_SCALING);
+    }
+
+    bool ForeverCreatureRules::SpawnDefensiveFlagSetsDefensive() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::ResumesMovementOnInteractionClose() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::PetsLoadWithFullFocus() const
+    {
+        return true;
+    }
+
+    bool ForeverCreatureRules::PetFormationFollow() const
+    {
+        return true;
+    }
 }

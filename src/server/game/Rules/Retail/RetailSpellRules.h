@@ -32,6 +32,7 @@ namespace Trinity::Rules
         bool VarianceRollsWholeAmount() const override;
 
         float BonusCoefficient(SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo, Spell const* spell = nullptr) const override;
+        float HealingCoefficientFactor(Unit const& caster, SpellInfo const* spellInfo, SpellEffectInfo const& effectInfo) const override;
         bool DamageTakenBonusAfterDoneMods() const override;
         int32 SpellPowerFromIntellect(Player const& player) const override;
         int32 HealingPowerFromIntellect(Player const& player) const override;

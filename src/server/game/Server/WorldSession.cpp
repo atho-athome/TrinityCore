@@ -1312,11 +1312,11 @@ void WorldSession::HandleAddonRegisteredPrefixesOpcode(WorldPackets::Chat::ChatR
 {
     // This is always sent after CMSG_CHAT_UNREGISTER_ALL_ADDON_PREFIXES
     bool const announceCombatNameplates = ClassicOpcodes::IsClassicClient() && GetClientBuild() >= 70532 && GetPlayer() &&
-        !advstd::ranges::contains(_registeredAddonPrefixes, Player::CombatNameplatePrefix) &&
-        advstd::ranges::contains(packet.Prefixes, Player::CombatNameplatePrefix);
+        !std::ranges::contains(_registeredAddonPrefixes, Player::CombatNameplatePrefix) &&
+        std::ranges::contains(packet.Prefixes, Player::CombatNameplatePrefix);
     _registeredAddonPrefixes.insert(_registeredAddonPrefixes.end(), packet.Prefixes.begin(), packet.Prefixes.end());
     _filterAddonMessages = _registeredAddonPrefixes.size() <= WorldPackets::Chat::ChatRegisterAddonPrefixes::MAX_PREFIXES;
-    if (advstd::ranges::contains(packet.Prefixes, Player::CombatNameplatePrefix))
+    if (std::ranges::contains(packet.Prefixes, Player::CombatNameplatePrefix))
         TC_LOG_INFO("server.combatplates", "[combat_plates] {}: prefix registered (build {}, {} prefixes, filter {}), READY {}", GetPlayerInfo(),
             GetClientBuild(), _registeredAddonPrefixes.size(), _filterAddonMessages, announceCombatNameplates ? "sent" : "not sent");
     if (announceCombatNameplates)

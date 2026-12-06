@@ -92,6 +92,8 @@ namespace Trinity::Rules
         virtual void ManaRegen(Player const& player, float& regen, float& regenInterrupted) const = 0;
         /// whether SPELL_AURA_MOD_POWER_REGEN_PERCENT on mana also multiplies the flat mana regen (MP5)
         virtual bool ManaRegenPctScalesFlatRegen(Player const& player) const = 0;
+        /// whether the item stat mana per 5 sec. (ITEM_MOD_MANA_REGENERATION, Player::m_baseManaRegen) adds to the flat mana regen
+        virtual bool ItemManaRegenStatCounts() const = 0;
         /// whether mana regen runs at its interrupted rate now; unset: the power type's own interrupt rule (UseRegenInterrupt, combat) applies
         virtual Optional<bool> IsManaRegenInterrupted(Player const& player) const = 0;
         /// whether combo points can regenerate from the power type's regen

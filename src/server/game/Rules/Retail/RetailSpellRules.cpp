@@ -93,4 +93,9 @@ namespace Trinity::Rules
         int32 const levelDiff = static_cast<int32>(victim.GetLevelForTarget(&caster)) - caster.GetLevel();
         return levelDiff * 1.0f;
     }
+
+    float RetailSpellRules::HealingCoefficientFactor(Unit const& /*caster*/, SpellInfo const* /*spellInfo*/, SpellEffectInfo const& /*effectInfo*/) const
+    {
+        return 1.0f;
+    }
 }

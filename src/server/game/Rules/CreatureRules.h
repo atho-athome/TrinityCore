@@ -65,6 +65,16 @@ namespace Trinity::Rules
         virtual bool PetsScaleWithOwner() const = 0;
         /// attack power per 1 damage per second of a pet or guardian (Guardian::UpdateDamagePhysical)
         virtual float PetAttackPowerPerDps() const = 0;
+        /// true if a pet shares its owner's gear stats through its owner scaling aura (Classic.PetGearScaling: hit, crit, expertise, haste)
+        virtual bool PetsShareOwnerGear() const = 0;
+        // CREATURE_STATIC_FLAG_2_SPAWN_DEFENSIVE puts the creature into defensive react state
+        virtual bool SpawnDefensiveFlagSetsDefensive() const = 0;
+        // a creature stopped by gossip/interaction resumes its movement when the interaction is closed
+        virtual bool ResumesMovementOnInteractionClose() const = 0;
+        // focus using pets are loaded with full focus
+        virtual bool PetsLoadWithFullFocus() const = 0;
+        // pets follow their owner in an exact formation slot (with target velocity lookahead)
+        virtual bool PetFormationFollow() const = 0;
         /// true if pets and guardians swing at their creature's attack speed (a hunter pet: 2.0 s plus the Faster / Slower Attack passive
         /// of its wild speed) instead of 2.0 s for all
         virtual bool PetsKeepCreatureAttackSpeed() const = 0;
