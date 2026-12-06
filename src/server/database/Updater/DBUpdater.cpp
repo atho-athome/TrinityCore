@@ -635,7 +635,7 @@ void DBUpdater<T>::ApplyFile(DatabaseWorkerPool<T>& pool, std::string const& hos
         port = Trinity::StringTo<int32>(port_or_socket).value_or(0);
     else
     {
-#ifdef _WIN32
+#if TRINITY_PLATFORM == TRINITY_PLATFORM_WINDOWS
         unsigned int protocol = MYSQL_PROTOCOL_PIPE;
 #else
         connectHost = "localhost";

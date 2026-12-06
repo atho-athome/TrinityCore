@@ -559,11 +559,11 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
     {
         for (TraitCurrencyEntry const* currency : tree->Currencies)
         {
+            int32& amount = currencies[currency->ID];
             switch (currency->GetType())
             {
                 case TraitCurrencyType::Gold:
                 {
-                    int32& amount = currencies[currency->ID];
                     if (player.GetMoney() > uint64(std::numeric_limits<int32>::max() - amount))
                         amount = std::numeric_limits<int32>::max();
                     else
@@ -571,7 +571,7 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                     break;
                 }
                 case TraitCurrencyType::CurrencyTypesBased:
-                    currencies[currency->ID] += player.GetCurrencyQuantity(currency->CurrencyTypesID);
+                    amount += player.GetCurrencyQuantity(currency->CurrencyTypesID);
                     break;
                 case TraitCurrencyType::TraitSourced:
                     if (std::vector<TraitCurrencySourceEntry const*> const* currencySources = Trinity::Containers::MapGetValuePtr(_traitCurrencySourcesByCurrency, currency->ID))
@@ -591,7 +591,7 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                             if (currencySource->TraitNodeEntryID && !hasTraitNodeEntry(currencySource->TraitNodeEntryID))
                                 continue;
 
-                            currencies[currencySource->TraitCurrencyID] += currencySource->Amount;
+                            amount += currencySource->Amount;
                         }
 
                         // Classic 1.60 Legacy perk Talented: talent points every level from its start level instead of from level 10
@@ -619,9 +619,9 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                     break;
                 case TraitCurrencyType::TraitSourcedPlayerDataElement:
                     if (currency->PlayerDataElementAccountID)
-                        currencies[currency->ID] += std::visit([](auto value) { return static_cast<int32>(value); }, player.GetDataElementAccount(currency->CurrencyTypesID));
+                        amount += std::visit([](auto value) { return static_cast<int32>(value); }, player.GetDataElementAccount(currency->CurrencyTypesID));
                     else if (currency->PlayerDataElementCharacterID)
-                        currencies[currency->ID] += std::visit([](auto value) { return static_cast<int32>(value); }, player.GetDataElementCharacter(currency->CurrencyTypesID));
+                        amount += std::visit([](auto value) { return static_cast<int32>(value); }, player.GetDataElementCharacter(currency->CurrencyTypesID));
                     break;
                 default:
                     break;
