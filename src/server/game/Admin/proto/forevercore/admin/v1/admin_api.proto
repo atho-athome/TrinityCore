@@ -33,6 +33,8 @@ message AdminRequest {
     GetCharacterRequest get_character = 14;
     GetItemTooltipsRequest get_item_tooltips = 15;
     SetAccountPermissionRequest set_account_permission = 16;
+    GiveItemRequest give_item = 17;
+    SendMailRequest send_mail = 18;
   }
 }
 
@@ -47,6 +49,8 @@ message AdminResponse {
     GetCharacterResponse get_character = 14;
     GetItemTooltipsResponse get_item_tooltips = 15;
     SetAccountPermissionResponse set_account_permission = 16;
+    GiveItemResponse give_item = 17;
+    SendMailResponse send_mail = 18;
   }
 }
 
@@ -57,6 +61,7 @@ enum RejectionCode {
   REJECTION_CODE_PERMISSION_DENIED = 3;
   REJECTION_CODE_UNAVAILABLE = 4;
   REJECTION_CODE_INTERNAL = 5;
+  REJECTION_CODE_NOT_FOUND = 6;
 }
 
 message Rejection {
@@ -167,6 +172,47 @@ message SetAccountPermissionRequest {
 message SetAccountPermissionResponse {
   AccountPermissionState previous_state = 1;
   bool session_refreshed = 2;
+}
+
+message ItemGrant {
+  uint32 item_id = 1;
+  uint32 count = 2;
+}
+
+message GiveItemRequest {
+  uint64 character_guid = 1;
+  uint32 item_id = 2;
+  uint32 count = 3;
+  string reason = 4;
+}
+
+enum ItemDelivery {
+  ITEM_DELIVERY_UNSPECIFIED = 0;
+  ITEM_DELIVERY_BAGS = 1;
+  ITEM_DELIVERY_MAIL = 2;
+  ITEM_DELIVERY_BAGS_AND_MAIL = 3;
+}
+
+message GiveItemResponse {
+  ItemDelivery delivery = 1;
+  bool online = 2;
+  uint32 count_in_bags = 3;
+  uint32 count_mailed = 4;
+  repeated uint64 mail_ids = 5;
+}
+
+message SendMailRequest {
+  uint64 character_guid = 1;
+  string subject = 2;
+  string body = 3;
+  uint64 money = 4;
+  repeated ItemGrant items = 5;
+  string reason = 6;
+}
+
+message SendMailResponse {
+  bool online = 1;
+  repeated uint64 mail_ids = 2;
 }
 
 message GetItemTooltipsRequest {
