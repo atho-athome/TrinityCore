@@ -153,7 +153,8 @@ class TC_GAME_API MailDraft
 
     public:                                                 // finishers
         void SendReturnToSender(uint32 sender_acc, ObjectGuid::LowType sender_guid, ObjectGuid::LowType receiver_guid, CharacterDatabaseTransaction trans);
-        uint64 SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender, MailCheckMask checked = MAIL_CHECK_MASK_NONE, uint32 deliver_delay = 0);
+        uint64 SendMailTo(CharacterDatabaseTransaction trans, MailReceiver const& receiver, MailSender const& sender,
+            MailCheckMask checked = MAIL_CHECK_MASK_NONE, uint32 deliver_delay = 0);
 
     private:
         void deleteIncludedItems(CharacterDatabaseTransaction trans, bool inDB = false);

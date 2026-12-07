@@ -718,30 +718,46 @@ namespace
 {
 static_assert(MaxItemsPerMail == MAX_MAIL_ITEMS);
 
+using MailItems = std::vector<std::vector<std::unique_ptr<Item>>>;
+
 bool IsLivingCharacter(uint64 characterGuid)
 {
     CharacterCacheEntry const* character = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(characterGuid));
     return character && !character->IsDeleted;
 }
 
-std::vector<uint64> SendPlannedMails(CharacterDatabaseTransaction transaction, std::vector<PlannedMail> const& mails, uint64 characterGuid,
-    Player* receiver, std::string const& subject, std::string const& body)
+Optional<MailItems> CreateMailItems(std::vector<PlannedMail> const& mails, Player const* receiver)
+{
+    MailItems items(mails.size());
+    for (std::size_t i = 0; i < mails.size(); ++i)
+    {
+        for (ItemGrant const& stack : mails[i].Stacks)
+        {
+            std::unique_ptr<Item> item(Item::CreateItem(stack.ItemId, stack.Count, ItemContext::NONE, receiver));
+            if (!item)
+                return {};
+
+            items[i].push_back(std::move(item));
+        }
+    }
+    return items;
+}
+
+std::vector<uint64> SendPlannedMails(CharacterDatabaseTransaction transaction, std::vector<PlannedMail> const& mails, MailItems items,
+    uint64 characterGuid, Player* receiver, std::string const& subject, std::string const& body)
 {
     std::vector<uint64> mailIds;
     mailIds.reserve(mails.size());
-    for (PlannedMail const& planned : mails)
+    for (std::size_t i = 0; i < mails.size(); ++i)
     {
         MailDraft draft(subject, body);
-        if (planned.Money)
-            draft.AddMoney(planned.Money);
+        if (mails[i].Money)
+            draft.AddMoney(mails[i].Money);
 
-        for (ItemGrant const& stack : planned.Stacks)
+        for (std::unique_ptr<Item>& item : items[i])
         {
-            if (Item* item = Item::CreateItem(stack.ItemId, stack.Count, ItemContext::NONE, receiver))
-            {
-                item->SaveToDB(transaction);
-                draft.AddItem(item);
-            }
+            item->SaveToDB(transaction);
+            draft.AddItem(item.release());
         }
 
         mailIds.push_back(draft.SendMailTo(transaction, MailReceiver(receiver, characterGuid),
@@ -783,35 +799,48 @@ void AdminService::GiveItem(std::shared_ptr<PendingOperation> operation)
     Player* connected = ObjectAccessor::FindConnectedPlayer(guid);
     Player* inWorld = ObjectAccessor::FindPlayer(guid);
 
-    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
-
+    ItemPosCountVec dest;
     uint32 countInBags = 0;
     if (inWorld)
     {
-        ItemPosCountVec dest;
         uint32 noSpace = 0;
-        uint32 storable = grant.Count;
+        countInBags = grant.Count;
         if (inWorld->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, grant.ItemId, grant.Count, &noSpace) != EQUIP_ERR_OK)
-            storable = noSpace < grant.Count ? grant.Count - noSpace : 0;
-
-        if (storable && !dest.empty())
-        {
-            if (Item* item = inWorld->StoreNewItem(dest, grant.ItemId, true, GenerateItemRandomBonusListId(grant.ItemId)))
-            {
-                inWorld->SendNewItem(item, storable, true, false);
-                inWorld->SaveInventoryAndGoldToDB(transaction);
-                countInBags = storable;
-            }
-        }
+            countInBags = noSpace < grant.Count ? grant.Count - noSpace : 0;
+        if (dest.empty())
+            countInBags = 0;
     }
 
     uint32 countMailed = grant.Count - countInBags;
-    std::vector<uint64> mailIds;
+    std::vector<PlannedMail> mails;
     if (countMailed)
+        mails = *PlanMails({ { .ItemId = grant.ItemId, .Count = countMailed, .MaxStackSize = maxStackSize } }, 0);
+
+    Optional<MailItems> mailItems = CreateMailItems(mails, connected);
+    if (!mailItems)
     {
-        Optional<std::vector<PlannedMail>> mails = PlanMails({ { .ItemId = grant.ItemId, .Count = countMailed, .MaxStackSize = maxStackSize } }, 0);
-        mailIds = SendPlannedMails(transaction, *mails, grant.CharacterGuid, connected, "Item delivery", "");
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+            Trinity::StringFormat("giveItem.itemId {} could not be created for the mail, nothing was given", grant.ItemId)));
+        return;
     }
+
+    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
+    if (countInBags)
+    {
+        Item* item = inWorld->StoreNewItem(dest, grant.ItemId, true, GenerateItemRandomBonusListId(grant.ItemId));
+        if (!item)
+        {
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+                Trinity::StringFormat("giveItem.itemId {} could not be stored in the bags, nothing was given", grant.ItemId)));
+            return;
+        }
+
+        inWorld->SendNewItem(item, countInBags, true, false);
+        inWorld->SaveInventoryAndGoldToDB(transaction);
+    }
+
+    std::vector<uint64> mailIds = SendPlannedMails(transaction, mails, std::move(*mailItems), grant.CharacterGuid, connected,
+        "Item delivery", "");
 
     ItemDelivery delivery = !countMailed ? ItemDelivery::Bags : countInBags ? ItemDelivery::BagsAndMail : ItemDelivery::Mail;
 
@@ -820,7 +849,7 @@ void AdminService::GiveItem(std::shared_ptr<PendingOperation> operation)
 
     AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
         .Result = GiveItemResponse{ .Delivery = delivery, .Online = connected != nullptr, .CountInBags = countInBags,
-            .CountMailed = countMailed, .MailIds = std::move(mailIds) } }, std::move(done));
+            .CountMailed = countMailed, .MailIds = std::move(mailIds) } }, std::move(done), grant.Reason);
 }
 
 void AdminService::SendMail(std::shared_ptr<PendingOperation> operation)
@@ -859,34 +888,42 @@ void AdminService::SendMail(std::shared_ptr<PendingOperation> operation)
 
     Player* connected = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(mail.CharacterGuid));
 
+    Optional<MailItems> mailItems = CreateMailItems(*mails, connected);
+    if (!mailItems)
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+            "sendMail.items could not be created, nothing was sent"));
+        return;
+    }
+
     CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
-    std::vector<uint64> mailIds = SendPlannedMails(transaction, *mails, mail.CharacterGuid, connected, mail.Subject, mail.Body);
+    std::vector<uint64> mailIds = SendPlannedMails(transaction, *mails, std::move(*mailItems), mail.CharacterGuid, connected, mail.Subject,
+        mail.Body);
 
     std::string done = Trinity::StringFormat("sends {} mails with {} copper and {} item kinds to character {}{}", mailIds.size(), mail.Money,
         mail.Items.size(), mail.CharacterGuid, connected ? ", online" : "");
 
     AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
-        .Result = SendMailResponse{ .Online = connected != nullptr, .MailIds = std::move(mailIds) } }, std::move(done));
+        .Result = SendMailResponse{ .Online = connected != nullptr, .MailIds = std::move(mailIds) } }, std::move(done), mail.Reason);
 }
 
-void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response, std::string done)
+void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction,
+    AdminResponse response, std::string done, std::string_view reason)
 {
     _transactions.AddCallback(CharacterDatabase.AsyncCommitTransaction(transaction)).AfterComplete(
-        [operation, response = std::move(response), done = std::move(done)](bool written) mutable
+        [operation, response = std::move(response), done = std::move(done), reason = std::string(reason)](bool written) mutable
     {
-        AdminRequest const& request = operation->Request;
-        std::string_view reason = request.Op == Operation::GiveItem ? request.GiveItem.Reason : request.SendMail.Reason;
+        RequestContext const& context = operation->Request.Context;
         if (!written)
         {
             TC_LOG_ERROR("server.admin", "Request {}: the characters database did not write: operator account {} {}: {}",
-                request.Context.RequestId, request.Context.OperatorAccountId, done, reason);
-            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+                context.RequestId, context.OperatorAccountId, done, reason);
+            operation->Response.set_value(Reject(context.RequestId, RejectionCode::Internal,
                 "the characters database did not write the delivery"));
             return;
         }
 
-        TC_LOG_INFO("server.admin", "Request {}: operator account {} {}: {}", request.Context.RequestId,
-            request.Context.OperatorAccountId, done, reason);
+        TC_LOG_INFO("server.admin", "Request {}: operator account {} {}: {}", context.RequestId, context.OperatorAccountId, done, reason);
         operation->Response.set_value(std::move(response));
     });
 }

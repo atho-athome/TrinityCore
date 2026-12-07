@@ -128,7 +128,8 @@ private:
     void SetAccountPermission(std::shared_ptr<PendingOperation> operation);
     void GiveItem(std::shared_ptr<PendingOperation> operation);
     void SendMail(std::shared_ptr<PendingOperation> operation);
-    void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response, std::string done);
+    void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
+        std::string done, std::string_view reason);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;

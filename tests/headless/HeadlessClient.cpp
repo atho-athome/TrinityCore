@@ -123,7 +123,8 @@ uint32 ClientWire(uint32 coreOpcode)
     return itr->second;
 }
 
-std::array<uint8, 32> DeriveEncryptKey(std::array<uint8, 40> const& sessionKey, std::array<uint8, 32> const& localChallenge, std::array<uint8, 32> const& serverChallenge)
+std::array<uint8, 32> DeriveEncryptKey(std::array<uint8, 40> const& sessionKey, std::array<uint8, 32> const& localChallenge,
+    std::array<uint8, 32> const& serverChallenge)
 {
     Trinity::Crypto::HMAC_SHA512 hmac(sessionKey);
     hmac.UpdateData(localChallenge);

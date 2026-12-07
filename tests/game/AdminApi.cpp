@@ -364,7 +364,8 @@ TEST_CASE("A GiveItem request needs a reason of at most 255 bytes", "[admin]")
     CHECK(RejectionOf(GiveItemJson(R"({"characterGuid":42,"itemId":6948,"count":1})")).Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(GiveItemJson(R"({"characterGuid":42,"itemId":6948,"count":1,"reason":" \t\n "})")).Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(GiveItemJson(R"({"characterGuid":42,"itemId":6948,"count":1,"reason":7})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(GiveItemJson(R"({"characterGuid":42,"itemId":6948,"count":1,"reason":")" + std::string(256, 'a') + R"("})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(GiveItemJson(R"({"characterGuid":42,"itemId":6948,"count":1,"reason":")" + std::string(256, 'a') + R"("})"))
+        .Code == RejectionCode::InvalidRequest);
 
     auto atLimit = ParseAdminRequest(GiveItemJson(R"({"characterGuid":42,"itemId":6948,"count":1,"reason":" )" + std::string(255, 'a') + R"( "})"));
     REQUIRE(std::holds_alternative<AdminRequest>(atLimit));
@@ -414,7 +415,8 @@ TEST_CASE("A SendMail request takes proto field names and needs only one of body
 
     CHECK(std::holds_alternative<AdminRequest>(ParseAdminRequest(SendMailJson(R"({"characterGuid":42,"subject":"Hi","body":"text","reason":"x"})"))));
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"Hi","reason":"x"})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"Hi","body":"  \n ","money":0,"items":[],"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"Hi","body":"  \n ","money":0,"items":[],"reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
 }
 
 TEST_CASE("A mail has a subject of 1 to 128 bytes and a body of at most 8000 bytes", "[admin]")
@@ -422,8 +424,10 @@ TEST_CASE("A mail has a subject of 1 to 128 bytes and a body of at most 8000 byt
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"body":"b","reason":"x"})")).Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"   ","body":"b","reason":"x"})")).Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":5,"body":"b","reason":"x"})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":")" + std::string(129, 's') + R"(","body":"b","reason":"x"})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","body":")" + std::string(8001, 'b') + R"(","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":")" + std::string(129, 's') + R"(","body":"b","reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","body":")" + std::string(8001, 'b') + R"(","reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","body":false,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
 
     auto atLimit = ParseAdminRequest(SendMailJson(R"({"characterGuid":42,"subject":" )" + std::string(128, 's') + R"( ","body":")"
@@ -443,13 +447,17 @@ TEST_CASE("A mail carries at most the most money a character can hold", "[admin]
 
 TEST_CASE("Mailed items name a positive item id and at least one item each", "[admin]")
 {
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":{"itemId":6948,"count":1},"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":{"itemId":6948,"count":1},"reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[6948],"reason":"x"})")).Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"count":1}],"reason":"x"})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"itemId":0,"count":1}],"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"itemId":0,"count":1}],"reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"itemId":6948}],"reason":"x"})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"itemId":6948,"count":0}],"reason":"x"})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"itemId":6948,"count":1},{"itemId":6948,"count":-1}],"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"itemId":6948,"count":0}],"reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","items":[{"itemId":6948,"count":1},{"itemId":6948,"count":-1}],"reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
 }
 
 TEST_CASE("A SendMail request names a character and needs a reason of at most 255 bytes", "[admin]")
@@ -458,7 +466,8 @@ TEST_CASE("A SendMail request names a character and needs a reason of at most 25
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":0,"subject":"s","body":"b","reason":"x"})")).Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","body":"b"})")).Code == RejectionCode::InvalidRequest);
     CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","body":"b","reason":""})")).Code == RejectionCode::InvalidRequest);
-    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","body":"b","reason":")" + std::string(256, 'a') + R"("})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(SendMailJson(R"({"characterGuid":42,"subject":"s","body":"b","reason":")" + std::string(256, 'a') + R"("})"))
+        .Code == RejectionCode::InvalidRequest);
 }
 
 TEST_CASE("Mailed items are split into full stacks, 16 to a mail, with the money on the first mail", "[admin]")
@@ -550,7 +559,8 @@ TEST_CASE("An unknown character or item is not found", "[admin]")
 {
     std::string json = ToJson(Reject("req-13", RejectionCode::NotFound, "giveItem.itemId 999999 is not an item"));
 
-    CHECK(json == R"({"requestId":"req-13","rejection":{"code":"REJECTION_CODE_NOT_FOUND","message":"giveItem.itemId 999999 is not an item","requiredPermission":0}})");
+    CHECK(json ==
+        R"({"requestId":"req-13","rejection":{"code":"REJECTION_CODE_NOT_FOUND","message":"giveItem.itemId 999999 is not an item","requiredPermission":0}})");
     CHECK(HttpStatusFor(Reject("r", RejectionCode::NotFound, "")) == 404);
 }
 
@@ -1051,6 +1061,7 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     std::string proto = ReadAdminProto();
 
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GiveItemRequest")) == std::vector<std::string>{ "characterGuid", "itemId", "count", "reason" });
-    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "SendMailRequest")) == std::vector<std::string>{ "characterGuid", "subject", "body", "money", "items", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "SendMailRequest"))
+        == std::vector<std::string>{ "characterGuid", "subject", "body", "money", "items", "reason" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ItemGrant")) == std::vector<std::string>{ "itemId", "count" });
 }
