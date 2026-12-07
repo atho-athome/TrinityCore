@@ -573,6 +573,198 @@ TEST_CASE("The operator must be a real account", "[admin]")
     CHECK(RejectionOf(R"({"context":{"operatorAccountId":4294967296,"requestId":"r"},"serverStatus":{}})").Code == RejectionCode::InvalidRequest);
 }
 
+namespace
+{
+std::string OperationJson(std::string const& operation, std::string const& body)
+{
+    return R"({"context":{"operatorAccountId":7,"requestId":"r"},")" + operation + R"(":)" + body + "}";
+}
+}
+
+TEST_CASE("A Teleport request names the character, the map, the position, the orientation and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("teleport",
+        R"({"characterGuid":"42","mapId":1,"positionX":-618.5,"positionY":-4251.75,"positionZ":38.75,"orientation":3.5,"reason":" ticket 7 "})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::Teleport);
+    CHECK(request.Teleport.CharacterGuid == 42);
+    CHECK(request.Teleport.MapId == 1);
+    CHECK(request.Teleport.PositionX == -618.5f);
+    CHECK(request.Teleport.PositionY == -4251.75f);
+    CHECK(request.Teleport.PositionZ == 38.75f);
+    CHECK(request.Teleport.Orientation == 3.5f);
+    CHECK(request.Teleport.Reason == "ticket 7");
+}
+
+TEST_CASE("A Teleport request leaves out what is zero, as proto3 JSON does, and takes proto field names", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("teleport", R"({"character_guid":42,"position_y":"12.5","reason":"x"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    TeleportRequest const& teleport = std::get<AdminRequest>(parsed).Teleport;
+    CHECK(teleport.CharacterGuid == 42);
+    CHECK(teleport.MapId == 0);
+    CHECK(teleport.PositionX == 0.0f);
+    CHECK(teleport.PositionY == 12.5f);
+    CHECK(teleport.PositionZ == 0.0f);
+    CHECK(teleport.Orientation == 0.0f);
+}
+
+TEST_CASE("A Teleport request names a character, a map id and finite coordinates and needs a reason", "[admin]")
+{
+    CHECK(RejectionOf(OperationJson("teleport", R"({"mapId":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleport", R"({"characterGuid":42,"mapId":-1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleport", R"({"characterGuid":42,"positionX":"west","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleport", R"({"characterGuid":42,"positionZ":"NaN","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleport", R"({"characterGuid":42,"positionX":1e300,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleport", R"({"characterGuid":42,"orientation":true,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleport", R"({"characterGuid":42,"mapId":1})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleport", R"({"characterGuid":42,"mapId":1,"reason":")" + std::string(256, 'a') + R"("})"))
+        .Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A TeleportToPlayer request names the character and the character to go to", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("teleportToPlayer", R"({"characterGuid":42,"targetCharacterGuid":"43","reason":"x"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::TeleportToPlayer);
+    CHECK(request.TeleportToPlayer.CharacterGuid == 42);
+    CHECK(request.TeleportToPlayer.TargetCharacterGuid == 43);
+    CHECK(request.TeleportToPlayer.Reason == "x");
+
+    CHECK(RejectionOf(OperationJson("teleport_to_player", R"({"characterGuid":42,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleportToPlayer", R"({"characterGuid":42,"targetCharacterGuid":42,"reason":"x"})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("teleportToPlayer", R"({"characterGuid":42,"targetCharacterGuid":43})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("Summon and Unstuck name the character and the reason", "[admin]")
+{
+    auto summon = ParseAdminRequest(OperationJson("summon", R"({"characterGuid":42,"reason":"stuck in a wall"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(summon));
+    CHECK(std::get<AdminRequest>(summon).Op == Operation::Summon);
+    CHECK(std::get<AdminRequest>(summon).Summon.CharacterGuid == 42);
+    CHECK(std::get<AdminRequest>(summon).Summon.Reason == "stuck in a wall");
+
+    auto unstuck = ParseAdminRequest(OperationJson("unstuck", R"({"character_guid":"42","reason":"x"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(unstuck));
+    CHECK(std::get<AdminRequest>(unstuck).Op == Operation::Unstuck);
+    CHECK(std::get<AdminRequest>(unstuck).Unstuck.CharacterGuid == 42);
+
+    CHECK(RejectionOf(OperationJson("summon", R"({"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("summon", R"({"characterGuid":42,"reason":"  "})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("unstuck", R"({"characterGuid":0,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("unstuck", R"({"characterGuid":42})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A SetAtLoginFlags request sets the rename flag, the customize flag or both", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("setAtLoginFlags", R"({"characterGuid":42,"rename":true,"reason":"offensive name"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::SetAtLoginFlags);
+    CHECK(request.SetAtLoginFlags.CharacterGuid == 42);
+    CHECK(request.SetAtLoginFlags.Rename);
+    CHECK_FALSE(request.SetAtLoginFlags.Customize);
+    CHECK(request.SetAtLoginFlags.Reason == "offensive name");
+
+    auto both = ParseAdminRequest(OperationJson("set_at_login_flags", R"({"characterGuid":42,"rename":true,"customize":true,"reason":"x"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(both));
+    CHECK(std::get<AdminRequest>(both).SetAtLoginFlags.Rename);
+    CHECK(std::get<AdminRequest>(both).SetAtLoginFlags.Customize);
+
+    CHECK(RejectionOf(OperationJson("setAtLoginFlags", R"({"characterGuid":42,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("setAtLoginFlags", R"({"characterGuid":42,"rename":false,"customize":false,"reason":"x"})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("setAtLoginFlags", R"({"characterGuid":42,"rename":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("setAtLoginFlags", R"({"rename":true,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("setAtLoginFlags", R"({"characterGuid":42,"rename":true})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A RenameCharacter request names the character, the new name and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("renameCharacter", R"({"characterGuid":42,"newName":" Thrall ","reason":"x"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::RenameCharacter);
+    CHECK(request.RenameCharacter.CharacterGuid == 42);
+    CHECK(request.RenameCharacter.NewName == "Thrall");
+
+    CHECK(RejectionOf(OperationJson("renameCharacter", R"({"characterGuid":42,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("renameCharacter", R"({"characterGuid":42,"newName":"   ","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("renameCharacter", R"({"characterGuid":42,"newName":7,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("renameCharacter", R"({"characterGuid":42,"newName":")" + std::string(49, 'a') + R"(","reason":"x"})"))
+        .Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("rename_character", R"({"newName":"Thrall","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("renameCharacter", R"({"characterGuid":42,"newName":"Thrall"})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("Moving a character, its login flags and its name need the character modify permission", "[admin]")
+{
+    std::set<uint32> modifier = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY };
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE, rbac::RBAC_PERM_ADMIN_ITEM_GRANT };
+
+    for (Operation op : { Operation::Teleport, Operation::TeleportToPlayer, Operation::Summon, Operation::Unstuck, Operation::SetAtLoginFlags,
+        Operation::RenameCharacter })
+    {
+        CHECK_FALSE(CheckPermission(op, modifier).has_value());
+        Optional<Rejection> denied = CheckPermission(op, everythingElse);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1108);
+    }
+
+    CHECK(OperationName(Operation::Teleport) == "teleport");
+    CHECK(OperationName(Operation::TeleportToPlayer) == "teleportToPlayer");
+    CHECK(OperationName(Operation::Summon) == "summon");
+    CHECK(OperationName(Operation::Unstuck) == "unstuck");
+    CHECK(OperationName(Operation::SetAtLoginFlags) == "setAtLoginFlags");
+    CHECK(OperationName(Operation::RenameCharacter) == "renameCharacter");
+}
+
+TEST_CASE("A teleport answer says whether the character was online and where it went, under the operation it answers", "[admin]")
+{
+    TeleportResponse moved{ .Online = true, .MapId = 1, .PositionX = -618.5f, .PositionY = -4251.75f, .PositionZ = 38.75f, .Orientation = 3.5f,
+        .ZoneId = 14 };
+
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-20", .Result = TeleportResult{ .Op = Operation::Teleport, .Moved = moved } }) ==
+        R"({"requestId":"req-20","teleport":{"online":true,"mapId":1,"positionX":-618.5,"positionY":-4251.75,"positionZ":38.75,"orientation":3.5,)"
+        R"("zoneId":14}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = TeleportResult{ .Op = Operation::TeleportToPlayer, .Moved = {} } }) ==
+        R"({"requestId":"r","teleportToPlayer":{"online":false,"mapId":0,"positionX":0.0,"positionY":0.0,"positionZ":0.0,"orientation":0.0,"zoneId":0}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = TeleportResult{ .Op = Operation::Summon, .Moved = {} } }).starts_with(
+        R"({"requestId":"r","summon":{)"));
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = TeleportResult{ .Op = Operation::Unstuck, .Moved = {} } }).starts_with(
+        R"({"requestId":"r","unstuck":{)"));
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = TeleportResult{ .Op = Operation::Teleport, .Moved = {} } }) == 200);
+}
+
+TEST_CASE("Login flag and rename answers say whether the character was online", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-21", .Result = SetAtLoginFlagsResponse{ .Online = true } })
+        == R"({"requestId":"req-21","setAtLoginFlags":{"online":true}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-22", .Result = RenameCharacterResponse{ .PreviousName = "Thrall", .NewName = "Go\"el",
+        .Online = false } }) == R"({"requestId":"req-22","renameCharacter":{"previousName":"Thrall","newName":"Go\"el","online":false}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = SetAtLoginFlagsResponse{} }) == 200);
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = RenameCharacterResponse{} }) == 200);
+}
+
+TEST_CASE("A taken name or a character that has to be in the world conflicts", "[admin]")
+{
+    std::string json = ToJson(Reject("req-23", RejectionCode::Conflict, "renameCharacter.newName Thrall is taken"));
+
+    CHECK(json ==
+        R"({"requestId":"req-23","rejection":{"code":"REJECTION_CODE_CONFLICT","message":"renameCharacter.newName Thrall is taken","requiredPermission":0}})");
+    CHECK(HttpStatusFor(Reject("r", RejectionCode::Conflict, "")) == 409);
+}
+
 TEST_CASE("Proto field names and quoted numbers are read as the proto3 JSON mapping allows", "[admin]")
 {
     auto parsed = ParseAdminRequest(R"({"context":{"operator_account_id":"42","request_id":"req-2"},"server_status":{}})");
@@ -812,11 +1004,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.5, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.6, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":5},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":6},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -868,6 +1060,8 @@ TEST_CASE("The HTTP status follows the outcome", "[admin]")
     CHECK(HttpStatusFor(rejected(RejectionCode::PermissionDenied)) == 403);
     CHECK(HttpStatusFor(rejected(RejectionCode::Unavailable)) == 503);
     CHECK(HttpStatusFor(rejected(RejectionCode::Internal)) == 500);
+    CHECK(HttpStatusFor(rejected(RejectionCode::NotFound)) == 404);
+    CHECK(HttpStatusFor(rejected(RejectionCode::Conflict)) == 409);
 }
 
 TEST_CASE("Update diff average and maximum cover only the most recent ticks", "[admin]")
@@ -979,6 +1173,19 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = SendMailResponse{} }).c_str());
     CHECK(JsonKeys(document["sendMail"]) == ProtoJsonNames(ProtoBlock(proto, "message", "SendMailResponse")));
 
+    for (auto [op, key] : { std::pair{ Operation::Teleport, "teleport" }, std::pair{ Operation::TeleportToPlayer, "teleportToPlayer" },
+        std::pair{ Operation::Summon, "summon" }, std::pair{ Operation::Unstuck, "unstuck" } })
+    {
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = TeleportResult{ .Op = op, .Moved = {} } }).c_str());
+        CHECK(JsonKeys(document[key]) == ProtoJsonNames(ProtoBlock(proto, "message", "TeleportResponse")));
+    }
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = SetAtLoginFlagsResponse{} }).c_str());
+    CHECK(JsonKeys(document["setAtLoginFlags"]) == ProtoJsonNames(ProtoBlock(proto, "message", "SetAtLoginFlagsResponse")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = RenameCharacterResponse{} }).c_str());
+    CHECK(JsonKeys(document["renameCharacter"]) == ProtoJsonNames(ProtoBlock(proto, "message", "RenameCharacterResponse")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1011,7 +1218,7 @@ TEST_CASE("Rejection codes are written with the enum names of admin_api.proto", 
     std::string block = ProtoBlock(proto, "enum", "RejectionCode");
 
     for (RejectionCode code : { RejectionCode::Unspecified, RejectionCode::InvalidRequest, RejectionCode::UnknownOperation,
-        RejectionCode::PermissionDenied, RejectionCode::Unavailable, RejectionCode::Internal, RejectionCode::NotFound })
+        RejectionCode::PermissionDenied, RejectionCode::Unavailable, RejectionCode::Internal, RejectionCode::NotFound, RejectionCode::Conflict })
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Code = code } }).c_str());
@@ -1064,4 +1271,13 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "SendMailRequest"))
         == std::vector<std::string>{ "characterGuid", "subject", "body", "money", "items", "reason" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ItemGrant")) == std::vector<std::string>{ "itemId", "count" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "TeleportRequest"))
+        == std::vector<std::string>{ "characterGuid", "mapId", "positionX", "positionY", "positionZ", "orientation", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "TeleportToPlayerRequest"))
+        == std::vector<std::string>{ "characterGuid", "targetCharacterGuid", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "SummonRequest")) == std::vector<std::string>{ "characterGuid", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "UnstuckRequest")) == std::vector<std::string>{ "characterGuid", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "SetAtLoginFlagsRequest"))
+        == std::vector<std::string>{ "characterGuid", "rename", "customize", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "RenameCharacterRequest")) == std::vector<std::string>{ "characterGuid", "newName", "reason" });
 }

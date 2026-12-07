@@ -37,6 +37,8 @@
 #include <string_view>
 #include <vector>
 
+class WorldLocation;
+
 namespace Trinity::Admin
 {
 struct MutualTlsConfig;
@@ -128,6 +130,14 @@ private:
     void SetAccountPermission(std::shared_ptr<PendingOperation> operation);
     void GiveItem(std::shared_ptr<PendingOperation> operation);
     void SendMail(std::shared_ptr<PendingOperation> operation);
+    void Teleport(std::shared_ptr<PendingOperation> operation);
+    void TeleportToPlayer(std::shared_ptr<PendingOperation> operation);
+    void Summon(std::shared_ptr<PendingOperation> operation);
+    void Unstuck(std::shared_ptr<PendingOperation> operation);
+    void SetAtLoginFlags(std::shared_ptr<PendingOperation> operation);
+    void RenameCharacter(std::shared_ptr<PendingOperation> operation);
+    void MoveCharacter(std::shared_ptr<PendingOperation> operation, uint64 characterGuid, WorldLocation const& destination, std::string what,
+        std::string_view reason);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
         std::string done, std::string_view reason);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
