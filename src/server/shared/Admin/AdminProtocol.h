@@ -51,15 +51,38 @@ enum class RejectionCode : uint8
     Conflict         = 7
 };
 
+enum class RejectionDetail : uint8
+{
+    Unspecified                  = 0,
+    CharacterNotFound            = 1,
+    TargetCharacterNotFound      = 2,
+    ItemNotFound                 = 3,
+    HomeNotFound                 = 4,
+    InvalidDestination           = 5,
+    InvalidCharacterName         = 6,
+    CharacterNameUnchanged       = 7,
+    CharacterNameTaken           = 8,
+    CharacterBusy                = 9,
+    TargetNotInWorld             = 10,
+    OperatorNotInWorld           = 11,
+    InstanceNeedsOnlineCharacter = 12,
+    InstanceGroupMismatch        = 13,
+    InstanceNeedsGmMode          = 14,
+    BattlegroundNeedsGmMode      = 15,
+    InstanceEntryRefused         = 16
+};
+
 struct Rejection
 {
     RejectionCode Code = RejectionCode::Unspecified;
     std::string Message;
     uint32 RequiredPermission = 0;
+    RejectionDetail Detail = RejectionDetail::Unspecified;
 };
 
 TC_SHARED_API bool IsValidRequestId(std::string_view requestId);
 TC_SHARED_API std::string_view RejectionCodeName(RejectionCode code);
+TC_SHARED_API std::string_view RejectionDetailName(RejectionDetail detail);
 TC_SHARED_API uint32 HttpStatusFor(Rejection const* rejection);
 TC_SHARED_API Rejection PermissionDenied(uint32 requiredPermission);
 }

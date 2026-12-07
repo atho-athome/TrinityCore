@@ -49,6 +49,30 @@ std::string_view RejectionCodeName(RejectionCode code)
     }
 }
 
+std::string_view RejectionDetailName(RejectionDetail detail)
+{
+    switch (detail)
+    {
+        case RejectionDetail::CharacterNotFound: return "REJECTION_DETAIL_CHARACTER_NOT_FOUND";
+        case RejectionDetail::TargetCharacterNotFound: return "REJECTION_DETAIL_TARGET_CHARACTER_NOT_FOUND";
+        case RejectionDetail::ItemNotFound: return "REJECTION_DETAIL_ITEM_NOT_FOUND";
+        case RejectionDetail::HomeNotFound: return "REJECTION_DETAIL_HOME_NOT_FOUND";
+        case RejectionDetail::InvalidDestination: return "REJECTION_DETAIL_INVALID_DESTINATION";
+        case RejectionDetail::InvalidCharacterName: return "REJECTION_DETAIL_INVALID_CHARACTER_NAME";
+        case RejectionDetail::CharacterNameUnchanged: return "REJECTION_DETAIL_CHARACTER_NAME_UNCHANGED";
+        case RejectionDetail::CharacterNameTaken: return "REJECTION_DETAIL_CHARACTER_NAME_TAKEN";
+        case RejectionDetail::CharacterBusy: return "REJECTION_DETAIL_CHARACTER_BUSY";
+        case RejectionDetail::TargetNotInWorld: return "REJECTION_DETAIL_TARGET_NOT_IN_WORLD";
+        case RejectionDetail::OperatorNotInWorld: return "REJECTION_DETAIL_OPERATOR_NOT_IN_WORLD";
+        case RejectionDetail::InstanceNeedsOnlineCharacter: return "REJECTION_DETAIL_INSTANCE_NEEDS_ONLINE_CHARACTER";
+        case RejectionDetail::InstanceGroupMismatch: return "REJECTION_DETAIL_INSTANCE_GROUP_MISMATCH";
+        case RejectionDetail::InstanceNeedsGmMode: return "REJECTION_DETAIL_INSTANCE_NEEDS_GM_MODE";
+        case RejectionDetail::BattlegroundNeedsGmMode: return "REJECTION_DETAIL_BATTLEGROUND_NEEDS_GM_MODE";
+        case RejectionDetail::InstanceEntryRefused: return "REJECTION_DETAIL_INSTANCE_ENTRY_REFUSED";
+        default: return "REJECTION_DETAIL_UNSPECIFIED";
+    }
+}
+
 uint32 HttpStatusFor(Rejection const* rejection)
 {
     if (!rejection)
@@ -155,6 +179,7 @@ void WriteRejection(JsonWriter& writer, Rejection const& rejection)
     writer.Key("code"); WriteString(writer, RejectionCodeName(rejection.Code));
     writer.Key("message"); WriteString(writer, rejection.Message);
     writer.Key("requiredPermission"); writer.Uint(rejection.RequiredPermission);
+    writer.Key("detail"); WriteString(writer, RejectionDetailName(rejection.Detail));
     writer.EndObject();
 }
 

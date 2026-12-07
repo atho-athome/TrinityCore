@@ -3685,12 +3685,14 @@ StatusServer.StallSeconds = 10
 #                     character an item (into the bags when the character is in the world and
 #                     they have room, the rest by mail) and sends a GM mail with money and items
 #                     (16 item stacks per mail, more mails when needed); mail arrives at once.
-#                     With 1108 it teleports a character to a map and position in the open
-#                     world, next to another character in the world or next to the operator's
-#                     own character (summon), sends it to its home bind (unstuck), sets the
-#                     rename and customize flags for its next login and renames it at once (an
-#                     online character is kicked). An offline character is moved in the
-#                     characters database.
+#                     With 1108 it teleports a character to a map and position (like .tele, also
+#                     into dungeons and raids, not into battlegrounds), next to another character
+#                     in the world (like .appear) or next to the operator's own character (like
+#                     .summon), with the same group and GM mode rules for instances, sends it to
+#                     its home bind (unstuck), sets the rename and customize flags for its next
+#                     login and renames it at once (an online character is kicked). An offline
+#                     character is moved in the characters database; only an online one can
+#                     join another character's instance.
 #                     GET /v1/events on the same port upgrades to a WebSocket (RFC 6455) and
 #                     streams events as JSON text frames, one event per frame: player login and
 #                     logout with the new player count, the shutdown countdown (when it is

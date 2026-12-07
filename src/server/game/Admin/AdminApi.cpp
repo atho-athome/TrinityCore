@@ -398,6 +398,11 @@ AdminResponse Reject(std::string requestId, RejectionCode code, std::string mess
     return { .RequestId = std::move(requestId), .Result = Rejection{ .Code = code, .Message = std::move(message) } };
 }
 
+AdminResponse Reject(std::string requestId, RejectionCode code, RejectionDetail detail, std::string message)
+{
+    return { .RequestId = std::move(requestId), .Result = Rejection{ .Code = code, .Message = std::move(message), .Detail = detail } };
+}
+
 std::string ToJson(AdminResponse const& response)
 {
     rapidjson::StringBuffer buffer;

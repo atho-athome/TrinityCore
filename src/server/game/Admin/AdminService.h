@@ -37,6 +37,7 @@
 #include <string_view>
 #include <vector>
 
+class Player;
 class WorldLocation;
 
 namespace Trinity::Admin
@@ -136,8 +137,8 @@ private:
     void Unstuck(std::shared_ptr<PendingOperation> operation);
     void SetAtLoginFlags(std::shared_ptr<PendingOperation> operation);
     void RenameCharacter(std::shared_ptr<PendingOperation> operation);
-    void MoveCharacter(std::shared_ptr<PendingOperation> operation, uint64 characterGuid, WorldLocation const& destination, std::string what,
-        std::string_view reason);
+    void MoveCharacter(std::shared_ptr<PendingOperation> operation, uint64 characterGuid, WorldLocation const& destination, Player* anchor,
+        std::string_view what, std::string_view reason);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
         std::string done, std::string_view reason);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
