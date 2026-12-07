@@ -73,6 +73,13 @@ std::string_view RejectionDetailName(RejectionDetail detail)
         case RejectionDetail::AccountNotFound: return "REJECTION_DETAIL_ACCOUNT_NOT_FOUND";
         case RejectionDetail::IpNotKnown: return "REJECTION_DETAIL_IP_NOT_KNOWN";
         case RejectionDetail::AlreadyBanned: return "REJECTION_DETAIL_ALREADY_BANNED";
+        case RejectionDetail::EntryNotFound: return "REJECTION_DETAIL_ENTRY_NOT_FOUND";
+        case RejectionDetail::EntryNotSpawnable: return "REJECTION_DETAIL_ENTRY_NOT_SPAWNABLE";
+        case RejectionDetail::MapNotPersistent: return "REJECTION_DETAIL_MAP_NOT_PERSISTENT";
+        case RejectionDetail::InstanceNotFound: return "REJECTION_DETAIL_INSTANCE_NOT_FOUND";
+        case RejectionDetail::GridNotLoaded: return "REJECTION_DETAIL_GRID_NOT_LOADED";
+        case RejectionDetail::SpawnNotFound: return "REJECTION_DETAIL_SPAWN_NOT_FOUND";
+        case RejectionDetail::SpawnNotManageable: return "REJECTION_DETAIL_SPAWN_NOT_MANAGEABLE";
         default: return "REJECTION_DETAIL_UNSPECIFIED";
     }
 }

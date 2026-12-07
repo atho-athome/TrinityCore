@@ -17,6 +17,7 @@
 
 #include "AdminService.h"
 #include "AccountMgr.h"
+#include "AdminSpawns.h"
 #include "AdminTls.h"
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -583,7 +584,7 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
     rbac::RBACData operatorRbac(request.Context.OperatorAccountId, "", _realmId, operation->SecurityLevel);
     operatorRbac.LoadFromDBCallback(operation->Permissions);
 
-    if (Optional<Rejection> denied = CheckPermission(request.Op, operatorRbac.GetPermissions()))
+    if (Optional<Rejection> denied = CheckPermission(request, operatorRbac.GetPermissions()))
     {
         TC_LOG_INFO("server.admin", "Request {}: operator account {} lacks permission {} for {}", request.Context.RequestId,
             request.Context.OperatorAccountId, denied->RequiredPermission, OperationName(request.Op));
@@ -658,6 +659,15 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return { .RequestId = request.Context.RequestId, .Result = GetCharacter(request.GetCharacter) };
         case Operation::GetItemTooltips:
             return { .RequestId = request.Context.RequestId, .Result = GetItemTooltips(request.GetItemTooltips) };
+        case Operation::SpawnCreature:
+        case Operation::SpawnGameObject:
+            return HandleSpawn(request);
+        case Operation::DeleteSpawn:
+            return HandleDeleteSpawn(request);
+        case Operation::MoveSpawn:
+            return HandleMoveSpawn(request);
+        case Operation::ListSpawnsNear:
+            return HandleListSpawnsNear(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:

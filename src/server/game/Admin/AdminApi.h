@@ -20,6 +20,7 @@
 
 #include "AdminProtocol.h"
 #include "Define.h"
+#include "ObjectGuid.h"
 #include "Optional.h"
 #include <set>
 #include <string>
@@ -45,8 +46,12 @@ constexpr std::size_t MaxCharacterNameLength = 48;
 constexpr uint32 MaxMuteMinutes = 525600;
 constexpr std::size_t MaxAnnounceTextLength = 255;
 constexpr uint32 DefaultLauncherAnnouncementSeconds = 86400;
+constexpr uint32 MaxSpawnDespawnSeconds = 604800;
+constexpr float MaxSpawnSearchRadius = 250.0f;
+constexpr uint32 DefaultSpawnSearchResults = 100;
+constexpr uint32 MaxSpawnSearchResults = 500;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 9 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 10 };
 
 struct HandshakeResponse
 {
@@ -75,7 +80,12 @@ enum class Operation : uint8
     Kick,
     Mute,
     Ban,
-    Announce
+    Announce,
+    SpawnCreature,
+    SpawnGameObject,
+    DeleteSpawn,
+    MoveSpawn,
+    ListSpawnsNear
 };
 
 enum class BanTarget : uint32
@@ -93,6 +103,13 @@ enum class AnnounceType : uint32
     Notify = 2,
     RaidWarning = 3,
     Launcher = 4
+};
+
+enum class SpawnKind : uint32
+{
+    Unspecified = 0,
+    Creature = 1,
+    GameObject = 2
 };
 
 enum class AccountPermissionState : uint8
@@ -233,6 +250,61 @@ struct AnnounceRequest
     uint32 DurationSeconds = 0;
 };
 
+struct SpawnRequest
+{
+    uint32 Entry = 0;
+    uint32 MapId = 0;
+    uint32 InstanceId = 0;
+    float PositionX = 0.0f;
+    float PositionY = 0.0f;
+    float PositionZ = 0.0f;
+    float Orientation = 0.0f;
+    bool Persistent = false;
+    uint32 PhaseId = 0;
+    uint32 DespawnAfterSeconds = 0;
+    std::string Reason;
+};
+
+struct SpawnRef
+{
+    SpawnKind Kind = SpawnKind::Unspecified;
+    uint64 SpawnId = 0;
+    ObjectGuid Guid;
+    uint32 MapId = 0;
+    uint32 InstanceId = 0;
+
+    bool IsPersistent() const { return SpawnId != 0; }
+};
+
+struct DeleteSpawnRequest
+{
+    SpawnRef Spawn;
+    std::string Reason;
+};
+
+struct MoveSpawnRequest
+{
+    SpawnRef Spawn;
+    float PositionX = 0.0f;
+    float PositionY = 0.0f;
+    float PositionZ = 0.0f;
+    float Orientation = 0.0f;
+    std::string Reason;
+};
+
+struct ListSpawnsNearRequest
+{
+    uint32 MapId = 0;
+    uint32 InstanceId = 0;
+    float PositionX = 0.0f;
+    float PositionY = 0.0f;
+    float PositionZ = 0.0f;
+    float Radius = 0.0f;
+    uint32 Limit = DefaultSpawnSearchResults;
+    SpawnKind Kind = SpawnKind::Unspecified;
+    uint32 Entry = 0;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -253,6 +325,10 @@ struct AdminRequest
     MuteRequest Mute;
     BanRequest Ban;
     AnnounceRequest Announce;
+    SpawnRequest Spawn;
+    DeleteSpawnRequest DeleteSpawn;
+    MoveSpawnRequest MoveSpawn;
+    ListSpawnsNearRequest ListSpawnsNear;
 };
 
 struct StackableGrant
@@ -469,12 +545,53 @@ struct AnnounceResponse
     int64 ExpiresAtUnix = 0;
 };
 
+struct SpawnInfo
+{
+    SpawnKind Kind = SpawnKind::Unspecified;
+    uint32 Entry = 0;
+    std::string Name;
+    bool Persistent = false;
+    uint64 SpawnId = 0;
+    std::string Guid;
+    uint32 MapId = 0;
+    uint32 InstanceId = 0;
+    float PositionX = 0.0f;
+    float PositionY = 0.0f;
+    float PositionZ = 0.0f;
+    float Orientation = 0.0f;
+    uint32 PhaseId = 0;
+    bool GridLoaded = false;
+    bool InWorld = false;
+    float Distance = 0.0f;
+    int64 DespawnAtUnix = 0;
+};
+
+struct SpawnResult
+{
+    Operation Op = Operation::SpawnCreature;
+    SpawnInfo Spawn;
+};
+
+struct DeleteSpawnResponse
+{
+    SpawnInfo Spawn;
+    uint32 ObjectsRemoved = 0;
+};
+
+struct ListSpawnsNearResponse
+{
+    std::vector<SpawnInfo> Spawns;
+    uint32 TotalFound = 0;
+    bool Truncated = false;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
-        SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse> Result;
+        SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
+        ListSpawnsNearResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -544,6 +661,7 @@ TC_GAME_API Optional<int64> LauncherAnnouncementExpiresAt(int64 now, uint32 dura
 TC_GAME_API std::string_view OperationName(Operation op);
 TC_GAME_API uint32 RequiredPermission(Operation op);
 TC_GAME_API Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grantedPermissions);
+TC_GAME_API Optional<Rejection> CheckPermission(AdminRequest const& request, std::set<uint32> const& grantedPermissions);
 }
 
 #endif
