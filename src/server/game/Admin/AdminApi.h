@@ -42,8 +42,9 @@ constexpr uint64 MaxMailMoney = 99999999999ULL;
 constexpr std::size_t MaxItemsPerMail = 16;
 constexpr std::size_t MaxMailsPerRequest = 1000;
 constexpr std::size_t MaxCharacterNameLength = 48;
+constexpr uint32 MaxMuteMinutes = 525600;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 7 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 8 };
 
 struct HandshakeResponse
 {
@@ -68,7 +69,18 @@ enum class Operation : uint8
     Summon,
     Unstuck,
     SetAtLoginFlags,
-    RenameCharacter
+    RenameCharacter,
+    Kick,
+    Mute,
+    Ban
+};
+
+enum class BanTarget : uint32
+{
+    Unspecified = 0,
+    Account = 1,
+    Character = 2,
+    Ip = 3
 };
 
 enum class AccountPermissionState : uint8
@@ -181,6 +193,27 @@ struct RenameCharacterRequest
     std::string Reason;
 };
 
+struct KickRequest
+{
+    uint64 CharacterGuid = 0;
+    std::string Reason;
+};
+
+struct MuteRequest
+{
+    uint64 CharacterGuid = 0;
+    uint32 DurationMinutes = 0;
+    std::string Reason;
+};
+
+struct BanRequest
+{
+    uint64 CharacterGuid = 0;
+    BanTarget Target = BanTarget::Unspecified;
+    uint32 DurationSeconds = 0;
+    std::string Reason;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -197,6 +230,9 @@ struct AdminRequest
     UnstuckRequest Unstuck;
     SetAtLoginFlagsRequest SetAtLoginFlags;
     RenameCharacterRequest RenameCharacter;
+    KickRequest Kick;
+    MuteRequest Mute;
+    BanRequest Ban;
 };
 
 struct StackableGrant
@@ -378,12 +414,38 @@ struct RenameCharacterResponse
     bool Online = false;
 };
 
+struct KickResponse
+{
+    std::string CharacterName;
+    uint32 AccountId = 0;
+};
+
+struct MuteResponse
+{
+    uint32 AccountId = 0;
+    bool Online = false;
+    uint32 DurationMinutes = 0;
+    int64 MutedUntilUnix = 0;
+};
+
+struct BanResponse
+{
+    BanTarget Target = BanTarget::Unspecified;
+    uint32 AccountId = 0;
+    std::string CharacterName;
+    std::string Ip;
+    bool Permanent = false;
+    int64 BannedAtUnix = 0;
+    int64 UnbanAtUnix = 0;
+    uint32 SessionsKicked = 0;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
-        SetAtLoginFlagsResponse, RenameCharacterResponse> Result;
+        SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse> Result;
 };
 
 struct PlayerLoginEvent

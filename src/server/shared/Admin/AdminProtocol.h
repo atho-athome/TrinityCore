@@ -69,7 +69,11 @@ enum class RejectionDetail : uint8
     InstanceGroupMismatch        = 13,
     InstanceNeedsGmMode          = 14,
     BattlegroundNeedsGmMode      = 15,
-    InstanceEntryRefused         = 16
+    InstanceEntryRefused         = 16,
+    CharacterNotOnline           = 17,
+    AccountNotFound              = 18,
+    IpNotKnown                   = 19,
+    AlreadyBanned                = 20
 };
 
 struct Rejection

@@ -53,8 +53,46 @@ constexpr OperationField OperationFields[] =
     { "summon", "summon", Operation::Summon },
     { "unstuck", "unstuck", Operation::Unstuck },
     { "setAtLoginFlags", "set_at_login_flags", Operation::SetAtLoginFlags },
-    { "renameCharacter", "rename_character", Operation::RenameCharacter }
+    { "renameCharacter", "rename_character", Operation::RenameCharacter },
+    { "kick", "kick", Operation::Kick },
+    { "mute", "mute", Operation::Mute },
+    { "ban", "ban", Operation::Ban }
 };
+
+struct BanTargetName
+{
+    std::string_view Name;
+    BanTarget Target;
+};
+
+constexpr BanTargetName BanTargetNames[] =
+{
+    { "BAN_TARGET_UNSPECIFIED", BanTarget::Unspecified },
+    { "BAN_TARGET_ACCOUNT", BanTarget::Account },
+    { "BAN_TARGET_CHARACTER", BanTarget::Character },
+    { "BAN_TARGET_IP", BanTarget::Ip }
+};
+
+std::string_view BanTargetNameOf(BanTarget target)
+{
+    for (BanTargetName const& entry : BanTargetNames)
+        if (entry.Target == target)
+            return entry.Name;
+    return BanTargetNames[0].Name;
+}
+
+Optional<BanTarget> ReadBanTarget(rapidjson::Value const* value)
+{
+    if (!value)
+        return {};
+
+    for (BanTargetName const& entry : BanTargetNames)
+        if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
+            || (value->IsUint() && value->GetUint() == uint32(entry.Target)))
+            return entry.Target;
+
+    return {};
+}
 
 struct AccountPermissionStateName
 {
@@ -384,6 +422,41 @@ void WriteBody(JsonWriter& writer, RenameCharacterResponse const& renamed)
     writer.Key("previousName"); WriteString(writer, renamed.PreviousName);
     writer.Key("newName"); WriteString(writer, renamed.NewName);
     writer.Key("online"); writer.Bool(renamed.Online);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, KickResponse const& kicked)
+{
+    writer.Key("kick");
+    writer.StartObject();
+    writer.Key("characterName"); WriteString(writer, kicked.CharacterName);
+    writer.Key("accountId"); writer.Uint(kicked.AccountId);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, MuteResponse const& muted)
+{
+    writer.Key("mute");
+    writer.StartObject();
+    writer.Key("accountId"); writer.Uint(muted.AccountId);
+    writer.Key("online"); writer.Bool(muted.Online);
+    writer.Key("durationMinutes"); writer.Uint(muted.DurationMinutes);
+    writer.Key("mutedUntilUnix"); WriteInt64(writer, muted.MutedUntilUnix);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, BanResponse const& banned)
+{
+    writer.Key("ban");
+    writer.StartObject();
+    writer.Key("target"); WriteString(writer, BanTargetNameOf(banned.Target));
+    writer.Key("accountId"); writer.Uint(banned.AccountId);
+    writer.Key("characterName"); WriteString(writer, banned.CharacterName);
+    writer.Key("ip"); WriteString(writer, banned.Ip);
+    writer.Key("permanent"); writer.Bool(banned.Permanent);
+    writer.Key("bannedAtUnix"); WriteInt64(writer, banned.BannedAtUnix);
+    writer.Key("unbanAtUnix"); WriteInt64(writer, banned.UnbanAtUnix);
+    writer.Key("sessionsKicked"); writer.Uint(banned.SessionsKicked);
     writer.EndObject();
 }
 
@@ -865,6 +938,54 @@ Optional<std::string> ReadRenameCharacter(rapidjson::Value const& body, RenameCh
     return {};
 }
 
+Optional<std::string> ReadMute(rapidjson::Value const& body, MuteRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, "mute", "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    Optional<uint32> minutes = ReadUInt32(FindField(body, "durationMinutes", "duration_minutes"));
+    if (!minutes || *minutes < 1 || *minutes > MaxMuteMinutes)
+        return "mute.durationMinutes must be 1 to " + std::to_string(MaxMuteMinutes);
+
+    if (Optional<std::string> missing = ReadReason(body, "mute", request.Reason))
+        return missing;
+
+    request.CharacterGuid = *guid;
+    request.DurationMinutes = *minutes;
+    return {};
+}
+
+Optional<std::string> ReadBan(rapidjson::Value const& body, BanRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, "ban", "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    Optional<BanTarget> target = ReadBanTarget(FindField(body, "target", "target"));
+    if (!target || *target == BanTarget::Unspecified)
+        return std::string("ban.target must be BAN_TARGET_ACCOUNT, BAN_TARGET_CHARACTER or BAN_TARGET_IP");
+
+    uint32 duration = 0;
+    if (rapidjson::Value const* field = FindField(body, "durationSeconds", "duration_seconds"); field && !field->IsNull())
+    {
+        Optional<uint32> seconds = ReadUInt32(field);
+        if (!seconds)
+            return std::string("ban.durationSeconds must be a number of seconds, 0 for a permanent ban");
+        duration = *seconds;
+    }
+
+    if (Optional<std::string> missing = ReadReason(body, "ban", request.Reason))
+        return missing;
+
+    request.CharacterGuid = *guid;
+    request.Target = *target;
+    request.DurationSeconds = duration;
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -893,6 +1014,12 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadSetAtLoginFlags(body, request.SetAtLoginFlags);
         case Operation::RenameCharacter:
             return ReadRenameCharacter(body, request.RenameCharacter);
+        case Operation::Kick:
+            return ReadCharacterAndReason(body, "kick", request.Kick);
+        case Operation::Mute:
+            return ReadMute(body, request.Mute);
+        case Operation::Ban:
+            return ReadBan(body, request.Ban);
         default:
             return {};
     }
@@ -981,6 +1108,10 @@ uint32 RequiredPermission(Operation op)
         case Operation::SetAtLoginFlags:
         case Operation::RenameCharacter:
             return rbac::RBAC_PERM_ADMIN_CHAR_MODIFY;
+        case Operation::Kick:
+        case Operation::Mute:
+        case Operation::Ban:
+            return rbac::RBAC_PERM_ADMIN_SANCTION;
     }
 
     return 0;

@@ -69,6 +69,10 @@ std::string_view RejectionDetailName(RejectionDetail detail)
         case RejectionDetail::InstanceNeedsGmMode: return "REJECTION_DETAIL_INSTANCE_NEEDS_GM_MODE";
         case RejectionDetail::BattlegroundNeedsGmMode: return "REJECTION_DETAIL_BATTLEGROUND_NEEDS_GM_MODE";
         case RejectionDetail::InstanceEntryRefused: return "REJECTION_DETAIL_INSTANCE_ENTRY_REFUSED";
+        case RejectionDetail::CharacterNotOnline: return "REJECTION_DETAIL_CHARACTER_NOT_ONLINE";
+        case RejectionDetail::AccountNotFound: return "REJECTION_DETAIL_ACCOUNT_NOT_FOUND";
+        case RejectionDetail::IpNotKnown: return "REJECTION_DETAIL_IP_NOT_KNOWN";
+        case RejectionDetail::AlreadyBanned: return "REJECTION_DETAIL_ALREADY_BANNED";
         default: return "REJECTION_DETAIL_UNSPECIFIED";
     }
 }
