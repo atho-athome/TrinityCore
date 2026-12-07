@@ -17,10 +17,12 @@
 
 #include "AdminService.h"
 #include "AccountMgr.h"
+#include "AdminCommandHandler.h"
 #include "AdminSpawns.h"
 #include "AdminTls.h"
 #include "CharacterCache.h"
 #include "Chat.h"
+#include "ChatCommand.h"
 #include "ChatPackets.h"
 #include "Configuration/Config.h"
 #include "DB2Stores.h"
@@ -636,6 +638,12 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
         case Operation::Announce:
             Announce(std::move(operation));
             return;
+        case Operation::ListCommands:
+            operation->Response.set_value(ListConsoleCommands(request, operation->SecurityLevel, operatorRbac.GetPermissions()));
+            return;
+        case Operation::RunCommand:
+            operation->Response.set_value(RunConsoleCommand(request, operation->SecurityLevel, operatorRbac.GetPermissions()));
+            return;
         default:
             break;
     }
@@ -681,10 +689,57 @@ AdminResponse AdminService::Run(AdminRequest const& request)
         case Operation::Mute:
         case Operation::Ban:
         case Operation::Announce:
+        case Operation::ListCommands:
+        case Operation::RunCommand:
             break;
     }
 
     return Reject(request.Context.RequestId, RejectionCode::UnknownOperation, "operation not implemented");
+}
+
+namespace
+{
+std::vector<ConsoleCommand> CollectConsoleCommands(ChatHandler const& handler)
+{
+    std::vector<ConsoleCommand> commands;
+    for (Trinity::Impl::ChatCommands::ChatCommandDescription& command : Trinity::Impl::ChatCommands::ChatCommandNode::GetExecutableCommands(handler))
+        commands.push_back({ .Name = std::move(command.Name), .Help = std::move(command.Help), .Permission = command.Permission,
+            .Console = command.AllowConsole == Trinity::ChatCommands::Console::Yes });
+
+    return commands;
+}
+}
+
+AdminResponse AdminService::ListConsoleCommands(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions) const
+{
+    AdminCommandHandler handler(request.Context.OperatorAccountId, AccountTypes(securityLevel), permissions);
+    return { .RequestId = request.Context.RequestId, .Result = ListCommands(CollectConsoleCommands(handler), permissions) };
+}
+
+AdminResponse AdminService::RunConsoleCommand(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions)
+{
+    std::string const& text = request.RunCommand.Text;
+    AdminCommandHandler handler(request.Context.OperatorAccountId, AccountTypes(securityLevel), permissions);
+    std::variant<ResolvedCommand, Rejection> resolved = ResolveCommand(CollectConsoleCommands(handler), permissions, text);
+    if (Rejection* rejected = std::get_if<Rejection>(&resolved))
+    {
+        TC_LOG_INFO("server.admin", "Request {}: operator account {} may not run \"{}\": {}", request.Context.RequestId,
+            request.Context.OperatorAccountId, text, rejected->Message);
+        return { .RequestId = request.Context.RequestId, .Result = std::move(*rejected) };
+    }
+
+    ResolvedCommand const& command = std::get<ResolvedCommand>(resolved);
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} runs the command {} with security level {}: {}", request.Context.RequestId,
+        request.Context.OperatorAccountId, command.Name, uint32(securityLevel), text);
+
+    Optional<bool> success = Trinity::Impl::ChatCommands::ChatCommandNode::ExecuteCommand(handler, command.Name, command.Arguments);
+    if (!success)
+        return Reject(request.Context.RequestId, RejectionCode::Internal, "the command \"" + command.Name + "\" could not be run");
+
+    TC_LOG_DEBUG("server.admin", "Request {}: the command {} {} with {} lines of output", request.Context.RequestId, command.Name,
+        *success ? "succeeded" : "failed", handler.GetOutput().size());
+    return { .RequestId = request.Context.RequestId,
+        .Result = RunCommandResponse{ .Command = command.Name, .Success = *success, .Output = handler.GetOutput() } };
 }
 
 void AdminService::SetAccountPermission(std::shared_ptr<PendingOperation> operation)

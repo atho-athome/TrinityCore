@@ -477,6 +477,66 @@ namespace Trinity::Impl::ChatCommands
     }
 }
 
+/*static*/ std::vector<Trinity::Impl::ChatCommands::ChatCommandDescription>
+Trinity::Impl::ChatCommands::ChatCommandNode::GetExecutableCommands(ChatHandler const& handler)
+{
+    std::vector<ChatCommandDescription> commands;
+    for (auto const& [name, cmd] : GetTopLevelMap())
+        cmd.CollectExecutableCommands(handler, commands);
+    return commands;
+}
+
+void Trinity::Impl::ChatCommands::ChatCommandNode::CollectExecutableCommands(ChatHandler const& handler, std::vector<ChatCommandDescription>& commands) const
+{
+    if (_invoker)
+    {
+        std::string help;
+        if (std::holds_alternative<TrinityStrings>(_help))
+            help = handler.GetTrinityString(std::get<TrinityStrings>(_help));
+        else if (std::holds_alternative<std::string>(_help))
+            help = std::get<std::string>(_help);
+
+        commands.push_back({ .Name = _name, .Help = std::move(help), .Permission = _permission.RequiredPermission, .AllowConsole = _permission.AllowConsole });
+    }
+
+    for (auto const& [name, cmd] : _subCommands)
+        cmd.CollectExecutableCommands(handler, commands);
+}
+
+/*static*/ Optional<bool> Trinity::Impl::ChatCommands::ChatCommandNode::ExecuteCommand(ChatHandler& handler, std::string_view name, std::string_view args)
+{
+    ChatCommandNode const* cmd = nullptr;
+    ChatSubCommandMap const* map = &GetTopLevelMap();
+    for (std::string_view token : Trinity::Tokenize(name, COMMAND_DELIMITER, false))
+    {
+        auto it = map->find(token);
+        if (it == map->end())
+            return {};
+
+        cmd = &it->second;
+        map = &cmd->_subCommands;
+    }
+
+    if (!cmd || !cmd->IsInvokerVisible(handler))
+        return {};
+
+    std::string const path = cmd->_name;
+    handler.SetSentErrorMessage(false);
+    if (cmd->_invoker(&handler, args))
+    {
+        if (StringEqualI(std::string_view(path).substr(0, path.find(COMMAND_DELIMITER)), "reload"))
+            sScriptMgr->OnAfterReload(path);
+        return true;
+    }
+
+    if (!handler.HasSentErrorMessage())
+    {
+        cmd->SendCommandHelp(handler);
+        handler.SetSentErrorMessage(true);
+    }
+    return false;
+}
+
 bool Trinity::Impl::ChatCommands::ChatCommandNode::IsInvokerVisible(ChatHandler const& who) const
 {
     if (!_invoker)

@@ -80,7 +80,10 @@ enum class RejectionDetail : uint8
     InstanceNotFound             = 24,
     GridNotLoaded                = 25,
     SpawnNotFound                = 26,
-    SpawnNotManageable           = 27
+    SpawnNotManageable           = 27,
+    CommandNotFound              = 28,
+    CommandNotPermitted          = 29,
+    CommandNeedsCharacter        = 30
 };
 
 struct Rejection

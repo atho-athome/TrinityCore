@@ -681,7 +681,7 @@ public:
 
         // Let set addon state only for lesser (strong) security level
         // or to self account
-        if (handler->GetSession() && handler->GetSession()->GetAccountId() != accountId &&
+        if (!handler->HasConsoleSecurity() && handler->GetAccountId() != accountId &&
             handler->HasLowerSecurityAccount(nullptr, accountId, true))
             return false;
 
@@ -741,10 +741,10 @@ public:
             realmID = *realmId;
 
         uint32 playerSecurity;
-        if (handler->IsConsole())
+        if (handler->HasConsoleSecurity())
             playerSecurity = SEC_CONSOLE;
         else
-            playerSecurity = AccountMgr::GetSecurity(handler->GetSession()->GetAccountId(), realmID);
+            playerSecurity = AccountMgr::GetSecurity(handler->GetAccountId(), realmID);
 
         // can set security level only for target with less security and to less security that we have
         // This also restricts setting handler's own security.

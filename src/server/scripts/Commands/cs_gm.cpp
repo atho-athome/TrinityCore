@@ -116,6 +116,17 @@ public:
         return true;
     }
 
+    static bool IsListedFor(ChatHandler const* handler, Player const* player, AccountTypes playerSec)
+    {
+        if (handler->HasConsoleSecurity())
+            return true;
+
+        if (WorldSession const* session = handler->GetSession())
+            return player->IsVisibleGloballyFor(session->GetPlayer());
+
+        return player->IsVisible() || (!AccountMgr::IsPlayerAccount(handler->GetSecurity()) && playerSec <= handler->GetSecurity());
+    }
+
     static bool HandleGMListIngameCommand(ChatHandler* handler)
     {
         bool first = true;
@@ -128,7 +139,7 @@ public:
             if ((player->IsGameMaster() ||
                 (player->GetSession()->HasPermission(rbac::RBAC_PERM_COMMANDS_APPEAR_IN_GM_LIST) &&
                     playerSec <= AccountTypes(sWorld->getIntConfig(CONFIG_GM_LEVEL_IN_GM_LIST)))) &&
-                (!handler->GetSession() || player->IsVisibleGloballyFor(handler->GetSession()->GetPlayer())))
+                IsListedFor(handler, player, playerSec))
             {
                 if (first)
                 {

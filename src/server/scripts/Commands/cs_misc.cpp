@@ -1065,11 +1065,14 @@ public:
 #define SPELL_UNSTUCK_VISUAL 2683
 
         // No args required for players
-        if (handler->GetSession() && !handler->GetSession()->HasPermission(rbac::RBAC_PERM_COMMANDS_USE_UNSTUCK_WITH_ARGS))
+        if (!handler->HasPermission(rbac::RBAC_PERM_COMMANDS_USE_UNSTUCK_WITH_ARGS))
         {
+            Player* player = handler->GetPlayer();
+            if (!player)
+                return false;
+
             // 7355: "Stuck"
-            if (Player* player = handler->GetSession()->GetPlayer())
-                player->CastSpell(player, SPELL_UNSTUCK_ID, false);
+            player->CastSpell(player, SPELL_UNSTUCK_ID, false);
             return true;
         }
 
@@ -1913,7 +1916,7 @@ public:
 
             // Only fetch these fields if commander has sufficient rights)
             if (handler->HasPermission(rbac::RBAC_PERM_COMMANDS_PINFO_CHECK_PERSONAL_DATA) && // RBAC Perm. 48, Role 39
-               (!handler->GetSession() || handler->GetSession()->GetSecurity() >= AccountTypes(security)))
+               (handler->HasConsoleSecurity() || handler->GetSecurity() >= AccountTypes(security)))
             {
                 eMail     = fields[2].GetString();
                 regMail   = fields[3].GetString();

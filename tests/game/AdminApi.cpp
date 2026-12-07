@@ -18,9 +18,12 @@
 #include "tc_catch2.h"
 
 #include "AdminApi.h"
+#include "AdminCommandHandler.h"
 #include "Errors.h"
 #include "RBAC.h"
 #include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 #include <fstream>
 #include <regex>
 #include <sstream>
@@ -1280,11 +1283,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.10, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.11, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":10},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":11},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1488,6 +1491,13 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     CHECK(JsonKeys(document["listSpawnsNear"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ListSpawnsNearResponse")));
     CHECK(JsonKeys(document["listSpawnsNear"]["spawns"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpawnInfo")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = ListCommandsResponse{ .Commands = { CommandInfo{} } } }).c_str());
+    CHECK(JsonKeys(document["listCommands"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ListCommandsResponse")));
+    CHECK(JsonKeys(document["listCommands"]["commands"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "CommandInfo")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = RunCommandResponse{} }).c_str());
+    CHECK(JsonKeys(document["runCommand"]) == ProtoJsonNames(ProtoBlock(proto, "message", "RunCommandResponse")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1534,7 +1544,7 @@ TEST_CASE("Rejection details are written with the enum names of admin_api.proto"
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
 
-    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::SpawnNotManageable); ++detail)
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::CommandNeedsCharacter); ++detail)
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());
@@ -1640,6 +1650,8 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
         == std::vector<std::string>{ "spawn", "positionX", "positionY", "positionZ", "orientation", "reason" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ListSpawnsNearRequest"))
         == std::vector<std::string>{ "mapId", "instanceId", "positionX", "positionY", "positionZ", "radius", "limit", "kind", "entry" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ListCommandsRequest")).empty());
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "RunCommandRequest")) == std::vector<std::string>{ "text" });
 }
 
 TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
@@ -1982,4 +1994,238 @@ TEST_CASE("The world spawn rejections name their detail with the enum names of a
     CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::SpawnNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_SPAWN_NOT_FOUND"}})"));
     CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::SpawnNotManageable, ""))
         .ends_with(R"("detail":"REJECTION_DETAIL_SPAWN_NOT_MANAGEABLE"}})"));
+}
+
+TEST_CASE("Listing and running console commands need the raw command permission", "[admin]")
+{
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_ITEM_GRANT, rbac::RBAC_PERM_ADMIN_SANCTION,
+        rbac::RBAC_PERM_ADMIN_ROLES_MANAGE, rbac::RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS, rbac::RBAC_PERM_ADMIN_ANNOUNCE,
+        rbac::RBAC_PERM_ADMIN_WORLD_SPAWN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT };
+    std::set<uint32> console = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_COMMAND_RAW };
+
+    for (Operation op : { Operation::ListCommands, Operation::RunCommand })
+    {
+        CHECK(RequiredPermission(op) == 1112);
+        CHECK_FALSE(CheckPermission(op, console).has_value());
+        Optional<Rejection> denied = CheckPermission(op, everythingElse);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1112);
+    }
+
+    CHECK(OperationName(Operation::ListCommands) == "listCommands");
+    CHECK(OperationName(Operation::RunCommand) == "runCommand");
+}
+
+TEST_CASE("A ListCommands request has no fields and a RunCommand request names the command text", "[admin]")
+{
+    auto list = ParseAdminRequest(OperationJson("listCommands", "{}"));
+    REQUIRE(std::holds_alternative<AdminRequest>(list));
+    CHECK(std::get<AdminRequest>(list).Op == Operation::ListCommands);
+
+    auto run = ParseAdminRequest(OperationJson("run_command", R"({"text":"server info"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(run));
+    CHECK(std::get<AdminRequest>(run).Op == Operation::RunCommand);
+    CHECK(std::get<AdminRequest>(run).RunCommand.Text == "server info");
+}
+
+namespace
+{
+std::string RunCommandText(std::string const& text)
+{
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    writer.String(text.c_str(), rapidjson::SizeType(text.size()));
+    auto parsed = ParseAdminRequest(OperationJson("runCommand", R"({"text":)" + std::string(buffer.GetString()) + "}"));
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    return std::get<AdminRequest>(parsed).RunCommand.Text;
+}
+}
+
+TEST_CASE("A command text is trimmed and loses one leading . or !", "[admin]")
+{
+    CHECK(RunCommandText("  server info \t\n") == "server info");
+    CHECK(RunCommandText(".server info") == "server info");
+    CHECK(RunCommandText("!saveall") == "saveall");
+    CHECK(RunCommandText("  .account set password Thrall a b ") == "account set password Thrall a b");
+    CHECK(RunCommandText("..saveall") == ".saveall");
+    CHECK(RunCommandText(".!saveall") == "!saveall");
+    CHECK(RunCommandText(std::string(255, 'a')) == std::string(255, 'a'));
+    CHECK(RunCommandText("." + std::string(255, 'a')) == std::string(255, 'a'));
+}
+
+TEST_CASE("A command text is 1 to 255 bytes after trimming and the leading . or !", "[admin]")
+{
+    std::string const limits = "runCommand.text must be 1 to 255 bytes after trimming whitespace and one leading . or !";
+    for (std::string body : { std::string("{}"), std::string(R"({"text":""})"), std::string(R"({"text":"   "})"), std::string(R"({"text":"."})"),
+        std::string(R"({"text":" ! "})"), std::string(R"({"text":7})"), std::string(R"({"text":["saveall"]})"),
+        R"({"text":")" + std::string(256, 'a') + R"("})", R"({"text":"!)" + std::string(256, 'a') + R"("})",
+        R"({"text":")" + std::string(254, 'a') + "ä" + R"("})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("runCommand", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == limits);
+    }
+}
+
+namespace
+{
+std::vector<ConsoleCommand> const ConsoleCommands = {
+    { .Name = "server motd", .Help = "Syntax: .server motd", .Permission = 15, .Console = true },
+    { .Name = "account set password", .Help = "Syntax: .account set password $account $password $password", .Permission = 11, .Console = true },
+    { .Name = "account onlinelist", .Help = "", .Permission = 10, .Console = true },
+    { .Name = "account set seclevel", .Help = "Syntax: .account set seclevel", .Permission = 12, .Console = true },
+    { .Name = "gps", .Help = "Syntax: .gps", .Permission = 13, .Console = false },
+    { .Name = "server info", .Help = "Syntax: .server info", .Permission = 14, .Console = true },
+    { .Name = "saveall", .Help = "Syntax: .saveall", .Permission = 17, .Console = true },
+    { .Name = "reload config", .Help = "", .Permission = 16, .Console = true } };
+
+std::set<uint32> const Granted = { 10, 11, 13, 14, 15, 16, 17 };
+
+ResolvedCommand Resolved(std::set<uint32> const& granted, std::string_view text)
+{
+    auto resolved = ResolveCommand(ConsoleCommands, granted, text);
+    REQUIRE(std::holds_alternative<ResolvedCommand>(resolved));
+    return std::get<ResolvedCommand>(resolved);
+}
+
+Rejection Unresolved(std::set<uint32> const& granted, std::string_view text)
+{
+    auto resolved = ResolveCommand(ConsoleCommands, granted, text);
+    REQUIRE(std::holds_alternative<Rejection>(resolved));
+    return std::get<Rejection>(resolved);
+}
+}
+
+TEST_CASE("The command list holds the console commands the operator may run, sorted by name, with help and permission", "[admin]")
+{
+    ListCommandsResponse list = ListCommands(ConsoleCommands, Granted);
+
+    std::vector<std::string> names;
+    for (CommandInfo const& command : list.Commands)
+        names.push_back(command.Name);
+    CHECK(names == std::vector<std::string>{ "account onlinelist", "account set password", "reload config", "saveall", "server info", "server motd" });
+    CHECK(list.Commands[1].Help == "Syntax: .account set password $account $password $password");
+    CHECK(list.Commands[1].Permission == 11);
+    CHECK(list.Commands[0].Help.empty());
+
+    CHECK(ListCommands(ConsoleCommands, {}).Commands.empty());
+    CHECK(ListCommands(ConsoleCommands, { 13 }).Commands.empty());
+}
+
+TEST_CASE("A command resolves to its full path and its arguments, with unique abbreviations as in chat", "[admin]")
+{
+    ResolvedCommand info = Resolved(Granted, "server info");
+    CHECK(info.Name == "server info");
+    CHECK(info.Arguments.empty());
+
+    ResolvedCommand password = Resolved(Granted, "acc SET pass Thrall  secret secret ");
+    CHECK(password.Name == "account set password");
+    CHECK(password.Arguments == "Thrall  secret secret");
+
+    CHECK(Resolved(Granted, "se m Welcome to the realm").Name == "server motd");
+    CHECK(Resolved(Granted, "se m Welcome to the realm").Arguments == "Welcome to the realm");
+    CHECK(Resolved(Granted, "  saveall").Name == "saveall");
+    CHECK(Resolved(Granted, "acc s p Thrall a a").Name == "account set password");
+}
+
+TEST_CASE("A command that does not exist, is ambiguous or names only a group is not found", "[admin]")
+{
+    Rejection unknown = Unresolved(Granted, "frobnicate now");
+    CHECK(unknown.Code == RejectionCode::NotFound);
+    CHECK(unknown.Detail == RejectionDetail::CommandNotFound);
+    CHECK(unknown.Message == R"(there is no command "frobnicate now")");
+
+    Rejection ambiguous = Unresolved(Granted, "s");
+    CHECK(ambiguous.Code == RejectionCode::NotFound);
+    CHECK(ambiguous.Detail == RejectionDetail::CommandNotFound);
+    CHECK(ambiguous.Message == R"("s" is ambiguous, it may mean saveall, server)");
+
+    Rejection group = Unresolved(Granted, "server");
+    CHECK(group.Code == RejectionCode::NotFound);
+    CHECK(group.Detail == RejectionDetail::CommandNotFound);
+
+    CHECK(Unresolved(Granted, "server uptime").Detail == RejectionDetail::CommandNotFound);
+    CHECK(Unresolved(Granted, "serverinfo").Detail == RejectionDetail::CommandNotFound);
+}
+
+TEST_CASE("An operator without the permission of a command cannot run it, even abbreviated", "[admin]")
+{
+    for (std::string_view text : { "account set seclevel Thrall 3", "ACCOUNT SET SECLEVEL Thrall 3", "acc set sec Thrall 3", "account set s Thrall 3" })
+    {
+        Rejection denied = Unresolved(Granted, text);
+        CHECK(denied.Code == RejectionCode::PermissionDenied);
+        CHECK(denied.Detail == RejectionDetail::CommandNotPermitted);
+        CHECK(denied.RequiredPermission == 12);
+        CHECK(denied.Message == R"(the command "account set seclevel" needs permission 12)");
+    }
+
+    Rejection nothing = Unresolved({ rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_COMMAND_RAW }, "server info");
+    CHECK(nothing.Code == RejectionCode::PermissionDenied);
+    CHECK(nothing.Detail == RejectionDetail::CommandNotPermitted);
+    CHECK(nothing.RequiredPermission == 14);
+
+    CHECK(Resolved({ 10, 11, 12 }, "account set seclevel Thrall 3").Name == "account set seclevel");
+}
+
+TEST_CASE("A command that needs a character in the game cannot run from the console", "[admin]")
+{
+    Rejection gps = Unresolved(Granted, "gps");
+    CHECK(gps.Code == RejectionCode::InvalidRequest);
+    CHECK(gps.Detail == RejectionDetail::CommandNeedsCharacter);
+    CHECK(gps.RequiredPermission == 0);
+    CHECK(gps.Message == R"(the command "gps" needs a character in the game and cannot run from the console)");
+
+    CHECK(Unresolved({ 10 }, "gps").Detail == RejectionDetail::CommandNotPermitted);
+}
+
+TEST_CASE("The admin command handler checks the operator's permissions and has no console privileges", "[admin]")
+{
+    AdminCommandHandler handler(7, SEC_GAMEMASTER, { rbac::RBAC_PERM_COMMAND_SERVER_INFO });
+
+    CHECK(handler.HasPermission(rbac::RBAC_PERM_COMMAND_SERVER_INFO));
+    CHECK_FALSE(handler.HasPermission(rbac::RBAC_PERM_COMMAND_ACCOUNT));
+    CHECK_FALSE(handler.HasPermission(rbac::RBAC_PERM_CAN_IGNORE_LOWER_SECURITY_CHECK));
+    CHECK_FALSE(handler.HasConsoleSecurity());
+    CHECK(handler.GetSecurity() == SEC_GAMEMASTER);
+    CHECK(handler.GetAccountId() == 7);
+    CHECK(handler.IsConsole());
+    CHECK(handler.GetSession() == nullptr);
+}
+
+TEST_CASE("The admin command handler collects every line it is sent, in order", "[admin]")
+{
+    AdminCommandHandler handler(7, SEC_ADMINISTRATOR, {});
+    ChatHandler& chat = handler;
+
+    chat.SendSysMessage("TrinityCore rev. 36dd67c79c");
+    chat.SendSysMessage("Connected players: 3\nCharacters in world: 3\n");
+    chat.SendSysMessage("first\r\n\r\nthird");
+    chat.SendSysMessage("");
+
+    CHECK(handler.GetOutput() == std::vector<std::string>{ "TrinityCore rev. 36dd67c79c", "Connected players: 3", "Characters in world: 3", "first", "",
+        "third", "" });
+}
+
+TEST_CASE("The command list and a command result are written with the field names of admin_api.proto", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = ListCommandsResponse{ .Commands = {
+        CommandInfo{ .Name = "server info", .Help = "Syntax: .server info", .Permission = 725 } } } })
+        == R"({"requestId":"r","listCommands":{"commands":[{"name":"server info","help":"Syntax: .server info","permission":725}]}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = ListCommandsResponse{} }) == R"({"requestId":"r","listCommands":{"commands":[]}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = RunCommandResponse{ .Command = "server info", .Success = true,
+        .Output = { "TrinityCore rev. 36dd67c79c", "" } } })
+        == R"({"requestId":"r","runCommand":{"command":"server info","success":true,"output":["TrinityCore rev. 36dd67c79c",""]}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = RunCommandResponse{ .Command = "account set password" } })
+        == R"({"requestId":"r","runCommand":{"command":"account set password","success":false,"output":[]}})");
+}
+
+TEST_CASE("The console command rejections name their detail with the enum names of admin_api.proto", "[admin]")
+{
+    CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::CommandNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_COMMAND_NOT_FOUND"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::PermissionDenied, RejectionDetail::CommandNotPermitted, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_COMMAND_NOT_PERMITTED"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::CommandNeedsCharacter, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER"}})"));
 }

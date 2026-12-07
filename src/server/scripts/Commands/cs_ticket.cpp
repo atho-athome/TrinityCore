@@ -335,7 +335,7 @@ bool ticket_commandscript::HandleTicketUnAssignCommand(ChatHandler* handler, cha
 
     // Check security
     //! If no m_session present it means we're issuing this command from the console
-    uint32 mySecurity = handler->GetSession() ? handler->GetSession()->GetSecurity() : SEC_CONSOLE;
+    uint32 mySecurity = handler->GetSecurity();
     if (security > mySecurity)
     {
         handler->SendSysMessage(LANG_COMMAND_TICKETUNASSIGNSECURITY);

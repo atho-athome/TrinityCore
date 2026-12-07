@@ -129,6 +129,8 @@ private:
     void Enqueue(std::shared_ptr<PendingOperation> operation);
     void Execute(std::shared_ptr<PendingOperation> operation);
     AdminResponse Run(AdminRequest const& request);
+    AdminResponse ListConsoleCommands(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions) const;
+    AdminResponse RunConsoleCommand(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions);
     void SetAccountPermission(std::shared_ptr<PendingOperation> operation);
     void GiveItem(std::shared_ptr<PendingOperation> operation);
     void SendMail(std::shared_ptr<PendingOperation> operation);
