@@ -73,7 +73,14 @@ enum class RejectionDetail : uint8
     CharacterNotOnline           = 17,
     AccountNotFound              = 18,
     IpNotKnown                   = 19,
-    AlreadyBanned                = 20
+    AlreadyBanned                = 20,
+    EntryNotFound                = 21,
+    EntryNotSpawnable            = 22,
+    MapNotPersistent             = 23,
+    InstanceNotFound             = 24,
+    GridNotLoaded                = 25,
+    SpawnNotFound                = 26,
+    SpawnNotManageable           = 27
 };
 
 struct Rejection

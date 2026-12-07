@@ -1280,11 +1280,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.9, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.10, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":9},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":10},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1474,6 +1474,20 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = AnnounceResponse{} }).c_str());
     CHECK(JsonKeys(document["announce"]) == ProtoJsonNames(ProtoBlock(proto, "message", "AnnounceResponse")));
 
+    for (Operation op : { Operation::SpawnCreature, Operation::SpawnGameObject, Operation::MoveSpawn })
+    {
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = SpawnResult{ .Op = op } }).c_str());
+        CHECK(JsonKeys(document[OperationName(op).data()]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpawnResponse")));
+        CHECK(JsonKeys(document[OperationName(op).data()]["spawn"]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpawnInfo")));
+    }
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = DeleteSpawnResponse{} }).c_str());
+    CHECK(JsonKeys(document["deleteSpawn"]) == ProtoJsonNames(ProtoBlock(proto, "message", "DeleteSpawnResponse")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = ListSpawnsNearResponse{ .Spawns = { SpawnInfo{} } } }).c_str());
+    CHECK(JsonKeys(document["listSpawnsNear"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ListSpawnsNearResponse")));
+    CHECK(JsonKeys(document["listSpawnsNear"]["spawns"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpawnInfo")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1520,7 +1534,7 @@ TEST_CASE("Rejection details are written with the enum names of admin_api.proto"
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
 
-    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::AlreadyBanned); ++detail)
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::SpawnNotManageable); ++detail)
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());
@@ -1616,4 +1630,356 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "BanRequest"))
         == std::vector<std::string>{ "characterGuid", "target", "durationSeconds", "reason" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "AnnounceRequest")) == std::vector<std::string>{ "type", "text", "durationSeconds" });
+    for (std::string message : { "SpawnCreatureRequest", "SpawnGameObjectRequest" })
+        CHECK(ProtoJsonNames(ProtoBlock(proto, "message", message)) == std::vector<std::string>{ "entry", "mapId", "instanceId", "positionX", "positionY",
+            "positionZ", "orientation", "persistent", "phaseId", "despawnAfterSeconds", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "SpawnRef")) == std::vector<std::string>{ "kind", "spawnId", "guid" });
+    CHECK_THAT(proto, Catch::Matchers::ContainsSubstring("uint32 map_id = 4;\n  uint32 instance_id = 5;\n}"));
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "DeleteSpawnRequest")) == std::vector<std::string>{ "spawn", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "MoveSpawnRequest"))
+        == std::vector<std::string>{ "spawn", "positionX", "positionY", "positionZ", "orientation", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ListSpawnsNearRequest"))
+        == std::vector<std::string>{ "mapId", "instanceId", "positionX", "positionY", "positionZ", "radius", "limit", "kind", "entry" });
+}
+
+TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("spawnCreature", R"({"entry":3100,"mapId":1,"instanceId":0,"positionX":-618.5,)"
+        R"("positionY":-4251.75,"positionZ":38.75,"orientation":3.5,"phaseId":169,"despawnAfterSeconds":600,"reason":" event 4 "})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::SpawnCreature);
+    CHECK(request.Spawn.Entry == 3100);
+    CHECK(request.Spawn.MapId == 1);
+    CHECK(request.Spawn.InstanceId == 0);
+    CHECK(request.Spawn.PositionX == -618.5f);
+    CHECK(request.Spawn.PositionY == -4251.75f);
+    CHECK(request.Spawn.PositionZ == 38.75f);
+    CHECK(request.Spawn.Orientation == 3.5f);
+    CHECK_FALSE(request.Spawn.Persistent);
+    CHECK(request.Spawn.PhaseId == 169);
+    CHECK(request.Spawn.DespawnAfterSeconds == 600);
+    CHECK(request.Spawn.Reason == "event 4");
+}
+
+TEST_CASE("A persistent SpawnGameObject request takes proto field names and needs no reason on the worldserver", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("spawn_game_object", R"({"entry":"1731","map_id":0,"position_x":-9000,"position_y":400,)"
+        R"("position_z":"93.5","persistent":true})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::SpawnGameObject);
+    CHECK(request.Spawn.Entry == 1731);
+    CHECK(request.Spawn.MapId == 0);
+    CHECK(request.Spawn.PositionX == -9000.0f);
+    CHECK(request.Spawn.PositionZ == 93.5f);
+    CHECK(request.Spawn.Orientation == 0.0f);
+    CHECK(request.Spawn.Persistent);
+    CHECK(request.Spawn.PhaseId == 0);
+    CHECK(request.Spawn.DespawnAfterSeconds == 0);
+    CHECK(request.Spawn.Reason.empty());
+}
+
+TEST_CASE("A spawn needs an entry, finite coordinates and a reason of at most 255 bytes", "[admin]")
+{
+    for (std::string op : { "spawnCreature", "spawnGameObject" })
+    {
+        CHECK(RejectionOf(OperationJson(op, R"({"mapId":0})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":0})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":-1})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":1,"positionX":"west"})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":1,"positionY":1e300})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":1,"persistent":"yes"})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":1,"mapId":-1})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":1,"reason":")" + std::string(256, 'a') + R"("})")).Code == RejectionCode::InvalidRequest);
+        CHECK(RejectionOf(OperationJson(op, R"({"entry":1,"reason":7})")).Code == RejectionCode::InvalidRequest);
+        CHECK(std::holds_alternative<AdminRequest>(ParseAdminRequest(OperationJson(op, R"({"entry":1,"reason":")" + std::string(255, 'a') + R"("})"))));
+        CHECK(std::holds_alternative<AdminRequest>(ParseAdminRequest(OperationJson(op, R"({"entry":1,"reason":"   "})"))));
+    }
+}
+
+TEST_CASE("A temporary spawn despawns after at most seven days, a persistent one has no timer and no instance", "[admin]")
+{
+    auto week = ParseAdminRequest(OperationJson("spawnCreature", R"({"entry":1,"despawnAfterSeconds":604800})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(week));
+    CHECK(std::get<AdminRequest>(week).Spawn.DespawnAfterSeconds == 604800);
+
+    auto instanced = ParseAdminRequest(OperationJson("spawnCreature", R"({"entry":1,"mapId":33,"instanceId":4})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(instanced));
+    CHECK(std::get<AdminRequest>(instanced).Spawn.InstanceId == 4);
+
+    CHECK(RejectionOf(OperationJson("spawnCreature", R"({"entry":1,"despawnAfterSeconds":604801})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("spawnGameObject", R"({"entry":1,"persistent":true,"despawnAfterSeconds":60})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("spawnCreature", R"({"entry":1,"persistent":true,"instanceId":1})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A DeleteSpawn request names a persistent spawn by kind and spawn id", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("deleteSpawn", R"({"spawn":{"kind":"SPAWN_KIND_CREATURE","spawnId":"3110001"},"reason":"wrong npc"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::DeleteSpawn);
+    CHECK(request.DeleteSpawn.Spawn.Kind == SpawnKind::Creature);
+    CHECK(request.DeleteSpawn.Spawn.SpawnId == 3110001);
+    CHECK(request.DeleteSpawn.Spawn.Guid.IsEmpty());
+    CHECK(request.DeleteSpawn.Spawn.IsPersistent());
+    CHECK(request.DeleteSpawn.Reason == "wrong npc");
+}
+
+TEST_CASE("A DeleteSpawn request names a temporary spawn by its guid, map and instance", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("delete_spawn",
+        R"({"spawn":{"kind":2,"guid":"GameObject-0-1-36-0-1731-000000002A","map_id":36,"instance_id":"5"}})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    SpawnRef const& spawn = std::get<AdminRequest>(parsed).DeleteSpawn.Spawn;
+    CHECK(spawn.Kind == SpawnKind::GameObject);
+    CHECK(spawn.SpawnId == 0);
+    CHECK_FALSE(spawn.IsPersistent());
+    CHECK(spawn.Guid.IsGameObject());
+    CHECK(spawn.Guid.GetEntry() == 1731);
+    CHECK(spawn.Guid.GetCounter() == 42);
+    CHECK(spawn.MapId == 36);
+    CHECK(spawn.InstanceId == 5);
+
+    auto vehicle = ParseAdminRequest(OperationJson("deleteSpawn", R"({"spawn":{"kind":1,"guid":"Vehicle-0-1-1-0-33109-0000000010","mapId":1}})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(vehicle));
+    CHECK(std::get<AdminRequest>(vehicle).DeleteSpawn.Spawn.Guid.IsVehicle());
+}
+
+TEST_CASE("A spawn reference needs a kind and exactly one valid id that fits the kind and the map", "[admin]")
+{
+    for (std::string spawn : {
+        R"({"spawnId":1})",
+        R"({"kind":"SPAWN_KIND_UNSPECIFIED","spawnId":1})",
+        R"({"kind":3,"spawnId":1})",
+        R"({"kind":"creature","spawnId":1})",
+        R"({"kind":1})",
+        R"({"kind":1,"spawnId":0})",
+        R"({"kind":1,"spawnId":-4})",
+        R"({"kind":1,"spawnId":1,"guid":"Creature-0-1-1-0-3100-0000001A2B","mapId":1})",
+        R"({"kind":1,"guid":""})",
+        R"({"kind":1,"guid":"Creature-0-1-1-0-3100"})",
+        R"({"kind":1,"guid":"Creature-0-1-1-0-3100-0000001A2B","mapId":0})",
+        R"({"kind":2,"guid":"Creature-0-1-1-0-3100-0000001A2B","mapId":1})",
+        R"({"kind":1,"guid":"GameObject-0-1-1-0-1731-000000002A","mapId":1})",
+        R"({"kind":1,"guid":"Player-1-0000002A"})",
+        R"({"kind":1,"guid":42})" })
+        CHECK(RejectionOf(OperationJson("deleteSpawn", R"({"spawn":)" + spawn + "}")).Code == RejectionCode::InvalidRequest);
+
+    CHECK(RejectionOf(OperationJson("deleteSpawn", R"({})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("deleteSpawn", R"({"spawn":7})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("deleteSpawn", R"({"spawn":{"kind":1,"spawnId":1},"reason":")" + std::string(256, 'a') + R"("})")).Code
+        == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A MoveSpawn request names the spawn, where it goes and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("moveSpawn", R"({"spawn":{"kind":"SPAWN_KIND_GAME_OBJECT","spawnId":77},)"
+        R"("positionX":-8913.25,"positionY":554.5,"positionZ":"93.75","orientation":1.5,"reason":" layout "})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::MoveSpawn);
+    CHECK(request.MoveSpawn.Spawn.Kind == SpawnKind::GameObject);
+    CHECK(request.MoveSpawn.Spawn.SpawnId == 77);
+    CHECK(request.MoveSpawn.PositionX == -8913.25f);
+    CHECK(request.MoveSpawn.PositionY == 554.5f);
+    CHECK(request.MoveSpawn.PositionZ == 93.75f);
+    CHECK(request.MoveSpawn.Orientation == 1.5f);
+    CHECK(request.MoveSpawn.Reason == "layout");
+
+    CHECK(RejectionOf(OperationJson("move_spawn", R"({"spawn":{"kind":1},"positionX":1})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("moveSpawn", R"({"spawn":{"kind":1,"spawnId":1},"positionZ":"high"})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A ListSpawnsNear request names the map, the instance, the centre, the radius, the limit and optional filters", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("listSpawnsNear", R"({"mapId":0,"instanceId":0,"positionX":-8913.25,"positionY":554.5,)"
+        R"("positionZ":93.75,"radius":40,"limit":20,"kind":"SPAWN_KIND_CREATURE","entry":68})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::ListSpawnsNear);
+    CHECK(request.ListSpawnsNear.MapId == 0);
+    CHECK(request.ListSpawnsNear.PositionX == -8913.25f);
+    CHECK(request.ListSpawnsNear.PositionY == 554.5f);
+    CHECK(request.ListSpawnsNear.PositionZ == 93.75f);
+    CHECK(request.ListSpawnsNear.Radius == 40.0f);
+    CHECK(request.ListSpawnsNear.Limit == 20);
+    CHECK(request.ListSpawnsNear.Kind == SpawnKind::Creature);
+    CHECK(request.ListSpawnsNear.Entry == 68);
+}
+
+TEST_CASE("ListSpawnsNear searches up to 250 yards, lists 100 spawns without a limit and at most 500", "[admin]")
+{
+    auto defaults = ParseAdminRequest(OperationJson("list_spawns_near", R"({"map_id":1,"instance_id":3,"radius":250})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(defaults));
+    ListSpawnsNearRequest const& list = std::get<AdminRequest>(defaults).ListSpawnsNear;
+    CHECK(list.MapId == 1);
+    CHECK(list.InstanceId == 3);
+    CHECK(list.Radius == 250.0f);
+    CHECK(list.Limit == DefaultSpawnSearchResults);
+    CHECK(list.Kind == SpawnKind::Unspecified);
+    CHECK(list.Entry == 0);
+
+    auto most = ParseAdminRequest(OperationJson("listSpawnsNear", R"({"radius":1,"limit":500,"kind":2})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(most));
+    CHECK(std::get<AdminRequest>(most).ListSpawnsNear.Limit == 500);
+    CHECK(std::get<AdminRequest>(most).ListSpawnsNear.Kind == SpawnKind::GameObject);
+
+    CHECK(RejectionOf(OperationJson("listSpawnsNear", R"({})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("listSpawnsNear", R"({"radius":0})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("listSpawnsNear", R"({"radius":-5})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("listSpawnsNear", R"({"radius":250.5})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("listSpawnsNear", R"({"radius":10,"limit":501})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("listSpawnsNear", R"({"radius":10,"kind":7})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("listSpawnsNear", R"({"radius":10,"positionX":"x"})")).Code == RejectionCode::InvalidRequest);
+}
+
+namespace
+{
+AdminRequest RequestOf(std::string const& operation, std::string const& body)
+{
+    auto parsed = ParseAdminRequest(OperationJson(operation, body));
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    return std::get<AdminRequest>(parsed);
+}
+}
+
+TEST_CASE("Every world spawn operation needs the world spawn permission", "[admin]")
+{
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_ITEM_GRANT, rbac::RBAC_PERM_ADMIN_SANCTION,
+        rbac::RBAC_PERM_ADMIN_ROLES_MANAGE, rbac::RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS, rbac::RBAC_PERM_ADMIN_ANNOUNCE,
+        rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT };
+    std::set<uint32> spawner = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN };
+
+    for (Operation op : { Operation::SpawnCreature, Operation::SpawnGameObject, Operation::DeleteSpawn, Operation::MoveSpawn, Operation::ListSpawnsNear })
+    {
+        CHECK(RequiredPermission(op) == 1110);
+        CHECK_FALSE(CheckPermission(op, spawner).has_value());
+        Optional<Rejection> denied = CheckPermission(op, everythingElse);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1110);
+    }
+
+    CHECK(OperationName(Operation::SpawnCreature) == "spawnCreature");
+    CHECK(OperationName(Operation::SpawnGameObject) == "spawnGameObject");
+    CHECK(OperationName(Operation::DeleteSpawn) == "deleteSpawn");
+    CHECK(OperationName(Operation::MoveSpawn) == "moveSpawn");
+    CHECK(OperationName(Operation::ListSpawnsNear) == "listSpawnsNear");
+}
+
+TEST_CASE("Persistent spawns and changes to them also need the persistent world spawn permission, checked after the world spawn permission", "[admin]")
+{
+    std::set<uint32> gameMaster = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN };
+    std::set<uint32> seniorGameMaster = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT };
+    std::set<uint32> persistentOnly = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT };
+
+    CHECK(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT == 1121);
+
+    std::vector<AdminRequest> persistent = {
+        RequestOf("spawnCreature", R"({"entry":1,"persistent":true})"),
+        RequestOf("spawnGameObject", R"({"entry":1,"persistent":true})"),
+        RequestOf("deleteSpawn", R"({"spawn":{"kind":1,"spawnId":5}})"),
+        RequestOf("moveSpawn", R"({"spawn":{"kind":2,"spawnId":5}})") };
+    for (AdminRequest const& request : persistent)
+    {
+        CHECK_FALSE(CheckPermission(request, seniorGameMaster).has_value());
+
+        Optional<Rejection> denied = CheckPermission(request, gameMaster);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1121);
+
+        Optional<Rejection> first = CheckPermission(request, persistentOnly);
+        REQUIRE(first.has_value());
+        CHECK(first->RequiredPermission == 1110);
+    }
+
+    std::vector<AdminRequest> temporary = {
+        RequestOf("spawnCreature", R"({"entry":1})"),
+        RequestOf("spawnGameObject", R"({"entry":1,"persistent":false})"),
+        RequestOf("deleteSpawn", R"({"spawn":{"kind":1,"guid":"Creature-0-1-1-0-3100-0000001A2B","mapId":1}})"),
+        RequestOf("moveSpawn", R"({"spawn":{"kind":2,"guid":"GameObject-0-1-0-0-1731-000000002A"}})"),
+        RequestOf("listSpawnsNear", R"({"radius":10})") };
+    for (AdminRequest const& request : temporary)
+    {
+        CHECK_FALSE(CheckPermission(request, gameMaster).has_value());
+        Optional<Rejection> denied = CheckPermission(request, persistentOnly);
+        REQUIRE(denied.has_value());
+        CHECK(denied->RequiredPermission == 1110);
+    }
+
+    CHECK_FALSE(CheckPermission(RequestOf("announce", R"({"type":1,"text":"x"})"), { rbac::RBAC_PERM_ADMIN_ANNOUNCE }).has_value());
+}
+
+TEST_CASE("Spawn kinds are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "SpawnKind");
+
+    for (SpawnKind kind : { SpawnKind::Unspecified, SpawnKind::Creature, SpawnKind::GameObject })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = DeleteSpawnResponse{ .Spawn = { .Kind = kind } } }).c_str());
+        std::string name = document["deleteSpawn"]["spawn"]["kind"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(kind)) + ";"));
+    }
+}
+
+TEST_CASE("A spawn answer names the spawn, whether it is persistent, where it stands and whether it is in the world", "[admin]")
+{
+    SpawnInfo spawn{ .Kind = SpawnKind::Creature, .Entry = 3100, .Name = "Kolkar Drudge", .Persistent = false, .SpawnId = 0,
+        .Guid = "Creature-0-1-1-0-3100-0000001A2B", .MapId = 1, .InstanceId = 0, .PositionX = -618.5f, .PositionY = -4251.75f, .PositionZ = 38.75f,
+        .Orientation = 3.5f, .PhaseId = 169, .GridLoaded = true, .InWorld = true, .Distance = 0.0f, .DespawnAtUnix = 1796000600 };
+
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-30", .Result = SpawnResult{ .Op = Operation::SpawnCreature, .Spawn = spawn } })
+        == R"({"requestId":"req-30","spawnCreature":{"spawn":{"kind":"SPAWN_KIND_CREATURE","entry":3100,"name":"Kolkar Drudge","persistent":false,)"
+        R"("spawnId":"0","guid":"Creature-0-1-1-0-3100-0000001A2B","mapId":1,"instanceId":0,"positionX":-618.5,"positionY":-4251.75,)"
+        R"("positionZ":38.75,"orientation":3.5,"phaseId":169,"gridLoaded":true,"inWorld":true,"distance":0.0,"despawnAtUnix":"1796000600"}}})");
+
+    std::string moved = ToJson(AdminResponse{ .RequestId = "r", .Result = SpawnResult{ .Op = Operation::MoveSpawn,
+        .Spawn = { .Kind = SpawnKind::GameObject, .Persistent = true, .SpawnId = 77 } } });
+    CHECK_THAT(moved, Catch::Matchers::StartsWith(R"({"requestId":"r","moveSpawn":{"spawn":{"kind":"SPAWN_KIND_GAME_OBJECT",)"));
+    CHECK_THAT(moved, Catch::Matchers::ContainsSubstring(R"("persistent":true,"spawnId":"77","guid":"",)"));
+
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = SpawnResult{ .Op = Operation::SpawnGameObject } })
+        .starts_with(R"({"requestId":"r","spawnGameObject":{)"));
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = DeleteSpawnResponse{ .ObjectsRemoved = 2 } }).ends_with(R"("objectsRemoved":2}})"));
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = SpawnResult{} }) == 200);
+}
+
+TEST_CASE("A ListSpawnsNear answer lists the spawns, how many were found and whether the list was cut", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = ListSpawnsNearResponse{ .Spawns = {
+        SpawnInfo{ .Kind = SpawnKind::Creature, .Entry = 68, .Persistent = true, .SpawnId = 79911, .Distance = 1.5f },
+        SpawnInfo{ .Kind = SpawnKind::GameObject, .Entry = 1731, .Distance = 12.25f } }, .TotalFound = 7, .Truncated = true } });
+
+    rapidjson::Document document;
+    document.Parse(json.c_str());
+    REQUIRE(document["listSpawnsNear"]["spawns"].Size() == 2);
+    CHECK(std::string(document["listSpawnsNear"]["spawns"][0]["spawnId"].GetString()) == "79911");
+    CHECK(document["listSpawnsNear"]["spawns"][1]["distance"].GetDouble() == 12.25);
+    CHECK(json.ends_with(R"(],"totalFound":7,"truncated":true}})"));
+}
+
+TEST_CASE("The world spawn rejections name their detail with the enum names of admin_api.proto", "[admin]")
+{
+    CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::EntryNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_ENTRY_NOT_FOUND"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::EntryNotSpawnable, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_ENTRY_NOT_SPAWNABLE"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::MapNotPersistent, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_MAP_NOT_PERSISTENT"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::InstanceNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_INSTANCE_NOT_FOUND"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::GridNotLoaded, "")).ends_with(R"("detail":"REJECTION_DETAIL_GRID_NOT_LOADED"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::SpawnNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_SPAWN_NOT_FOUND"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::SpawnNotManageable, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_SPAWN_NOT_MANAGEABLE"}})"));
 }

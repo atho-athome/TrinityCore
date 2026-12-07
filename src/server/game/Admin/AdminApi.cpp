@@ -26,6 +26,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <tuple>
 
 namespace Trinity::Admin
 {
@@ -58,7 +59,12 @@ constexpr OperationField OperationFields[] =
     { "kick", "kick", Operation::Kick },
     { "mute", "mute", Operation::Mute },
     { "ban", "ban", Operation::Ban },
-    { "announce", "announce", Operation::Announce }
+    { "announce", "announce", Operation::Announce },
+    { "spawnCreature", "spawn_creature", Operation::SpawnCreature },
+    { "spawnGameObject", "spawn_game_object", Operation::SpawnGameObject },
+    { "deleteSpawn", "delete_spawn", Operation::DeleteSpawn },
+    { "moveSpawn", "move_spawn", Operation::MoveSpawn },
+    { "listSpawnsNear", "list_spawns_near", Operation::ListSpawnsNear }
 };
 
 struct BanTargetName
@@ -128,6 +134,40 @@ Optional<AnnounceType> ReadAnnounceType(rapidjson::Value const* value)
         if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
             || (value->IsUint() && value->GetUint() == uint32(entry.Type)))
             return entry.Type;
+
+    return {};
+}
+
+struct SpawnKindName
+{
+    std::string_view Name;
+    SpawnKind Kind;
+};
+
+constexpr SpawnKindName SpawnKindNames[] =
+{
+    { "SPAWN_KIND_UNSPECIFIED", SpawnKind::Unspecified },
+    { "SPAWN_KIND_CREATURE", SpawnKind::Creature },
+    { "SPAWN_KIND_GAME_OBJECT", SpawnKind::GameObject }
+};
+
+std::string_view SpawnKindNameOf(SpawnKind kind)
+{
+    for (SpawnKindName const& entry : SpawnKindNames)
+        if (entry.Kind == kind)
+            return entry.Name;
+    return SpawnKindNames[0].Name;
+}
+
+Optional<SpawnKind> ReadSpawnKind(rapidjson::Value const* value)
+{
+    if (!value)
+        return {};
+
+    for (SpawnKindName const& entry : SpawnKindNames)
+        if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
+            || (value->IsUint() && value->GetUint() == uint32(entry.Kind)))
+            return entry.Kind;
 
     return {};
 }
@@ -507,6 +547,60 @@ void WriteBody(JsonWriter& writer, AnnounceResponse const& announced)
     writer.Key("launcherAnnouncementId"); writer.Uint(announced.LauncherAnnouncementId);
     writer.Key("createdAtUnix"); WriteInt64(writer, announced.CreatedAtUnix);
     writer.Key("expiresAtUnix"); WriteInt64(writer, announced.ExpiresAtUnix);
+    writer.EndObject();
+}
+
+void WriteSpawnInfo(JsonWriter& writer, SpawnInfo const& spawn)
+{
+    writer.StartObject();
+    writer.Key("kind"); WriteString(writer, SpawnKindNameOf(spawn.Kind));
+    writer.Key("entry"); writer.Uint(spawn.Entry);
+    writer.Key("name"); WriteString(writer, spawn.Name);
+    writer.Key("persistent"); writer.Bool(spawn.Persistent);
+    writer.Key("spawnId"); WriteUInt64(writer, spawn.SpawnId);
+    writer.Key("guid"); WriteString(writer, spawn.Guid);
+    writer.Key("mapId"); writer.Uint(spawn.MapId);
+    writer.Key("instanceId"); writer.Uint(spawn.InstanceId);
+    writer.Key("positionX"); writer.Double(spawn.PositionX);
+    writer.Key("positionY"); writer.Double(spawn.PositionY);
+    writer.Key("positionZ"); writer.Double(spawn.PositionZ);
+    writer.Key("orientation"); writer.Double(spawn.Orientation);
+    writer.Key("phaseId"); writer.Uint(spawn.PhaseId);
+    writer.Key("gridLoaded"); writer.Bool(spawn.GridLoaded);
+    writer.Key("inWorld"); writer.Bool(spawn.InWorld);
+    writer.Key("distance"); writer.Double(spawn.Distance);
+    writer.Key("despawnAtUnix"); WriteInt64(writer, spawn.DespawnAtUnix);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, SpawnResult const& spawned)
+{
+    writer.Key(OperationName(spawned.Op).data());
+    writer.StartObject();
+    writer.Key("spawn"); WriteSpawnInfo(writer, spawned.Spawn);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, DeleteSpawnResponse const& deleted)
+{
+    writer.Key("deleteSpawn");
+    writer.StartObject();
+    writer.Key("spawn"); WriteSpawnInfo(writer, deleted.Spawn);
+    writer.Key("objectsRemoved"); writer.Uint(deleted.ObjectsRemoved);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, ListSpawnsNearResponse const& list)
+{
+    writer.Key("listSpawnsNear");
+    writer.StartObject();
+    writer.Key("spawns");
+    writer.StartArray();
+    for (SpawnInfo const& spawn : list.Spawns)
+        WriteSpawnInfo(writer, spawn);
+    writer.EndArray();
+    writer.Key("totalFound"); writer.Uint(list.TotalFound);
+    writer.Key("truncated"); writer.Bool(list.Truncated);
     writer.EndObject();
 }
 
@@ -1067,6 +1161,217 @@ Optional<std::string> ReadAnnounce(rapidjson::Value const& body, AnnounceRequest
     return {};
 }
 
+Optional<std::string> ReadOptionalReason(rapidjson::Value const& body, std::string_view operation, std::string& reason)
+{
+    rapidjson::Value const* value = FindField(body, "reason", "reason");
+    if (!value || value->IsNull())
+        return {};
+
+    if (!value->IsString())
+        return std::string(operation) + ".reason must be text";
+
+    std::string_view text = TrimWhitespace({ value->GetString(), value->GetStringLength() });
+    if (text.size() > MaxItemGrantReasonLength)
+        return std::string(operation) + ".reason must be at most " + std::to_string(MaxItemGrantReasonLength) + " bytes";
+
+    reason.assign(text);
+    return {};
+}
+
+Optional<std::string> ReadOptionalUInt32(rapidjson::Value const& body, std::string_view operation, char const* jsonName, char const* protoName,
+    uint32& target)
+{
+    rapidjson::Value const* value = FindField(body, jsonName, protoName);
+    if (!value || value->IsNull())
+        return {};
+
+    Optional<uint32> number = ReadUInt32(value);
+    if (!number)
+        return std::string(operation) + "." + jsonName + " must be an unsigned 32-bit number";
+
+    target = *number;
+    return {};
+}
+
+Optional<std::string> ReadOptionalBool(rapidjson::Value const& body, std::string_view operation, char const* jsonName, char const* protoName,
+    bool& target)
+{
+    rapidjson::Value const* value = FindField(body, jsonName, protoName);
+    if (!value || value->IsNull())
+        return {};
+
+    if (!value->IsBool())
+        return std::string(operation) + "." + jsonName + " must be true or false";
+
+    target = value->GetBool();
+    return {};
+}
+
+struct Coordinate
+{
+    char const* JsonName;
+    char const* ProtoName;
+    float* Target;
+};
+
+Optional<std::string> ReadCoordinates(rapidjson::Value const& body, std::string_view operation, std::initializer_list<Coordinate> coordinates)
+{
+    for (Coordinate coordinate : coordinates)
+    {
+        Optional<float> number = ReadFloat(FindField(body, coordinate.JsonName, coordinate.ProtoName));
+        if (!number)
+            return std::string(operation) + "." + coordinate.JsonName + " must be a finite number";
+
+        *coordinate.Target = *number;
+    }
+
+    return {};
+}
+
+Optional<std::string> ReadSpawn(rapidjson::Value const& body, std::string_view operation, SpawnRequest& request)
+{
+    SpawnRequest spawn;
+    Optional<uint32> entry = ReadUInt32(FindField(body, "entry", "entry"));
+    if (!entry || !*entry)
+        return std::string(operation) + ".entry must be a positive template entry";
+
+    spawn.Entry = *entry;
+    for (auto [jsonName, protoName, target] : { std::tuple{ "mapId", "map_id", &spawn.MapId }, std::tuple{ "instanceId", "instance_id", &spawn.InstanceId },
+        std::tuple{ "phaseId", "phase_id", &spawn.PhaseId }, std::tuple{ "despawnAfterSeconds", "despawn_after_seconds", &spawn.DespawnAfterSeconds } })
+        if (Optional<std::string> invalid = ReadOptionalUInt32(body, operation, jsonName, protoName, *target))
+            return invalid;
+
+    if (Optional<std::string> invalid = ReadCoordinates(body, operation, { { "positionX", "position_x", &spawn.PositionX },
+        { "positionY", "position_y", &spawn.PositionY }, { "positionZ", "position_z", &spawn.PositionZ },
+        { "orientation", "orientation", &spawn.Orientation } }))
+        return invalid;
+
+    if (Optional<std::string> invalid = ReadOptionalBool(body, operation, "persistent", "persistent", spawn.Persistent))
+        return invalid;
+
+    if (spawn.DespawnAfterSeconds > MaxSpawnDespawnSeconds)
+        return std::string(operation) + ".despawnAfterSeconds must be 0 to " + std::to_string(MaxSpawnDespawnSeconds);
+
+    if (spawn.Persistent && spawn.DespawnAfterSeconds)
+        return std::string(operation) + ".despawnAfterSeconds must be 0 for a persistent spawn";
+
+    if (spawn.Persistent && spawn.InstanceId)
+        return std::string(operation) + ".instanceId must be 0 for a persistent spawn";
+
+    if (Optional<std::string> invalid = ReadOptionalReason(body, operation, spawn.Reason))
+        return invalid;
+
+    request = std::move(spawn);
+    return {};
+}
+
+Optional<std::string> ReadSpawnRef(rapidjson::Value const& body, std::string_view operation, SpawnRef& ref)
+{
+    std::string const field = std::string(operation) + ".spawn";
+    rapidjson::Value const* value = FindField(body, "spawn", "spawn");
+    if (!value || !value->IsObject())
+        return field + " must name a spawn";
+
+    SpawnRef spawn;
+    Optional<SpawnKind> kind = ReadSpawnKind(FindField(*value, "kind", "kind"));
+    if (!kind || *kind == SpawnKind::Unspecified)
+        return field + ".kind must be SPAWN_KIND_CREATURE or SPAWN_KIND_GAME_OBJECT";
+
+    spawn.Kind = *kind;
+    for (auto [jsonName, protoName, target] : { std::tuple{ "mapId", "map_id", &spawn.MapId }, std::tuple{ "instanceId", "instance_id", &spawn.InstanceId } })
+        if (Optional<std::string> invalid = ReadOptionalUInt32(*value, field, jsonName, protoName, *target))
+            return invalid;
+
+    rapidjson::Value const* spawnId = FindField(*value, "spawnId", "spawn_id");
+    rapidjson::Value const* guid = FindField(*value, "guid", "guid");
+    if (spawnId && guid)
+        return field + " must name either a spawnId or a guid";
+
+    if (spawnId)
+    {
+        Optional<uint64> id = ReadUInt64(spawnId);
+        if (!id || !*id)
+            return field + ".spawnId must be a positive spawn id";
+
+        spawn.SpawnId = *id;
+    }
+    else if (guid)
+    {
+        if (!guid->IsString())
+            return field + ".guid must be an object guid as text";
+
+        spawn.Guid = ObjectGuid::FromString({ guid->GetString(), guid->GetStringLength() });
+        if (spawn.Guid.IsEmpty() || spawn.Guid == ObjectGuid::FromStringFailed)
+            return field + ".guid must be an object guid like Creature-0-1-1-0-3100-0000001A2B";
+
+        if (spawn.Kind == SpawnKind::Creature ? !spawn.Guid.IsCreatureOrVehicle() : !spawn.Guid.IsGameObject())
+            return field + ".guid must name a " + (spawn.Kind == SpawnKind::Creature ? "creature" : "game object");
+
+        if (spawn.Guid.GetMapId() != spawn.MapId)
+            return field + ".guid is on map " + std::to_string(spawn.Guid.GetMapId()) + ", not on mapId " + std::to_string(spawn.MapId);
+    }
+    else
+        return field + " must name a spawnId or a guid";
+
+    ref = std::move(spawn);
+    return {};
+}
+
+Optional<std::string> ReadDeleteSpawn(rapidjson::Value const& body, DeleteSpawnRequest& request)
+{
+    if (Optional<std::string> invalid = ReadSpawnRef(body, "deleteSpawn", request.Spawn))
+        return invalid;
+
+    return ReadOptionalReason(body, "deleteSpawn", request.Reason);
+}
+
+Optional<std::string> ReadMoveSpawn(rapidjson::Value const& body, MoveSpawnRequest& request)
+{
+    if (Optional<std::string> invalid = ReadSpawnRef(body, "moveSpawn", request.Spawn))
+        return invalid;
+
+    if (Optional<std::string> invalid = ReadCoordinates(body, "moveSpawn", { { "positionX", "position_x", &request.PositionX },
+        { "positionY", "position_y", &request.PositionY }, { "positionZ", "position_z", &request.PositionZ },
+        { "orientation", "orientation", &request.Orientation } }))
+        return invalid;
+
+    return ReadOptionalReason(body, "moveSpawn", request.Reason);
+}
+
+Optional<std::string> ReadListSpawnsNear(rapidjson::Value const& body, ListSpawnsNearRequest& request)
+{
+    ListSpawnsNearRequest list;
+    uint32 limit = 0;
+    for (auto [jsonName, protoName, target] : { std::tuple{ "mapId", "map_id", &list.MapId }, std::tuple{ "instanceId", "instance_id", &list.InstanceId },
+        std::tuple{ "limit", "limit", &limit }, std::tuple{ "entry", "entry", &list.Entry } })
+        if (Optional<std::string> invalid = ReadOptionalUInt32(body, "listSpawnsNear", jsonName, protoName, *target))
+            return invalid;
+
+    if (Optional<std::string> invalid = ReadCoordinates(body, "listSpawnsNear", { { "positionX", "position_x", &list.PositionX },
+        { "positionY", "position_y", &list.PositionY }, { "positionZ", "position_z", &list.PositionZ }, { "radius", "radius", &list.Radius } }))
+        return invalid;
+
+    if (!(list.Radius > 0.0f) || list.Radius > MaxSpawnSearchRadius)
+        return "listSpawnsNear.radius must be more than 0 and at most " + std::to_string(uint32(MaxSpawnSearchRadius)) + " yards";
+
+    if (limit > MaxSpawnSearchResults)
+        return "listSpawnsNear.limit must be 0 to " + std::to_string(MaxSpawnSearchResults);
+
+    list.Limit = limit ? limit : DefaultSpawnSearchResults;
+
+    if (rapidjson::Value const* value = FindField(body, "kind", "kind"); value && !value->IsNull())
+    {
+        Optional<SpawnKind> kind = ReadSpawnKind(value);
+        if (!kind)
+            return std::string("listSpawnsNear.kind must be SPAWN_KIND_UNSPECIFIED, SPAWN_KIND_CREATURE or SPAWN_KIND_GAME_OBJECT");
+
+        list.Kind = *kind;
+    }
+
+    request = list;
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -1103,6 +1408,16 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadBan(body, request.Ban);
         case Operation::Announce:
             return ReadAnnounce(body, request.Announce);
+        case Operation::SpawnCreature:
+            return ReadSpawn(body, "spawnCreature", request.Spawn);
+        case Operation::SpawnGameObject:
+            return ReadSpawn(body, "spawnGameObject", request.Spawn);
+        case Operation::DeleteSpawn:
+            return ReadDeleteSpawn(body, request.DeleteSpawn);
+        case Operation::MoveSpawn:
+            return ReadMoveSpawn(body, request.MoveSpawn);
+        case Operation::ListSpawnsNear:
+            return ReadListSpawnsNear(body, request.ListSpawnsNear);
         default:
             return {};
     }
@@ -1206,6 +1521,12 @@ uint32 RequiredPermission(Operation op)
             return rbac::RBAC_PERM_ADMIN_SANCTION;
         case Operation::Announce:
             return rbac::RBAC_PERM_ADMIN_ANNOUNCE;
+        case Operation::SpawnCreature:
+        case Operation::SpawnGameObject:
+        case Operation::DeleteSpawn:
+        case Operation::MoveSpawn:
+        case Operation::ListSpawnsNear:
+            return rbac::RBAC_PERM_ADMIN_WORLD_SPAWN;
     }
 
     return 0;
@@ -1218,6 +1539,34 @@ Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grante
         return {};
 
     return PermissionDenied(required);
+}
+
+Optional<Rejection> CheckPermission(AdminRequest const& request, std::set<uint32> const& grantedPermissions)
+{
+    if (Optional<Rejection> denied = CheckPermission(request.Op, grantedPermissions))
+        return denied;
+
+    bool persistent = false;
+    switch (request.Op)
+    {
+        case Operation::SpawnCreature:
+        case Operation::SpawnGameObject:
+            persistent = request.Spawn.Persistent;
+            break;
+        case Operation::DeleteSpawn:
+            persistent = request.DeleteSpawn.Spawn.IsPersistent();
+            break;
+        case Operation::MoveSpawn:
+            persistent = request.MoveSpawn.Spawn.IsPersistent();
+            break;
+        default:
+            break;
+    }
+
+    if (persistent && !grantedPermissions.contains(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
+        return PermissionDenied(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT);
+
+    return {};
 }
 
 UpdateDiffWindow::UpdateDiffWindow(std::size_t capacity) : _capacity(std::max<std::size_t>(capacity, 1)), _next(0)

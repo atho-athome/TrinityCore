@@ -787,6 +787,7 @@ enum RBACPermissions
     RBAC_PERM_ADMIN_CONTENT_RUN                              = 1118,
     RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS                       = 1119,
     RBAC_PERM_ADMIN_ANNOUNCE                                 = 1120,
+    RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT                   = 1121,
     RBAC_ROLE_ADMIN_VIEWER                                   = 1190,
     RBAC_ROLE_ADMIN_SUPPORT                                  = 1191,
     RBAC_ROLE_ADMIN_GAMEMASTER                               = 1192,
