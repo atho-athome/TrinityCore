@@ -330,12 +330,14 @@ Optional<Refusal> CheckGridLoaded(std::string_view field, Map const& map, Positi
         return {};
 
     return Refusal{ .Code = RejectionCode::Conflict, .Detail = RejectionDetail::GridNotLoaded,
-        .Message = Trinity::StringFormat("{}: the grid at {} on map {} instance {} is not loaded", field, DescribePosition(pos), map.GetId(), map.GetInstanceId()) };
+        .Message = Trinity::StringFormat("{}: the grid at {} on map {} instance {} is not loaded", field, DescribePosition(pos), map.GetId(),
+            map.GetInstanceId()) };
 }
 
 GameObject* CreateTemporaryGameObject(uint32 entry, Map& map, Position const& pos, uint32 phaseId, Milliseconds despawnAfter)
 {
-    GameObject* go = GameObject::CreateGameObject(entry, &map, pos, QuaternionData::fromOrientation(pos.GetOrientation()), InitialPhaseShift(), 255, GO_STATE_READY);
+    GameObject* go = GameObject::CreateGameObject(entry, &map, pos, QuaternionData::fromOrientation(pos.GetOrientation()), InitialPhaseShift(), 255,
+        GO_STATE_READY);
     if (!go)
         return nullptr;
 
@@ -420,7 +422,8 @@ Optional<uint64> SaveNewSpawn(SpawnKind kind, Map* host, SpawnRequest const& spa
         return spawnId;
     }
 
-    GameObject* go = GameObject::CreateGameObject(spawn.Entry, host, pos, QuaternionData::fromOrientation(pos.GetOrientation()), InitialPhaseShift(), 255, GO_STATE_READY);
+    GameObject* go = GameObject::CreateGameObject(spawn.Entry, host, pos, QuaternionData::fromOrientation(pos.GetOrientation()), InitialPhaseShift(), 255,
+        GO_STATE_READY);
     if (!go)
         return {};
 
@@ -449,7 +452,8 @@ SpawnOutcome SpawnPersistent(std::string_view field, SpawnKind kind, SpawnReques
 
     Optional<uint64> spawnId = SaveNewSpawn(kind, host, spawn, pos);
     if (!spawnId)
-        return Refusal{ .Code = RejectionCode::Internal, .Message = Trinity::StringFormat("{}: {} {} could not be spawned", field, KindName(kind), spawn.Entry) };
+        return Refusal{ .Code = RejectionCode::Internal,
+            .Message = Trinity::StringFormat("{}: {} {} could not be spawned", field, KindName(kind), spawn.Entry) };
 
     Map* answerMap = nullptr;
     WorldObject const* live = nullptr;
@@ -611,7 +615,8 @@ SpawnOutcome MoveTemporary(std::string_view field, SpawnRef const& ref, Position
 
     GameObject* moved = CreateTemporaryGameObject(entry, *map, pos, phaseId, despawnAfter);
     if (!moved)
-        return Refusal{ .Code = RejectionCode::Internal, .Message = Trinity::StringFormat("{}: game object {} could not be spawned at the new position", field, entry) };
+        return Refusal{ .Code = RejectionCode::Internal,
+            .Message = Trinity::StringFormat("{}: game object {} could not be spawned at the new position", field, entry) };
 
     return DescribeTemporary(SpawnKind::GameObject, *moved);
 }

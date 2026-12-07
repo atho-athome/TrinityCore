@@ -1950,7 +1950,8 @@ TEST_CASE("A spawn answer names the spawn, whether it is persistent, where it st
     CHECK_THAT(moved, Catch::Matchers::StartsWith(R"({"requestId":"r","moveSpawn":{"spawn":{"kind":"SPAWN_KIND_GAME_OBJECT",)"));
     CHECK_THAT(moved, Catch::Matchers::ContainsSubstring(R"("persistent":true,"spawnId":"77","guid":"",)"));
 
-    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = SpawnResult{ .Op = Operation::SpawnGameObject } }).starts_with(R"({"requestId":"r","spawnGameObject":{)"));
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = SpawnResult{ .Op = Operation::SpawnGameObject } })
+        .starts_with(R"({"requestId":"r","spawnGameObject":{)"));
     CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = DeleteSpawnResponse{ .ObjectsRemoved = 2 } }).ends_with(R"("objectsRemoved":2}})"));
     CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = SpawnResult{} }) == 200);
 }
@@ -1972,10 +1973,13 @@ TEST_CASE("A ListSpawnsNear answer lists the spawns, how many were found and whe
 TEST_CASE("The world spawn rejections name their detail with the enum names of admin_api.proto", "[admin]")
 {
     CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::EntryNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_ENTRY_NOT_FOUND"}})"));
-    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::EntryNotSpawnable, "")).ends_with(R"("detail":"REJECTION_DETAIL_ENTRY_NOT_SPAWNABLE"}})"));
-    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::MapNotPersistent, "")).ends_with(R"("detail":"REJECTION_DETAIL_MAP_NOT_PERSISTENT"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::EntryNotSpawnable, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_ENTRY_NOT_SPAWNABLE"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::MapNotPersistent, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_MAP_NOT_PERSISTENT"}})"));
     CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::InstanceNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_INSTANCE_NOT_FOUND"}})"));
     CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::GridNotLoaded, "")).ends_with(R"("detail":"REJECTION_DETAIL_GRID_NOT_LOADED"}})"));
     CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::SpawnNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_SPAWN_NOT_FOUND"}})"));
-    CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::SpawnNotManageable, "")).ends_with(R"("detail":"REJECTION_DETAIL_SPAWN_NOT_MANAGEABLE"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::SpawnNotManageable, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_SPAWN_NOT_MANAGEABLE"}})"));
 }

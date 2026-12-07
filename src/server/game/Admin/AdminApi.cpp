@@ -1242,7 +1242,8 @@ Optional<std::string> ReadSpawn(rapidjson::Value const& body, std::string_view o
             return invalid;
 
     if (Optional<std::string> invalid = ReadCoordinates(body, operation, { { "positionX", "position_x", &spawn.PositionX },
-        { "positionY", "position_y", &spawn.PositionY }, { "positionZ", "position_z", &spawn.PositionZ }, { "orientation", "orientation", &spawn.Orientation } }))
+        { "positionY", "position_y", &spawn.PositionY }, { "positionZ", "position_z", &spawn.PositionZ },
+        { "orientation", "orientation", &spawn.Orientation } }))
         return invalid;
 
     if (Optional<std::string> invalid = ReadOptionalBool(body, operation, "persistent", "persistent", spawn.Persistent))
@@ -1330,7 +1331,8 @@ Optional<std::string> ReadMoveSpawn(rapidjson::Value const& body, MoveSpawnReque
         return invalid;
 
     if (Optional<std::string> invalid = ReadCoordinates(body, "moveSpawn", { { "positionX", "position_x", &request.PositionX },
-        { "positionY", "position_y", &request.PositionY }, { "positionZ", "position_z", &request.PositionZ }, { "orientation", "orientation", &request.Orientation } }))
+        { "positionY", "position_y", &request.PositionY }, { "positionZ", "position_z", &request.PositionZ },
+        { "orientation", "orientation", &request.Orientation } }))
         return invalid;
 
     return ReadOptionalReason(body, "moveSpawn", request.Reason);
