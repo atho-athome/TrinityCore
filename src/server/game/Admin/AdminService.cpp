@@ -1433,6 +1433,12 @@ bool IsKnownIp(std::string_view ip)
     return !ip.empty() && ip != "0.0.0.0";
 }
 
+std::string KickedSessions(AdminResponse& response, uint32 kicked)
+{
+    std::get<BanResponse>(response.Result).SessionsKicked = kicked;
+    return Trinity::StringFormat(", {} sessions kicked", kicked);
+}
+
 std::string OperatorName(Field const& username, uint32 operatorAccountId)
 {
     return username.IsNull() ? Trinity::StringFormat("Admin-API account {}", operatorAccountId) : username.GetString();
@@ -1485,18 +1491,23 @@ void AdminService::Mute(std::shared_ptr<PendingOperation> operation)
         stmt->setString(3, mute.Reason);
         transaction->Append(stmt);
 
-        if (session)
-        {
-            session->m_muteTime = mutedUntil;
-            if (session->GetPlayer())
-                ChatHandler(session).PSendSysMessage(LANG_YOUR_CHAT_DISABLED, mute.DurationMinutes, author.c_str(), mute.Reason.c_str());
-        }
-
         std::string done = Trinity::StringFormat("mutes account {} of character {} for {} minutes{}", accountId, mute.CharacterGuid,
             mute.DurationMinutes, session ? ", online" : ", from the next login");
         AnswerAfterCommit(operation, std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
             .Result = MuteResponse{ .AccountId = accountId, .Online = session != nullptr, .DurationMinutes = mute.DurationMinutes,
-                .MutedUntilUnix = mutedUntil } }, std::move(done), mute.Reason);
+                .MutedUntilUnix = mutedUntil } }, std::move(done), mute.Reason,
+            [accountId, mutedUntil, minutes = mute.DurationMinutes, reason = mute.Reason, author = std::move(author)](AdminResponse&)
+        {
+            if (!mutedUntil)
+                return std::string();
+            WorldSession* session = sWorld->FindSession(accountId);
+            if (!session)
+                return std::string(", the session ended before the commit");
+            session->m_muteTime = mutedUntil;
+            if (session->GetPlayer())
+                ChatHandler(session).PSendSysMessage(LANG_YOUR_CHAT_DISABLED, minutes, author.c_str(), reason.c_str());
+            return std::string();
+        });
     }));
 }
 
@@ -1592,17 +1603,20 @@ void AdminService::BanAccount(std::shared_ptr<PendingOperation> operation, uint3
     stmt->setString(3, ban.Reason);
     transaction->Append(stmt);
 
-    uint32 kicked = 0;
-    if (WorldSession* session = sWorld->FindSession(accountId))
-    {
-        session->KickPlayer("AdminService::BanAccount");
-        ++kicked;
-    }
-
-    std::string done = Trinity::StringFormat("bans account {} of character {} {}, {} sessions kicked", accountId, ban.CharacterGuid,
-        ban.DurationSeconds ? Trinity::StringFormat("for {} seconds", ban.DurationSeconds) : "permanently", kicked);
+    std::string done = Trinity::StringFormat("bans account {} of character {} {}", accountId, ban.CharacterGuid,
+        ban.DurationSeconds ? Trinity::StringFormat("for {} seconds", ban.DurationSeconds) : "permanently");
     AnswerAfterCommit(operation, std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
-        .Result = BanAnswer(ban, accountId, std::move(characterName), "", kicked) }, std::move(done), ban.Reason);
+        .Result = BanAnswer(ban, accountId, std::move(characterName), "", 0) }, std::move(done), ban.Reason,
+        [accountId](AdminResponse& response)
+    {
+        uint32 kicked = 0;
+        if (WorldSession* session = sWorld->FindSession(accountId))
+        {
+            session->KickPlayer("AdminService::BanAccount");
+            ++kicked;
+        }
+        return KickedSessions(response, kicked);
+    });
 }
 
 void AdminService::BanCharacter(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author)
@@ -1632,17 +1646,20 @@ void AdminService::BanCharacter(std::shared_ptr<PendingOperation> operation, uin
         stmt->setString(3, ban.Reason);
         transaction->Append(stmt);
 
-        uint32 kicked = 0;
-        if (Player* connected = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(ban.CharacterGuid)))
-        {
-            connected->GetSession()->KickPlayer("AdminService::BanCharacter");
-            ++kicked;
-        }
-
-        std::string done = Trinity::StringFormat("bans character {} ({}) {}, {} sessions kicked", ban.CharacterGuid, characterName,
-            ban.DurationSeconds ? Trinity::StringFormat("for {} seconds", ban.DurationSeconds) : "permanently", kicked);
+        std::string done = Trinity::StringFormat("bans character {} ({}) {}", ban.CharacterGuid, characterName,
+            ban.DurationSeconds ? Trinity::StringFormat("for {} seconds", ban.DurationSeconds) : "permanently");
         AnswerAfterCommit(operation, std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
-            .Result = BanAnswer(ban, accountId, std::move(characterName), "", kicked) }, std::move(done), ban.Reason);
+            .Result = BanAnswer(ban, accountId, std::move(characterName), "", 0) }, std::move(done), ban.Reason,
+            [characterGuid = ban.CharacterGuid](AdminResponse& response)
+        {
+            uint32 kicked = 0;
+            if (Player* connected = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(characterGuid)))
+            {
+                connected->GetSession()->KickPlayer("AdminService::BanCharacter");
+                ++kicked;
+            }
+            return KickedSessions(response, kicked);
+        });
     }));
 }
 
@@ -1685,41 +1702,50 @@ void AdminService::BanIp(std::shared_ptr<PendingOperation> operation, uint32 acc
         stmt->setString(3, ban.Reason);
         transaction->Append(stmt);
 
-        uint32 kicked = 0;
-        for (auto const& [sessionAccountId, session] : sWorld->GetAllSessions())
-        {
-            if (session->GetRemoteAddress() != ip)
-                continue;
-            session->KickPlayer("AdminService::BanIp");
-            ++kicked;
-        }
-
-        std::string done = Trinity::StringFormat("bans IP {} of character {} {}, {} sessions kicked", ip, ban.CharacterGuid,
-            ban.DurationSeconds ? Trinity::StringFormat("for {} seconds", ban.DurationSeconds) : "permanently", kicked);
+        std::string done = Trinity::StringFormat("bans IP {} of character {} {}", ip, ban.CharacterGuid,
+            ban.DurationSeconds ? Trinity::StringFormat("for {} seconds", ban.DurationSeconds) : "permanently");
         AnswerAfterCommit(operation, std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
-            .Result = BanAnswer(ban, accountId, std::move(characterName), ip, kicked) }, std::move(done), ban.Reason);
+            .Result = BanAnswer(ban, accountId, std::move(characterName), ip, 0) }, std::move(done), ban.Reason,
+            [ip](AdminResponse& response)
+        {
+            uint32 kicked = 0;
+            for (auto const& [sessionAccountId, session] : sWorld->GetAllSessions())
+            {
+                if (session->GetRemoteAddress() != ip)
+                    continue;
+                session->KickPlayer("AdminService::BanIp");
+                ++kicked;
+            }
+            return KickedSessions(response, kicked);
+        });
     }));
 }
 
 void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction,
     AdminResponse response, std::string done, std::string_view reason)
 {
+    AnswerAfterCommit(std::move(operation), std::move(transaction), std::move(response), std::move(done), reason, {});
+}
+
+void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction,
+    AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit)
+{
     AnswerAfterCommit(std::move(operation), CharacterDatabase.AsyncCommitTransaction(transaction), "characters", std::move(response),
-        std::move(done), reason);
+        std::move(done), reason, std::move(afterCommit));
 }
 
 void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, LoginDatabaseTransaction transaction,
-    AdminResponse response, std::string done, std::string_view reason)
+    AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit)
 {
     AnswerAfterCommit(std::move(operation), LoginDatabase.AsyncCommitTransaction(transaction), "auth", std::move(response),
-        std::move(done), reason);
+        std::move(done), reason, std::move(afterCommit));
 }
 
 void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, TransactionCallback commit, std::string_view database,
-    AdminResponse response, std::string done, std::string_view reason)
+    AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit)
 {
     _transactions.AddCallback(std::move(commit)).AfterComplete([operation, database = std::string(database), response = std::move(response),
-        done = std::move(done), reason = std::string(reason)](bool written) mutable
+        done = std::move(done), reason = std::string(reason), afterCommit = std::move(afterCommit)](bool written) mutable
     {
         RequestContext const& context = operation->Request.Context;
         if (!written)
@@ -1730,6 +1756,9 @@ void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation
                 Trinity::StringFormat("the {} database did not write the change", database)));
             return;
         }
+
+        if (afterCommit)
+            done += afterCommit(response);
 
         TC_LOG_INFO("server.admin", "Request {}: operator account {} {}: {}", context.RequestId, context.OperatorAccountId, done, reason);
         operation->Response.set_value(std::move(response));

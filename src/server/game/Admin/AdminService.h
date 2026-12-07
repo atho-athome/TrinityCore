@@ -31,6 +31,7 @@
 #include "Transaction.h"
 #include <boost/asio/ssl/context.hpp>
 #include <atomic>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
@@ -148,10 +149,13 @@ private:
         std::string_view what, std::string_view reason);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
         std::string done, std::string_view reason);
+    using AfterCommit = std::function<std::string(AdminResponse& response)>;
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, LoginDatabaseTransaction transaction, AdminResponse response,
-        std::string done, std::string_view reason);
+        std::string done, std::string_view reason, AfterCommit afterCommit);
+    void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
+        std::string done, std::string_view reason, AfterCommit afterCommit);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, TransactionCallback commit, std::string_view database,
-        AdminResponse response, std::string done, std::string_view reason);
+        AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
