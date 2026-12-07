@@ -37,11 +37,13 @@
 #include "MapManager.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "PhasingHandler.h"
 #include "Player.h"
 #include "RBAC.h"
 #include "RealmList.h"
 #include "Ruleset.h"
 #include "StringFormat.h"
+#include "TerrainMgr.h"
 #include "TransmogMgr.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -600,6 +602,24 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
         case Operation::SendMail:
             SendMail(std::move(operation));
             return;
+        case Operation::Teleport:
+            Teleport(std::move(operation));
+            return;
+        case Operation::TeleportToPlayer:
+            TeleportToPlayer(std::move(operation));
+            return;
+        case Operation::Summon:
+            Summon(std::move(operation));
+            return;
+        case Operation::Unstuck:
+            Unstuck(std::move(operation));
+            return;
+        case Operation::SetAtLoginFlags:
+            SetAtLoginFlags(std::move(operation));
+            return;
+        case Operation::RenameCharacter:
+            RenameCharacter(std::move(operation));
+            return;
         default:
             break;
     }
@@ -626,6 +646,12 @@ AdminResponse AdminService::Run(AdminRequest const& request)
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:
+        case Operation::Teleport:
+        case Operation::TeleportToPlayer:
+        case Operation::Summon:
+        case Operation::Unstuck:
+        case Operation::SetAtLoginFlags:
+        case Operation::RenameCharacter:
             break;
     }
 
@@ -907,6 +933,314 @@ void AdminService::SendMail(std::shared_ptr<PendingOperation> operation)
         .Result = SendMailResponse{ .Online = connected != nullptr, .MailIds = std::move(mailIds) } }, std::move(done), mail.Reason);
 }
 
+namespace
+{
+TeleportResponse DescribeDestination(bool online, WorldLocation const& destination)
+{
+    return { .Online = online, .MapId = destination.GetMapId(), .PositionX = destination.GetPositionX(), .PositionY = destination.GetPositionY(),
+        .PositionZ = destination.GetPositionZ(), .Orientation = destination.GetOrientation(),
+        .ZoneId = sTerrainMgr.GetZoneId(PhasingHandler::GetEmptyPhaseShift(), destination) };
+}
+
+bool IsOpenWorldMap(uint32 mapId)
+{
+    MapEntry const* map = sMapStore.LookupEntry(mapId);
+    return map && !map->Instanceable() && !sObjectMgr->IsTransportMap(mapId);
+}
+
+Optional<Rejection> CheckAnchor(Player const* anchor, std::string const& subject)
+{
+    if (!anchor || !anchor->IsInWorld() || anchor->IsBeingTeleported())
+        return Rejection{ .Code = RejectionCode::Conflict, .Message = subject + " is not in the world" };
+
+    if (!IsOpenWorldMap(anchor->GetMapId()))
+        return Rejection{ .Code = RejectionCode::Conflict, .Message = subject + " is in an instance" };
+
+    return {};
+}
+
+WorldLocation BesidePlayer(Player const& anchor)
+{
+    float x, y, z;
+    anchor.GetClosePoint(x, y, z, DEFAULT_PLAYER_COMBAT_REACH);
+    return WorldLocation(anchor.GetMapId(), x, y, z, anchor.GetOrientation());
+}
+}
+
+void AdminService::MoveCharacter(std::shared_ptr<PendingOperation> operation, uint64 characterGuid, WorldLocation const& destination,
+    std::string what, std::string_view reason)
+{
+    AdminRequest const& request = operation->Request;
+    std::string_view operationName = OperationName(request.Op);
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(characterGuid);
+    Player* connected = ObjectAccessor::FindConnectedPlayer(guid);
+    if (!connected)
+    {
+        TeleportResponse moved = DescribeDestination(false, destination);
+        CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
+        Player::SavePositionInDB(destination, moved.ZoneId, guid, transaction);
+        std::string done = Trinity::StringFormat("{} character {} to map {} ({}, {}, {}), offline", what, characterGuid, destination.GetMapId(),
+            destination.GetPositionX(), destination.GetPositionY(), destination.GetPositionZ());
+        AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
+            .Result = TeleportResult{ .Op = request.Op, .Moved = moved } }, std::move(done), reason);
+        return;
+    }
+
+    if (!connected->IsInWorld() || connected->IsBeingTeleported())
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Conflict,
+            Trinity::StringFormat("{}.characterGuid {} is loading or being teleported, try again", operationName, characterGuid)));
+        return;
+    }
+
+    if (connected->IsInFlight())
+        connected->FinishTaxiFlight();
+    else
+        connected->SaveRecallPosition();
+
+    if (!connected->TeleportTo(destination))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Conflict,
+            Trinity::StringFormat("{}.characterGuid {} cannot be teleported there now", operationName, characterGuid)));
+        return;
+    }
+
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} {} character {} to map {} ({}, {}, {}), online: {}", request.Context.RequestId,
+        request.Context.OperatorAccountId, what, characterGuid, destination.GetMapId(), destination.GetPositionX(), destination.GetPositionY(),
+        destination.GetPositionZ(), reason);
+    operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId,
+        .Result = TeleportResult{ .Op = request.Op, .Moved = DescribeDestination(true, destination) } });
+}
+
+void AdminService::Teleport(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    TeleportRequest const& teleport = request.Teleport;
+    if (!IsLivingCharacter(teleport.CharacterGuid))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("teleport.characterGuid {} is not a character", teleport.CharacterGuid)));
+        return;
+    }
+
+    WorldLocation destination(teleport.MapId, teleport.PositionX, teleport.PositionY, teleport.PositionZ, teleport.Orientation);
+    if (!IsOpenWorldMap(teleport.MapId) || !MapManager::IsValidMapCoord(destination))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("teleport.mapId {} at ({}, {}, {}) is not a place in the open world", teleport.MapId, teleport.PositionX,
+                teleport.PositionY, teleport.PositionZ)));
+        return;
+    }
+
+    MoveCharacter(std::move(operation), teleport.CharacterGuid, destination, "teleports", teleport.Reason);
+}
+
+void AdminService::TeleportToPlayer(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    TeleportToPlayerRequest const& teleport = request.TeleportToPlayer;
+    for (auto [field, guid] : { std::pair{ "characterGuid", teleport.CharacterGuid }, std::pair{ "targetCharacterGuid", teleport.TargetCharacterGuid } })
+    {
+        if (!IsLivingCharacter(guid))
+        {
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+                Trinity::StringFormat("teleportToPlayer.{} {} is not a character", field, guid)));
+            return;
+        }
+    }
+
+    Player* target = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(teleport.TargetCharacterGuid));
+    if (Optional<Rejection> conflict = CheckAnchor(target,
+        Trinity::StringFormat("teleportToPlayer.targetCharacterGuid {}", teleport.TargetCharacterGuid)))
+    {
+        operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(*conflict) });
+        return;
+    }
+
+    MoveCharacter(std::move(operation), teleport.CharacterGuid, BesidePlayer(*target),
+        Trinity::StringFormat("teleports to character {}", teleport.TargetCharacterGuid), teleport.Reason);
+}
+
+void AdminService::Summon(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    SummonRequest const& summon = request.Summon;
+    if (!IsLivingCharacter(summon.CharacterGuid))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("summon.characterGuid {} is not a character", summon.CharacterGuid)));
+        return;
+    }
+
+    WorldSession* operatorSession = sWorld->FindSession(request.Context.OperatorAccountId);
+    Player* summoner = operatorSession ? operatorSession->GetPlayer() : nullptr;
+    if (summoner && summoner->GetGUID().GetCounter() == summon.CharacterGuid)
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            "summon.characterGuid must not be the operator's own character"));
+        return;
+    }
+
+    if (Optional<Rejection> conflict = CheckAnchor(summoner,
+        Trinity::StringFormat("summon.operator: the character of game account {}", request.Context.OperatorAccountId)))
+    {
+        operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(*conflict) });
+        return;
+    }
+
+    MoveCharacter(std::move(operation), summon.CharacterGuid, BesidePlayer(*summoner),
+        Trinity::StringFormat("summons to character {}", summoner->GetGUID().GetCounter()), summon.Reason);
+}
+
+void AdminService::Unstuck(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    UnstuckRequest const& unstuck = request.Unstuck;
+    if (!IsLivingCharacter(unstuck.CharacterGuid))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("unstuck.characterGuid {} is not a character", unstuck.CharacterGuid)));
+        return;
+    }
+
+    if (Player* connected = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(unstuck.CharacterGuid)))
+    {
+        if (connected->IsInWorld() && (connected->IsInCombat() || connected->IsInFlight()))
+        {
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Conflict,
+                Trinity::StringFormat("unstuck.characterGuid {} is in combat or in flight", unstuck.CharacterGuid)));
+            return;
+        }
+
+        WorldLocation home = connected->m_homebind;
+        MoveCharacter(std::move(operation), unstuck.CharacterGuid, home, "sends home", unstuck.Reason);
+        return;
+    }
+
+    _queries.AddCallback(CharacterDatabase.AsyncQuery(Trinity::StringFormat(
+        "SELECT mapId, posX, posY, posZ, orientation FROM character_homebind WHERE guid = {}", unstuck.CharacterGuid).c_str())
+        .WithCallback([this, operation](QueryResult result) mutable
+    {
+        AdminRequest const& request = operation->Request;
+        if (!result)
+        {
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+                Trinity::StringFormat("unstuck.characterGuid {} has no home", request.Unstuck.CharacterGuid)));
+            return;
+        }
+
+        Field* fields = result->Fetch();
+        WorldLocation home(fields[0].GetUInt16(), fields[1].GetFloat(), fields[2].GetFloat(), fields[3].GetFloat(), fields[4].GetFloat());
+        uint64 characterGuid = request.Unstuck.CharacterGuid;
+        std::string_view reason = request.Unstuck.Reason;
+        MoveCharacter(std::move(operation), characterGuid, home, "sends home", reason);
+    }));
+}
+
+void AdminService::SetAtLoginFlags(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    SetAtLoginFlagsRequest const& change = request.SetAtLoginFlags;
+    if (!IsLivingCharacter(change.CharacterGuid))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("setAtLoginFlags.characterGuid {} is not a character", change.CharacterGuid)));
+        return;
+    }
+
+    uint16 flags = (change.Rename ? AT_LOGIN_RENAME : 0) | (change.Customize ? AT_LOGIN_CUSTOMIZE : 0);
+    Player* connected = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(change.CharacterGuid));
+    if (connected)
+    {
+        if (change.Rename)
+            connected->SetAtLoginFlag(AT_LOGIN_RENAME);
+        if (change.Customize)
+            connected->SetAtLoginFlag(AT_LOGIN_CUSTOMIZE);
+    }
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_ADD_AT_LOGIN_FLAG);
+    stmt->setUInt16(0, flags);
+    stmt->setUInt64(1, change.CharacterGuid);
+    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
+    transaction->Append(stmt);
+
+    std::string done = Trinity::StringFormat("asks character {} for{}{} at next login{}", change.CharacterGuid, change.Rename ? " a new name" : "",
+        change.Rename && change.Customize ? " and" : "", change.Customize ? " a new look" : "");
+    if (connected)
+        done += ", online";
+
+    AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
+        .Result = SetAtLoginFlagsResponse{ .Online = connected != nullptr } }, std::move(done), change.Reason);
+}
+
+void AdminService::RenameCharacter(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    RenameCharacterRequest const& rename = request.RenameCharacter;
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(rename.CharacterGuid);
+    std::string previousName;
+    if (!IsLivingCharacter(rename.CharacterGuid) || !sCharacterCache->GetCharacterNameByGuid(guid, previousName))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("renameCharacter.characterGuid {} is not a character", rename.CharacterGuid)));
+        return;
+    }
+
+    Player* connected = ObjectAccessor::FindConnectedPlayer(guid);
+    std::string newName = rename.NewName;
+    LocaleConstant locale = connected ? connected->GetSession()->GetSessionDbcLocale() : sWorld->GetDefaultDbcLocale();
+    if (!normalizePlayerName(newName) || ObjectMgr::CheckPlayerName(newName, locale, true) != CHAR_NAME_SUCCESS)
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("renameCharacter.newName {} is not a valid character name", rename.NewName)));
+        return;
+    }
+
+    if (sObjectMgr->IsReservedName(newName))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("renameCharacter.newName {} is reserved", newName)));
+        return;
+    }
+
+    if (newName == previousName)
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("renameCharacter.newName {} is the character's name already", newName)));
+        return;
+    }
+
+    if (!sCharacterCache->GetCharacterGuidByName(newName).IsEmpty())
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Conflict,
+            Trinity::StringFormat("renameCharacter.newName {} is taken", newName)));
+        return;
+    }
+
+    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_DEL_CHAR_DECLINED_NAME);
+    stmt->setUInt64(0, rename.CharacterGuid);
+    transaction->Append(stmt);
+    stmt = CharacterDatabase.GetPreparedStatement(CHAR_UPD_NAME_BY_GUID);
+    stmt->setString(0, newName);
+    stmt->setUInt64(1, rename.CharacterGuid);
+    transaction->Append(stmt);
+
+    if (connected)
+    {
+        connected->SetName(newName);
+        connected->GetSession()->KickPlayer("AdminService::RenameCharacter");
+    }
+
+    sCharacterCache->UpdateCharacterData(guid, newName);
+
+    std::string done = Trinity::StringFormat("renames character {} from {} to {}{}", rename.CharacterGuid, previousName, newName,
+        connected ? ", online and kicked" : "");
+    AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
+        .Result = RenameCharacterResponse{ .PreviousName = previousName, .NewName = newName, .Online = connected != nullptr } },
+        std::move(done), rename.Reason);
+}
+
 void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction,
     AdminResponse response, std::string done, std::string_view reason)
 {
@@ -919,7 +1253,7 @@ void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation
             TC_LOG_ERROR("server.admin", "Request {}: the characters database did not write: operator account {} {}: {}",
                 context.RequestId, context.OperatorAccountId, done, reason);
             operation->Response.set_value(Reject(context.RequestId, RejectionCode::Internal,
-                "the characters database did not write the delivery"));
+                "the characters database did not write the change"));
             return;
         }
 

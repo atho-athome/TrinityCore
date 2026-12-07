@@ -41,8 +41,9 @@ constexpr std::size_t MaxMailBodyLength = 8000;
 constexpr uint64 MaxMailMoney = 99999999999ULL;
 constexpr std::size_t MaxItemsPerMail = 16;
 constexpr std::size_t MaxMailsPerRequest = 1000;
+constexpr std::size_t MaxCharacterNameLength = 48;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 5 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 6 };
 
 struct HandshakeResponse
 {
@@ -61,7 +62,13 @@ enum class Operation : uint8
     GetItemTooltips,
     SetAccountPermission,
     GiveItem,
-    SendMail
+    SendMail,
+    Teleport,
+    TeleportToPlayer,
+    Summon,
+    Unstuck,
+    SetAtLoginFlags,
+    RenameCharacter
 };
 
 enum class AccountPermissionState : uint8
@@ -129,6 +136,51 @@ struct SendMailRequest
     std::string Reason;
 };
 
+struct TeleportRequest
+{
+    uint64 CharacterGuid = 0;
+    uint32 MapId = 0;
+    float PositionX = 0.0f;
+    float PositionY = 0.0f;
+    float PositionZ = 0.0f;
+    float Orientation = 0.0f;
+    std::string Reason;
+};
+
+struct TeleportToPlayerRequest
+{
+    uint64 CharacterGuid = 0;
+    uint64 TargetCharacterGuid = 0;
+    std::string Reason;
+};
+
+struct SummonRequest
+{
+    uint64 CharacterGuid = 0;
+    std::string Reason;
+};
+
+struct UnstuckRequest
+{
+    uint64 CharacterGuid = 0;
+    std::string Reason;
+};
+
+struct SetAtLoginFlagsRequest
+{
+    uint64 CharacterGuid = 0;
+    bool Rename = false;
+    bool Customize = false;
+    std::string Reason;
+};
+
+struct RenameCharacterRequest
+{
+    uint64 CharacterGuid = 0;
+    std::string NewName;
+    std::string Reason;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -139,6 +191,12 @@ struct AdminRequest
     SetAccountPermissionRequest SetAccountPermission;
     GiveItemRequest GiveItem;
     SendMailRequest SendMail;
+    TeleportRequest Teleport;
+    TeleportToPlayerRequest TeleportToPlayer;
+    SummonRequest Summon;
+    UnstuckRequest Unstuck;
+    SetAtLoginFlagsRequest SetAtLoginFlags;
+    RenameCharacterRequest RenameCharacter;
 };
 
 struct StackableGrant
@@ -291,11 +349,41 @@ struct SendMailResponse
     std::vector<uint64> MailIds;
 };
 
+struct TeleportResponse
+{
+    bool Online = false;
+    uint32 MapId = 0;
+    float PositionX = 0.0f;
+    float PositionY = 0.0f;
+    float PositionZ = 0.0f;
+    float Orientation = 0.0f;
+    uint32 ZoneId = 0;
+};
+
+struct TeleportResult
+{
+    Operation Op = Operation::Teleport;
+    TeleportResponse Moved;
+};
+
+struct SetAtLoginFlagsResponse
+{
+    bool Online = false;
+};
+
+struct RenameCharacterResponse
+{
+    std::string PreviousName;
+    std::string NewName;
+    bool Online = false;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
-        GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse> Result;
+        GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
+        SetAtLoginFlagsResponse, RenameCharacterResponse> Result;
 };
 
 struct PlayerLoginEvent

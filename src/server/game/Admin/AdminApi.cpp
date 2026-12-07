@@ -21,6 +21,9 @@
 #include "Optional.h"
 #include "RBAC.h"
 #include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace Trinity::Admin
@@ -44,7 +47,13 @@ constexpr OperationField OperationFields[] =
     { "getItemTooltips", "get_item_tooltips", Operation::GetItemTooltips },
     { "setAccountPermission", "set_account_permission", Operation::SetAccountPermission },
     { "giveItem", "give_item", Operation::GiveItem },
-    { "sendMail", "send_mail", Operation::SendMail }
+    { "sendMail", "send_mail", Operation::SendMail },
+    { "teleport", "teleport", Operation::Teleport },
+    { "teleportToPlayer", "teleport_to_player", Operation::TeleportToPlayer },
+    { "summon", "summon", Operation::Summon },
+    { "unstuck", "unstuck", Operation::Unstuck },
+    { "setAtLoginFlags", "set_at_login_flags", Operation::SetAtLoginFlags },
+    { "renameCharacter", "rename_character", Operation::RenameCharacter }
 };
 
 struct AccountPermissionStateName
@@ -343,6 +352,38 @@ void WriteBody(JsonWriter& writer, SendMailResponse const& sent)
     writer.StartObject();
     writer.Key("online"); writer.Bool(sent.Online);
     WriteMailIds(writer, sent.MailIds);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, TeleportResult const& teleported)
+{
+    writer.Key(OperationName(teleported.Op).data());
+    writer.StartObject();
+    writer.Key("online"); writer.Bool(teleported.Moved.Online);
+    writer.Key("mapId"); writer.Uint(teleported.Moved.MapId);
+    writer.Key("positionX"); writer.Double(teleported.Moved.PositionX);
+    writer.Key("positionY"); writer.Double(teleported.Moved.PositionY);
+    writer.Key("positionZ"); writer.Double(teleported.Moved.PositionZ);
+    writer.Key("orientation"); writer.Double(teleported.Moved.Orientation);
+    writer.Key("zoneId"); writer.Uint(teleported.Moved.ZoneId);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, SetAtLoginFlagsResponse const& flagged)
+{
+    writer.Key("setAtLoginFlags");
+    writer.StartObject();
+    writer.Key("online"); writer.Bool(flagged.Online);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, RenameCharacterResponse const& renamed)
+{
+    writer.Key("renameCharacter");
+    writer.StartObject();
+    writer.Key("previousName"); WriteString(writer, renamed.PreviousName);
+    writer.Key("newName"); WriteString(writer, renamed.NewName);
+    writer.Key("online"); writer.Bool(renamed.Online);
     writer.EndObject();
 }
 
@@ -646,6 +687,179 @@ Optional<std::string> ReadSendMail(rapidjson::Value const& body, SendMailRequest
     return {};
 }
 
+Optional<uint64> ReadCharacterGuid(rapidjson::Value const& body, std::string_view operation, char const* jsonName, char const* protoName,
+    std::string& invalid)
+{
+    Optional<uint64> guid = ReadUInt64(FindField(body, jsonName, protoName));
+    if (!guid || !*guid)
+    {
+        invalid = std::string(operation) + "." + jsonName + " must be a positive character guid";
+        return {};
+    }
+
+    return guid;
+}
+
+Optional<float> ReadFloat(rapidjson::Value const* value)
+{
+    if (!value)
+        return 0.0f;
+
+    double number = 0.0;
+    if (value->IsNumber())
+        number = value->GetDouble();
+    else if (value->IsString())
+    {
+        std::string_view text(value->GetString(), value->GetStringLength());
+        auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+        if (error != std::errc() || end != text.data() + text.size() || text.empty())
+            return {};
+    }
+    else
+        return {};
+
+    if (!std::isfinite(number) || std::fabs(number) > std::numeric_limits<float>::max())
+        return {};
+
+    return float(number);
+}
+
+Optional<std::string> ReadTeleport(rapidjson::Value const& body, TeleportRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, "teleport", "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    uint32 mapId = 0;
+    if (rapidjson::Value const* value = FindField(body, "mapId", "map_id"))
+    {
+        Optional<uint32> id = ReadUInt32(value);
+        if (!id)
+            return "teleport.mapId must be a map id";
+
+        mapId = *id;
+    }
+
+    struct Coordinate
+    {
+        char const* JsonName;
+        char const* ProtoName;
+        float* Target;
+    };
+
+    for (Coordinate coordinate : { Coordinate{ "positionX", "position_x", &request.PositionX }, Coordinate{ "positionY", "position_y", &request.PositionY },
+        Coordinate{ "positionZ", "position_z", &request.PositionZ }, Coordinate{ "orientation", "orientation", &request.Orientation } })
+    {
+        Optional<float> number = ReadFloat(FindField(body, coordinate.JsonName, coordinate.ProtoName));
+        if (!number)
+            return std::string("teleport.") + coordinate.JsonName + " must be a finite number";
+
+        *coordinate.Target = *number;
+    }
+
+    if (Optional<std::string> missing = ReadReason(body, "teleport", request.Reason))
+        return missing;
+
+    request.CharacterGuid = *guid;
+    request.MapId = mapId;
+    return {};
+}
+
+Optional<std::string> ReadTeleportToPlayer(rapidjson::Value const& body, TeleportToPlayerRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, "teleportToPlayer", "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    Optional<uint64> target = ReadCharacterGuid(body, "teleportToPlayer", "targetCharacterGuid", "target_character_guid", invalid);
+    if (!target)
+        return invalid;
+
+    if (*target == *guid)
+        return "teleportToPlayer.targetCharacterGuid must name another character";
+
+    if (Optional<std::string> missing = ReadReason(body, "teleportToPlayer", request.Reason))
+        return missing;
+
+    request.CharacterGuid = *guid;
+    request.TargetCharacterGuid = *target;
+    return {};
+}
+
+template <typename Request>
+Optional<std::string> ReadCharacterAndReason(rapidjson::Value const& body, std::string_view operation, Request& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, operation, "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    if (Optional<std::string> missing = ReadReason(body, operation, request.Reason))
+        return missing;
+
+    request.CharacterGuid = *guid;
+    return {};
+}
+
+Optional<std::string> ReadSetAtLoginFlags(rapidjson::Value const& body, SetAtLoginFlagsRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, "setAtLoginFlags", "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    bool rename = false;
+    bool customize = false;
+    for (auto [name, target] : { std::pair{ "rename", &rename }, std::pair{ "customize", &customize } })
+    {
+        rapidjson::Value const* value = FindField(body, name, name);
+        if (!value)
+            continue;
+
+        if (!value->IsBool())
+            return std::string("setAtLoginFlags.") + name + " must be true or false";
+
+        *target = value->GetBool();
+    }
+
+    if (!rename && !customize)
+        return "setAtLoginFlags needs rename, customize or both";
+
+    if (Optional<std::string> missing = ReadReason(body, "setAtLoginFlags", request.Reason))
+        return missing;
+
+    request.CharacterGuid = *guid;
+    request.Rename = rename;
+    request.Customize = customize;
+    return {};
+}
+
+Optional<std::string> ReadRenameCharacter(rapidjson::Value const& body, RenameCharacterRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, "renameCharacter", "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    std::string const limits = "renameCharacter.newName must be 1 to " + std::to_string(MaxCharacterNameLength) + " bytes of text";
+    rapidjson::Value const* name = FindField(body, "newName", "new_name");
+    if (!name || !name->IsString())
+        return limits;
+
+    std::string_view text = TrimWhitespace({ name->GetString(), name->GetStringLength() });
+    if (text.empty() || text.size() > MaxCharacterNameLength)
+        return limits;
+
+    if (Optional<std::string> missing = ReadReason(body, "renameCharacter", request.Reason))
+        return missing;
+
+    request.CharacterGuid = *guid;
+    request.NewName.assign(text);
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -662,6 +876,18 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadGiveItem(body, request.GiveItem);
         case Operation::SendMail:
             return ReadSendMail(body, request.SendMail);
+        case Operation::Teleport:
+            return ReadTeleport(body, request.Teleport);
+        case Operation::TeleportToPlayer:
+            return ReadTeleportToPlayer(body, request.TeleportToPlayer);
+        case Operation::Summon:
+            return ReadCharacterAndReason(body, "summon", request.Summon);
+        case Operation::Unstuck:
+            return ReadCharacterAndReason(body, "unstuck", request.Unstuck);
+        case Operation::SetAtLoginFlags:
+            return ReadSetAtLoginFlags(body, request.SetAtLoginFlags);
+        case Operation::RenameCharacter:
+            return ReadRenameCharacter(body, request.RenameCharacter);
         default:
             return {};
     }
@@ -743,6 +969,13 @@ uint32 RequiredPermission(Operation op)
         case Operation::GiveItem:
         case Operation::SendMail:
             return rbac::RBAC_PERM_ADMIN_ITEM_GRANT;
+        case Operation::Teleport:
+        case Operation::TeleportToPlayer:
+        case Operation::Summon:
+        case Operation::Unstuck:
+        case Operation::SetAtLoginFlags:
+        case Operation::RenameCharacter:
+            return rbac::RBAC_PERM_ADMIN_CHAR_MODIFY;
     }
 
     return 0;
