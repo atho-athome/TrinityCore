@@ -4,7 +4,9 @@
 #include "ObjectGuid.h"
 #include "Opcodes.h"
 #include <cstdlib>
+#include <chrono>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 #include <string>
 
@@ -60,6 +62,7 @@ Config const& GetConfig()
         c.Account.Platform = uint32(std::stoul(Env("HEADLESS_PLATFORM", "0")));
         c.Account.Arch = uint32(std::stoul(Env("HEADLESS_ARCH", "0")));
         c.Account.Type = uint32(std::stoul(Env("HEADLESS_TYPE", "0")));
+        c.Account.RealmId = uint32(std::stoul(Env("HEADLESS_REALM_ID", "1")));
         c.Character = std::stoull(Env("HEADLESS_CHARACTER", "0"));
         c.BotName = Env("HEADLESS_BOT_NAME");
         c.BotGuid = std::stoull(Env("HEADLESS_BOT_GUID", "0"));
@@ -87,7 +90,7 @@ Config const& GetConfig()
 
 ObjectGuid PlayerGuid(uint64 low)
 {
-    return ObjectGuid::Create<HighGuid::Player>(low);
+    return ObjectGuidFactory::CreatePlayer(GetConfig().Account.RealmId, 0, 0, low);
 }
 
 ByteBuffer PlayerLoginPayload(uint64 low)           // PlayerLogin::Read: guid, float far clip, 1 bit
@@ -166,6 +169,35 @@ void EnterWorld(Client& client)
     REQUIRE(client.WaitFor(SMSG_LOGIN_VERIFY_WORLD, Milliseconds(60000)).has_value());
     client.Pump(Milliseconds(5000));                // the rest of the login burst
 }
+}
+
+TEST_CASE("headless: stay in the world", "[.stay]")
+{
+    REQUIRE_CHARACTER();
+    Config const& config = GetConfig();
+    Client client(config.Host, config.Port);
+    REQUIRE(client.Authenticate(config.Account) == 0);
+    client.Send(CMSG_ENUM_CHARACTERS);
+    REQUIRE(client.WaitFor(SMSG_ENUM_CHARACTERS_RESULT, Milliseconds(15000)).has_value());
+    client.ClearLog();
+    client.Send(CMSG_PLAYER_LOGIN, PlayerLoginPayload(config.Character));
+    bool const inWorld = client.WaitFor(SMSG_LOGIN_VERIFY_WORLD, Milliseconds(60000)).has_value();
+    for (ReceivedPacket const& packet : client.Log())
+        std::cout << OpcodeName(packet.Core) << " 0x" << std::hex << packet.Wire << std::dec << " " << packet.Data.size() << std::endl;
+    REQUIRE(inWorld);
+    std::cout << "in world as " << config.Character << std::endl;
+    client.ClearLog();
+
+    auto const until = std::chrono::steady_clock::now() + std::chrono::seconds(std::stoul(Env("HEADLESS_STAY_SECONDS", "60")));
+    while (std::chrono::steady_clock::now() < until)
+    {
+        client.Send(CMSG_KEEP_ALIVE);
+        client.Pump(Milliseconds(5000));
+        for (ReceivedPacket const& packet : client.Log())
+            std::cout << OpcodeName(packet.Core) << std::endl;
+        client.ClearLog();
+    }
+    std::cout << "leaving the world" << std::endl;
 }
 
 TEST_CASE("headless: connect, authenticate, enter encrypted mode", "[headless]")

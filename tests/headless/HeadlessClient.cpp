@@ -8,6 +8,7 @@
 #include "ProtobufJSON.h"
 #include "RealmList.pb.h"
 #include "SessionKeyGenerator.h"
+#include <algorithm>
 #include <boost/asio.hpp>
 #include <cstring>
 #include <map>
@@ -20,7 +21,7 @@ namespace Headless
 namespace
 {
 using boost::asio::ip::tcp;
-using ClassicOpcodes::Build;
+constexpr uint32 ClientBuild70291 = 70291;
 
 constexpr std::string_view ServerHello = "WORLD OF WARCRAFT CONNECTION - SERVER TO CLIENT - V2\n";
 constexpr std::string_view ClientHello = "WORLD OF WARCRAFT CONNECTION - CLIENT TO SERVER - V2\n";
@@ -28,6 +29,8 @@ constexpr std::string_view ClientHello = "WORLD OF WARCRAFT CONNECTION - CLIENT 
 // Protocol constants of WorldSocket.cpp: they must match it byte for byte.
 constexpr std::array<uint8, 32> SessionKeySeed = { 0xE8, 0x1E, 0x8B, 0x59, 0x27, 0x62, 0x1E, 0xAA, 0x86, 0x15, 0x18, 0xEA, 0xC0, 0xBF, 0x66, 0x8C,
     0x6D, 0xBF, 0x83, 0x93, 0xBC, 0xAA, 0x80, 0x52, 0x5B, 0x1E, 0xDC, 0x23, 0xA0, 0x12, 0xB7, 0x50 };
+constexpr std::array<uint8, 32> ContinuedSessionSeed = { 0x56, 0x5C, 0x61, 0x9C, 0x48, 0x3A, 0x52, 0x1F, 0x61, 0x5D, 0x05, 0x49, 0xB2, 0x9A, 0x39, 0xBF,
+    0x4B, 0x97, 0xB0, 0x1B, 0xF9, 0x6C, 0xDE, 0xD6, 0x80, 0x1D, 0xAB, 0x26, 0x02, 0xA9, 0x9B, 0x9D };
 constexpr std::array<uint8, 32> EncryptionKeySeed = { 0x71, 0xC9, 0xED, 0x5A, 0xA7, 0x0E, 0x4D, 0xFF, 0x4C, 0x36, 0xA6, 0x5A, 0x3E, 0x46, 0x8A, 0x4A,
     0x5D, 0xA1, 0x48, 0xC8, 0x30, 0x47, 0x4A, 0xDE, 0xF6, 0x0D, 0x6C, 0xBE, 0x6F, 0xE4, 0x55, 0x73 };
 constexpr uint32 ClientToServerMagic = 0x544E4C43;      // "CLNT" in the GCM iv of client packets
@@ -72,9 +75,9 @@ struct OpcodeMaps
             for (uint32 index = 0; index < 0x400; ++index)
             {
                 OpcodeServer const opcode = OpcodeServer((group << 16) | index);
-                if (!opcodeTable.IsValid(opcode) || !opcodeTable[opcode] || ClassicOpcodes::IsServerOpcodeBlocked(opcode))
+                if (!opcodeTable.IsValid(opcode) || !opcodeTable[opcode] || ClassicOpcodes::IsServerOpcodeBlocked(opcode, ClientBuild70291))
                     continue;
-                ServerWireToCore.try_emplace(ClassicOpcodes::TranslateServerOpcode(Build::Build70291, opcode), uint32(opcode));
+                ServerWireToCore.try_emplace(ClassicOpcodes::TranslateServerOpcode(opcode, ClientBuild70291), uint32(opcode));
             }
         }
 
@@ -109,6 +112,27 @@ OpcodeMaps const& Maps()
 {
     static OpcodeMaps const maps;
     return maps;
+}
+
+uint32 ClientWire(uint32 coreOpcode)
+{
+    auto const& map = Maps().ClientCoreToWire;
+    auto itr = map.find(coreOpcode);
+    if (itr == map.end())
+        throw std::runtime_error("no 70291 wire number for " + OpcodeName(coreOpcode));
+    return itr->second;
+}
+
+std::array<uint8, 32> DeriveEncryptKey(std::array<uint8, 40> const& sessionKey, std::array<uint8, 32> const& localChallenge, std::array<uint8, 32> const& serverChallenge)
+{
+    Trinity::Crypto::HMAC_SHA512 hmac(sessionKey);
+    hmac.UpdateData(localChallenge);
+    hmac.UpdateData(serverChallenge);
+    hmac.UpdateData(EncryptionKeySeed);
+    hmac.Finalize();
+    std::array<uint8, 32> key;
+    std::memcpy(key.data(), hmac.GetDigest().data(), 32);
+    return key;
 }
 }
 
@@ -187,6 +211,44 @@ struct Client::Impl
 
     void Consume(size_t count) { In.erase(In.begin(), In.begin() + count); }
 
+    std::array<uint8, 32> Open(std::chrono::steady_clock::time_point deadline)
+    {
+        tcp::resolver resolver(Context);
+        boost::system::error_code error;
+        auto endpoints = resolver.resolve(Host, std::to_string(Port), error);
+        if (error)
+            throw std::runtime_error("cannot resolve " + Host + ": " + error.message());
+        boost::asio::connect(Socket, endpoints, error);
+        if (error)
+            throw std::runtime_error("cannot connect to " + Host + ":" + std::to_string(Port) + ": " + error.message());
+        Socket.set_option(tcp::no_delay(true), error);
+
+        if (!Fill(ServerHello.size(), deadline))
+            throw std::runtime_error("no server hello");
+        if (std::string_view(reinterpret_cast<char const*>(In.data()), ServerHello.size()) != ServerHello)
+            throw std::runtime_error("unexpected server hello");
+        Consume(ServerHello.size());
+        WriteAll(reinterpret_cast<uint8 const*>(ClientHello.data()), ClientHello.size());
+
+        std::optional<ReceivedPacket> challengePacket = ReadFrame(std::chrono::duration_cast<Milliseconds>(deadline - std::chrono::steady_clock::now()));
+        if (!challengePacket)
+            throw std::runtime_error("no SMSG_AUTH_CHALLENGE");
+        if (challengePacket->Core != SMSG_AUTH_CHALLENGE || challengePacket->Data.size() < 65)
+            throw std::runtime_error("expected SMSG_AUTH_CHALLENGE, got wire 0x" + std::to_string(challengePacket->Wire));
+        std::array<uint8, 32> serverChallenge;
+        std::memcpy(serverChallenge.data(), challengePacket->Data.data() + 32, 32);
+        return serverChallenge;
+    }
+
+    void StartEncryption(std::array<uint8, 32> const& key)
+    {
+        Encrypt = std::make_unique<Trinity::Crypto::AES>(true, 256);
+        Decrypt = std::make_unique<Trinity::Crypto::AES>(false, 256);
+        Encrypt->Init(std::span<uint8 const>(key));
+        Decrypt->Init(std::span<uint8 const>(key));
+        Encrypted = true;
+    }
+
     void WriteAll(uint8 const* data, size_t size)
     {
         boost::system::error_code error;
@@ -246,7 +308,7 @@ struct Client::Impl
         std::memcpy(&packet.Wire, body.data(), 4);
         packet.Data.assign(body.begin() + 4, body.end());
 
-        static uint32 const compressedWire = ClassicOpcodes::TranslateServerOpcode(Build::Build70291, SMSG_COMPRESSED_PACKET);
+        static uint32 const compressedWire = ClassicOpcodes::TranslateServerOpcode(SMSG_COMPRESSED_PACKET, ClientBuild70291);
         if (packet.Wire == compressedWire)
             Decompress(packet);
 
@@ -309,32 +371,7 @@ uint32 Client::Authenticate(Credentials const& credentials, Milliseconds timeout
         return std::chrono::duration_cast<Milliseconds>(deadline - std::chrono::steady_clock::now());
     };
 
-    tcp::resolver resolver(impl.Context);
-    boost::system::error_code error;
-    auto endpoints = resolver.resolve(impl.Host, std::to_string(impl.Port), error);
-    if (error)
-        throw std::runtime_error("cannot resolve " + impl.Host + ": " + error.message());
-    boost::asio::connect(impl.Socket, endpoints, error);
-    if (error)
-        throw std::runtime_error("cannot connect to " + impl.Host + ":" + std::to_string(impl.Port) + ": " + error.message());
-    impl.Socket.set_option(tcp::no_delay(true), error);
-
-    // hello strings
-    if (!impl.Fill(ServerHello.size(), deadline))
-        throw std::runtime_error("no server hello");
-    if (std::string_view(reinterpret_cast<char const*>(impl.In.data()), ServerHello.size()) != ServerHello)
-        throw std::runtime_error("unexpected server hello");
-    impl.Consume(ServerHello.size());
-    impl.WriteAll(reinterpret_cast<uint8 const*>(ClientHello.data()), ClientHello.size());
-
-    // SMSG_AUTH_CHALLENGE: 32 byte dos challenge, 32 byte challenge, 1 byte zero bits
-    std::optional<ReceivedPacket> challengePacket = impl.ReadFrame(remaining());
-    if (!challengePacket)
-        throw std::runtime_error("no SMSG_AUTH_CHALLENGE");
-    if (challengePacket->Core != SMSG_AUTH_CHALLENGE || challengePacket->Data.size() < 65)
-        throw std::runtime_error("expected SMSG_AUTH_CHALLENGE, got wire 0x" + std::to_string(challengePacket->Wire));
-    std::array<uint8, 32> serverChallenge;
-    std::memcpy(serverChallenge.data(), challengePacket->Data.data() + 32, 32);
+    std::array<uint8, 32> const serverChallenge = impl.Open(deadline);
 
     // CMSG_AUTH_SESSION
     std::array<uint8, 32> localChallenge = Trinity::Crypto::GetRandomBytes<32>();
@@ -374,14 +411,9 @@ uint32 Client::Authenticate(Credentials const& credentials, Milliseconds timeout
     std::array<uint8, 40> sessionKey;
     SessionKeyGenerator<Trinity::Crypto::SHA512> sessionKeyGenerator(sessionKeyHmac.GetDigest());
     sessionKeyGenerator.Generate(sessionKey.data(), uint32(sessionKey.size()));
+    _sessionKey = sessionKey;
 
-    Trinity::Crypto::HMAC_SHA512 encryptKeyHmac(sessionKey);
-    encryptKeyHmac.UpdateData(localChallenge);
-    encryptKeyHmac.UpdateData(serverChallenge);
-    encryptKeyHmac.UpdateData(EncryptionKeySeed);
-    encryptKeyHmac.Finalize();
-    std::array<uint8, 32> encryptKey;
-    std::memcpy(encryptKey.data(), encryptKeyHmac.GetDigest().data(), 32);
+    std::array<uint8, 32> const encryptKey = DeriveEncryptKey(sessionKey, localChallenge, serverChallenge);
 
     // SMSG_ENTER_ENCRYPTED_MODE (int32 region group, 64 byte Ed25519 signature, enabled bit; the signature is not verified here: this
     // client only has to agree on the key), answered by CMSG_ENTER_ENCRYPTED_MODE_ACK; both directions are encrypted from then on.
@@ -402,11 +434,7 @@ uint32 Client::Authenticate(Credentials const& credentials, Milliseconds timeout
         throw std::runtime_error("no SMSG_ENTER_ENCRYPTED_MODE (wrong account, session key or a closed realm?)");
 
     Send(CMSG_ENTER_ENCRYPTED_MODE_ACK);
-    impl.Encrypt = std::make_unique<Trinity::Crypto::AES>(true, 256);
-    impl.Decrypt = std::make_unique<Trinity::Crypto::AES>(false, 256);
-    impl.Encrypt->Init(std::span<uint8 const>(encryptKey));
-    impl.Decrypt->Init(std::span<uint8 const>(encryptKey));
-    impl.Encrypted = true;
+    impl.StartEncryption(encryptKey);
     _encrypted = true;
 
     std::optional<ReceivedPacket> response = WaitFor(SMSG_AUTH_RESPONSE, remaining());
@@ -419,19 +447,77 @@ uint32 Client::Authenticate(Credentials const& credentials, Milliseconds timeout
 
 void Client::Send(uint32 coreOpcode, ByteBuffer const& payload)
 {
-    auto const& map = Maps().ClientCoreToWire;
-    auto itr = map.find(coreOpcode);
-    if (itr == map.end())
-        throw std::runtime_error("no 70291 wire number for " + OpcodeName(coreOpcode));
+    _impl->SendFrame(ClientWire(coreOpcode), payload.data(), payload.size());
+}
 
-    _impl->SendFrame(itr->second, payload.data(), payload.size());
+void Client::ConnectInstance(ReceivedPacket const& connectTo, Milliseconds timeout)
+{
+    if (connectTo.Data.size() < 17)
+        throw std::runtime_error("SMSG_CONNECT_TO too short");
+    uint64 key;
+    std::memcpy(&key, connectTo.Data.data() + 9, sizeof(key));
+
+    auto const deadline = std::chrono::steady_clock::now() + timeout;
+    std::unique_ptr<Impl> instance = std::make_unique<Impl>(_impl->Host, _impl->Port);
+    std::array<uint8, 32> const serverChallenge = instance->Open(deadline);
+    std::array<uint8, 32> const localChallenge = Trinity::Crypto::GetRandomBytes<32>();
+
+    Trinity::Crypto::HMAC_SHA512 digest(_sessionKey);
+    digest.UpdateData(reinterpret_cast<uint8 const*>(&key), sizeof(key));
+    digest.UpdateData(localChallenge);
+    digest.UpdateData(serverChallenge);
+    digest.UpdateData(ContinuedSessionSeed);
+    digest.Finalize();
+
+    ByteBuffer auth;
+    auth << uint64(0);
+    auth.append(localChallenge.data(), localChallenge.size());
+    auth.append(digest.GetDigest().data(), 24);
+    auth << uint64(key);
+    auth << uint32(0);
+    auth << uint32(0);
+    instance->SendFrame(ClientWire(CMSG_AUTH_CONTINUED_SESSION), auth.data(), auth.size());
+
+    std::optional<ReceivedPacket> packet;
+    while ((packet = instance->ReadFrame(std::chrono::duration_cast<Milliseconds>(deadline - std::chrono::steady_clock::now()))))
+    {
+        if (packet->Core == SMSG_ENTER_ENCRYPTED_MODE)
+            break;
+        if (packet->Core == SMSG_AUTH_RESPONSE)
+            throw std::runtime_error("the instance connection was refused");
+    }
+    if (!packet)
+        throw std::runtime_error("no SMSG_ENTER_ENCRYPTED_MODE on the instance connection");
+
+    instance->SendFrame(ClientWire(CMSG_ENTER_ENCRYPTED_MODE_ACK), nullptr, 0);
+    instance->StartEncryption(DeriveEncryptKey(_sessionKey, localChallenge, serverChallenge));
+    _instance = std::move(instance);
 }
 
 std::optional<ReceivedPacket> Client::Next(Milliseconds timeout)
 {
-    std::optional<ReceivedPacket> packet = _impl->ReadFrame(timeout);
-    if (packet)
-        _log.push_back(*packet);
+    auto const deadline = std::chrono::steady_clock::now() + timeout;
+    auto slice = [&]
+    {
+        auto const left = std::chrono::duration_cast<Milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (!_instance)
+            return left;
+        return std::clamp(left, Milliseconds(1), Milliseconds(50));
+    };
+
+    std::optional<ReceivedPacket> packet;
+    do
+    {
+        packet = _impl->ReadFrame(slice());
+        if (!packet && _instance)
+            packet = _instance->ReadFrame(slice());
+    } while (!packet && std::chrono::steady_clock::now() < deadline);
+
+    if (!packet)
+        return std::nullopt;
+    _log.push_back(*packet);
+    if (packet->Core == SMSG_CONNECT_TO)
+        ConnectInstance(*packet, Milliseconds(15000));
     return packet;
 }
 
