@@ -557,10 +557,10 @@ TEST_CASE("A SendMail answer says whether the character is online and names the 
 
 TEST_CASE("An unknown character or item is not found", "[admin]")
 {
-    std::string json = ToJson(Reject("req-13", RejectionCode::NotFound, "giveItem.itemId 999999 is not an item"));
+    std::string json = ToJson(Reject("req-13", RejectionCode::NotFound, RejectionDetail::ItemNotFound, "giveItem.itemId 999999 is not an item"));
 
     CHECK(json ==
-        R"({"requestId":"req-13","rejection":{"code":"REJECTION_CODE_NOT_FOUND","message":"giveItem.itemId 999999 is not an item","requiredPermission":0}})");
+        R"({"requestId":"req-13","rejection":{"code":"REJECTION_CODE_NOT_FOUND","message":"giveItem.itemId 999999 is not an item","requiredPermission":0,"detail":"REJECTION_DETAIL_ITEM_NOT_FOUND"}})");
     CHECK(HttpStatusFor(Reject("r", RejectionCode::NotFound, "")) == 404);
 }
 
@@ -758,11 +758,24 @@ TEST_CASE("Login flag and rename answers say whether the character was online", 
 
 TEST_CASE("A taken name or a character that has to be in the world conflicts", "[admin]")
 {
-    std::string json = ToJson(Reject("req-23", RejectionCode::Conflict, "renameCharacter.newName Thrall is taken"));
+    std::string json = ToJson(Reject("req-23", RejectionCode::Conflict, RejectionDetail::CharacterNameTaken, "renameCharacter.newName Thrall is taken"));
 
     CHECK(json ==
-        R"({"requestId":"req-23","rejection":{"code":"REJECTION_CODE_CONFLICT","message":"renameCharacter.newName Thrall is taken","requiredPermission":0}})");
+        R"({"requestId":"req-23","rejection":{"code":"REJECTION_CODE_CONFLICT","message":"renameCharacter.newName Thrall is taken","requiredPermission":0,"detail":"REJECTION_DETAIL_CHARACTER_NAME_TAKEN"}})");
     CHECK(HttpStatusFor(Reject("r", RejectionCode::Conflict, "")) == 409);
+}
+
+TEST_CASE("A rejection names what exactly went wrong as the proto enum name of its detail", "[admin]")
+{
+    CHECK(ToJson(Reject("req-24", RejectionCode::Conflict, RejectionDetail::InstanceGroupMismatch, "teleportToPlayer.characterGuid 4 is in another group")) ==
+        R"({"requestId":"req-24","rejection":{"code":"REJECTION_CODE_CONFLICT","message":"teleportToPlayer.characterGuid 4 is in another group",)"
+        R"("requiredPermission":0,"detail":"REJECTION_DETAIL_INSTANCE_GROUP_MISMATCH"}})");
+    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::CharacterNameUnchanged, "")).ends_with(
+        R"("detail":"REJECTION_DETAIL_CHARACTER_NAME_UNCHANGED"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::HomeNotFound, "")).ends_with(R"("detail":"REJECTION_DETAIL_HOME_NOT_FOUND"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::InstanceEntryRefused, "")).ends_with(
+        R"("detail":"REJECTION_DETAIL_INSTANCE_ENTRY_REFUSED"}})"));
+    CHECK(HttpStatusFor(Reject("r", RejectionCode::Conflict, RejectionDetail::BattlegroundNeedsGmMode, "")) == 409);
 }
 
 TEST_CASE("Proto field names and quoted numbers are read as the proto3 JSON mapping allows", "[admin]")
@@ -1001,14 +1014,14 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     Rejection rejection{ .Code = RejectionCode::PermissionDenied, .Message = "no", .RequiredPermission = 1102 };
     std::string json = ToJson(AdminResponse{ .RequestId = "req-3", .Result = rejection });
 
-    CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102}})");
+    CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.6, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.7, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":6},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":7},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")

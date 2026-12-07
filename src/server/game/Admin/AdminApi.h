@@ -43,7 +43,7 @@ constexpr std::size_t MaxItemsPerMail = 16;
 constexpr std::size_t MaxMailsPerRequest = 1000;
 constexpr std::size_t MaxCharacterNameLength = 48;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 6 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 7 };
 
 struct HandshakeResponse
 {
@@ -438,6 +438,7 @@ private:
 };
 
 TC_GAME_API AdminResponse Reject(std::string requestId, RejectionCode code, std::string message);
+TC_GAME_API AdminResponse Reject(std::string requestId, RejectionCode code, RejectionDetail detail, std::string message);
 
 TC_GAME_API std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view json);
 
