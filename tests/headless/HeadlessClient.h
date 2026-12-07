@@ -91,7 +91,11 @@ public:
 
 private:
     struct Impl;
+    void ConnectInstance(ReceivedPacket const& connectTo, Milliseconds timeout);
+
     std::unique_ptr<Impl> _impl;
+    std::unique_ptr<Impl> _instance;
+    std::array<uint8, 40> _sessionKey = { };
     std::vector<ReceivedPacket> _log;
     bool _encrypted = false;
 };

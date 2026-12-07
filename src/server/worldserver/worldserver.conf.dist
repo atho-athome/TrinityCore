@@ -3681,7 +3681,10 @@ StatusServer.StallSeconds = 10
 #                     item tooltips from the item data the worldserver loaded (DB2 and hotfixes).
 #                     With 1116 it grants, denies or revokes an admin permission (1100-1199) of a
 #                     game account on this realm in the auth database; an online session of
-#                     that account reloads its permissions at once.
+#                     that account reloads its permissions at once. With 1109 it gives a
+#                     character an item (into the bags when the character is in the world and
+#                     they have room, the rest by mail) and sends a GM mail with money and items
+#                     (16 item stacks per mail, more mails when needed); mail arrives at once.
 #                     GET /v1/events on the same port upgrades to a WebSocket (RFC 6455) and
 #                     streams events as JSON text frames, one event per frame: player login and
 #                     logout with the new player count, the shutdown countdown (when it is

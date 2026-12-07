@@ -43,6 +43,7 @@ std::string_view RejectionCodeName(RejectionCode code)
         case RejectionCode::PermissionDenied: return "REJECTION_CODE_PERMISSION_DENIED";
         case RejectionCode::Unavailable: return "REJECTION_CODE_UNAVAILABLE";
         case RejectionCode::Internal: return "REJECTION_CODE_INTERNAL";
+        case RejectionCode::NotFound: return "REJECTION_CODE_NOT_FOUND";
         default: return "REJECTION_CODE_UNSPECIFIED";
     }
 }
@@ -59,6 +60,8 @@ uint32 HttpStatusFor(Rejection const* rejection)
             return 400;
         case RejectionCode::PermissionDenied:
             return 403;
+        case RejectionCode::NotFound:
+            return 404;
         case RejectionCode::Unavailable:
             return 503;
         default:
