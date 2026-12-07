@@ -932,6 +932,115 @@ TEST_CASE("A sanction names an offline character, a missing account, an unknown 
     CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::AlreadyBanned, "")).ends_with(R"("detail":"REJECTION_DETAIL_ALREADY_BANNED"}})"));
 }
 
+TEST_CASE("An Announce request names the type and the trimmed text", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("announce", R"({"type":"ANNOUNCE_TYPE_CHAT","text":"  Server restart at 20:00  "})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::Announce);
+    CHECK(request.Announce.Type == AnnounceType::Chat);
+    CHECK(request.Announce.Text == "Server restart at 20:00");
+    CHECK(request.Announce.DurationSeconds == 0);
+}
+
+TEST_CASE("A launcher Announce names how many seconds it is shown", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("announce", R"({"type":4,"text":"Patch day","duration_seconds":"3600"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AnnounceRequest const& announce = std::get<AdminRequest>(parsed).Announce;
+    CHECK(announce.Type == AnnounceType::Launcher);
+    CHECK(announce.Text == "Patch day");
+    CHECK(announce.DurationSeconds == 3600);
+
+    auto byName = ParseAdminRequest(OperationJson("announce", R"({"type":"ANNOUNCE_TYPE_RAID_WARNING","text":"x","durationSeconds":60})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(byName));
+    CHECK(std::get<AdminRequest>(byName).Announce.Type == AnnounceType::RaidWarning);
+
+    auto notify = ParseAdminRequest(OperationJson("announce", R"({"type":2,"text":"x","durationSeconds":null})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(notify));
+    CHECK(std::get<AdminRequest>(notify).Announce.Type == AnnounceType::Notify);
+    CHECK(std::get<AdminRequest>(notify).Announce.DurationSeconds == 0);
+}
+
+TEST_CASE("An announcement is 1 to 255 characters of text after trimming", "[admin]")
+{
+    std::string umlauts;
+    for (int i = 0; i < 255; ++i)
+        umlauts += "\xC3\xA4";
+
+    auto longest = ParseAdminRequest(OperationJson("announce", R"({"type":1,"text":")" + umlauts + R"("})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(longest));
+    CHECK(std::get<AdminRequest>(longest).Announce.Text == umlauts);
+
+    auto ascii = ParseAdminRequest(OperationJson("announce", R"({"type":1,"text":" )" + std::string(255, 'a') + R"( "})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(ascii));
+    CHECK(std::get<AdminRequest>(ascii).Announce.Text == std::string(255, 'a'));
+
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":1,"text":")" + std::string(256, 'a') + R"("})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":1,"text":")" + umlauts + "\xC3\xA4" + R"("})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":1,"text":""})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":1,"text":"  \t "})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":1})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":1,"text":42})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", "{\"type\":1,\"text\":\"\xC3\x28\"}")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("Announce needs the announce permission", "[admin]")
+{
+    std::set<uint32> announcer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_ANNOUNCE };
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_ITEM_GRANT, rbac::RBAC_PERM_ADMIN_SANCTION,
+        rbac::RBAC_PERM_ADMIN_ROLES_MANAGE, rbac::RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS };
+
+    CHECK_FALSE(CheckPermission(Operation::Announce, announcer).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::Announce, everythingElse);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1120);
+
+    CHECK(OperationName(Operation::Announce) == "announce");
+}
+
+TEST_CASE("An Announce answer names the type, how many players got it and the launcher announcement", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-29", .Result = AnnounceResponse{ .Type = AnnounceType::Launcher, .Recipients = 3,
+        .LauncherAnnouncementId = 12, .CreatedAtUnix = 1796000000, .ExpiresAtUnix = 1796086400 } })
+        == R"({"requestId":"req-29","announce":{"type":"ANNOUNCE_TYPE_LAUNCHER","recipients":3,"launcherAnnouncementId":12,)"
+        R"("createdAtUnix":"1796000000","expiresAtUnix":"1796086400"}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = AnnounceResponse{ .Type = AnnounceType::RaidWarning, .Recipients = 1 } })
+        == R"({"requestId":"r","announce":{"type":"ANNOUNCE_TYPE_RAID_WARNING","recipients":1,"launcherAnnouncementId":0,)"
+        R"("createdAtUnix":"0","expiresAtUnix":"0"}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = AnnounceResponse{} }) == 200);
+}
+
+TEST_CASE("A launcher announcement is shown for a day without a duration and must end before the year 2106", "[admin]")
+{
+    CHECK(LauncherAnnouncementExpiresAt(1796000000, 0) == 1796086400);
+    CHECK(LauncherAnnouncementExpiresAt(1796000000, 3600) == 1796003600);
+    CHECK(LauncherAnnouncementExpiresAt(4294967000, 295) == 4294967295);
+    CHECK_FALSE(LauncherAnnouncementExpiresAt(4294967000, 296).has_value());
+    CHECK_FALSE(LauncherAnnouncementExpiresAt(1796000000, 4294967295).has_value());
+    CHECK_FALSE(LauncherAnnouncementExpiresAt(4294967200, 0).has_value());
+}
+
+TEST_CASE("An announcement needs a known type and a duration that is a number of seconds", "[admin]")
+{
+    CHECK(RejectionOf(OperationJson("announce", R"({"text":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":"ANNOUNCE_TYPE_UNSPECIFIED","text":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":0,"text":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":5,"text":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":"chat","text":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":4,"text":"x","durationSeconds":-1})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":4,"text":"x","durationSeconds":4294967296})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("announce", R"({"type":4,"text":"x","durationSeconds":"soon"})")).Code
+        == RejectionCode::InvalidRequest);
+}
+
 TEST_CASE("Proto field names and quoted numbers are read as the proto3 JSON mapping allows", "[admin]")
 {
     auto parsed = ParseAdminRequest(R"({"context":{"operator_account_id":"42","request_id":"req-2"},"server_status":{}})");
@@ -1171,11 +1280,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.8, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.9, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":8},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":9},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1362,6 +1471,9 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = BanResponse{} }).c_str());
     CHECK(JsonKeys(document["ban"]) == ProtoJsonNames(ProtoBlock(proto, "message", "BanResponse")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = AnnounceResponse{} }).c_str());
+    CHECK(JsonKeys(document["announce"]) == ProtoJsonNames(ProtoBlock(proto, "message", "AnnounceResponse")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1467,6 +1579,21 @@ TEST_CASE("Ban targets are written with the enum names of admin_api.proto", "[ad
     }
 }
 
+TEST_CASE("Announce types are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "AnnounceType");
+
+    for (AnnounceType type : { AnnounceType::Unspecified, AnnounceType::Chat, AnnounceType::Notify, AnnounceType::RaidWarning,
+        AnnounceType::Launcher })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = AnnounceResponse{ .Type = type } }).c_str());
+        std::string name = document["announce"]["type"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(type)) + ";"));
+    }
+}
+
 TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
 {
     std::string proto = ReadAdminProto();
@@ -1488,4 +1615,5 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "MuteRequest")) == std::vector<std::string>{ "characterGuid", "durationMinutes", "reason" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "BanRequest"))
         == std::vector<std::string>{ "characterGuid", "target", "durationSeconds", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "AnnounceRequest")) == std::vector<std::string>{ "type", "text", "durationSeconds" });
 }

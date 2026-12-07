@@ -216,8 +216,8 @@ void LoginDatabaseConnection::DoPrepareStatements()
     PrepareStatement(LOGIN_INS_BNET_SSO_TOKEN, "INSERT INTO battlenet_sso_tokens (token, battlenetAccountId, accountId, realmId, characterGuid, issued, expires, ip) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", CONNECTION_ASYNC);
 
     // Forever launcher announcements (cs_launcher.cpp writes them, bnetserver LauncherAnnouncements.cpp serves them)
-    PrepareStatement(LOGIN_INS_LAUNCHER_ANNOUNCEMENT, "INSERT INTO battlenet_launcher_announcements (text, author, realm_id, created, expires) VALUES (?, ?, ?, ?, ?)", CONNECTION_SYNCH);
-    PrepareStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENT_ID, "SELECT MAX(id) FROM battlenet_launcher_announcements WHERE text = ? AND author = ? AND created = ?", CONNECTION_SYNCH);
+    PrepareStatement(LOGIN_INS_LAUNCHER_ANNOUNCEMENT, "INSERT INTO battlenet_launcher_announcements (text, author, realm_id, created, expires) VALUES (?, ?, ?, ?, ?)", CONNECTION_BOTH);
+    PrepareStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENT_ID, "SELECT MAX(id) FROM battlenet_launcher_announcements WHERE text = ? AND author = ? AND created = ?", CONNECTION_BOTH);
     PrepareStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENT, "SELECT text FROM battlenet_launcher_announcements WHERE id = ?", CONNECTION_SYNCH);
     PrepareStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENTS_ACTIVE, "SELECT id, text, author, created, expires FROM battlenet_launcher_announcements "
         "WHERE expires = 0 OR expires > ? ORDER BY created DESC, id DESC LIMIT ?", CONNECTION_SYNCH);

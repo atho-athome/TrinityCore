@@ -20,6 +20,7 @@
 #include "Errors.h"
 #include "Optional.h"
 #include "RBAC.h"
+#include "Util.h"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -56,7 +57,8 @@ constexpr OperationField OperationFields[] =
     { "renameCharacter", "rename_character", Operation::RenameCharacter },
     { "kick", "kick", Operation::Kick },
     { "mute", "mute", Operation::Mute },
-    { "ban", "ban", Operation::Ban }
+    { "ban", "ban", Operation::Ban },
+    { "announce", "announce", Operation::Announce }
 };
 
 struct BanTargetName
@@ -90,6 +92,42 @@ Optional<BanTarget> ReadBanTarget(rapidjson::Value const* value)
         if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
             || (value->IsUint() && value->GetUint() == uint32(entry.Target)))
             return entry.Target;
+
+    return {};
+}
+
+struct AnnounceTypeName
+{
+    std::string_view Name;
+    AnnounceType Type;
+};
+
+constexpr AnnounceTypeName AnnounceTypeNames[] =
+{
+    { "ANNOUNCE_TYPE_UNSPECIFIED", AnnounceType::Unspecified },
+    { "ANNOUNCE_TYPE_CHAT", AnnounceType::Chat },
+    { "ANNOUNCE_TYPE_NOTIFY", AnnounceType::Notify },
+    { "ANNOUNCE_TYPE_RAID_WARNING", AnnounceType::RaidWarning },
+    { "ANNOUNCE_TYPE_LAUNCHER", AnnounceType::Launcher }
+};
+
+std::string_view AnnounceTypeNameOf(AnnounceType type)
+{
+    for (AnnounceTypeName const& entry : AnnounceTypeNames)
+        if (entry.Type == type)
+            return entry.Name;
+    return AnnounceTypeNames[0].Name;
+}
+
+Optional<AnnounceType> ReadAnnounceType(rapidjson::Value const* value)
+{
+    if (!value)
+        return {};
+
+    for (AnnounceTypeName const& entry : AnnounceTypeNames)
+        if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
+            || (value->IsUint() && value->GetUint() == uint32(entry.Type)))
+            return entry.Type;
 
     return {};
 }
@@ -457,6 +495,18 @@ void WriteBody(JsonWriter& writer, BanResponse const& banned)
     writer.Key("bannedAtUnix"); WriteInt64(writer, banned.BannedAtUnix);
     writer.Key("unbanAtUnix"); WriteInt64(writer, banned.UnbanAtUnix);
     writer.Key("sessionsKicked"); writer.Uint(banned.SessionsKicked);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, AnnounceResponse const& announced)
+{
+    writer.Key("announce");
+    writer.StartObject();
+    writer.Key("type"); WriteString(writer, AnnounceTypeNameOf(announced.Type));
+    writer.Key("recipients"); writer.Uint(announced.Recipients);
+    writer.Key("launcherAnnouncementId"); writer.Uint(announced.LauncherAnnouncementId);
+    writer.Key("createdAtUnix"); WriteInt64(writer, announced.CreatedAtUnix);
+    writer.Key("expiresAtUnix"); WriteInt64(writer, announced.ExpiresAtUnix);
     writer.EndObject();
 }
 
@@ -986,6 +1036,37 @@ Optional<std::string> ReadBan(rapidjson::Value const& body, BanRequest& request)
     return {};
 }
 
+Optional<std::string> ReadAnnounce(rapidjson::Value const& body, AnnounceRequest& request)
+{
+    Optional<AnnounceType> type = ReadAnnounceType(FindField(body, "type", "type"));
+    if (!type || *type == AnnounceType::Unspecified)
+        return std::string("announce.type must be ANNOUNCE_TYPE_CHAT, ANNOUNCE_TYPE_NOTIFY, ANNOUNCE_TYPE_RAID_WARNING or ANNOUNCE_TYPE_LAUNCHER");
+
+    std::string const limits = "announce.text must be 1 to " + std::to_string(MaxAnnounceTextLength) + " characters of UTF-8 text";
+    rapidjson::Value const* text = FindField(body, "text", "text");
+    if (!text || !text->IsString())
+        return limits;
+
+    std::string trimmed(TrimWhitespace({ text->GetString(), text->GetStringLength() }));
+    std::size_t length = utf8length(trimmed);
+    if (!length || length > MaxAnnounceTextLength)
+        return limits;
+
+    uint32 duration = 0;
+    if (rapidjson::Value const* field = FindField(body, "durationSeconds", "duration_seconds"); field && !field->IsNull())
+    {
+        Optional<uint32> seconds = ReadUInt32(field);
+        if (!seconds)
+            return std::string("announce.durationSeconds must be a number of seconds, 0 for the default of one day");
+        duration = *seconds;
+    }
+
+    request.Type = *type;
+    request.Text = std::move(trimmed);
+    request.DurationSeconds = duration;
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -1020,6 +1101,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadMute(body, request.Mute);
         case Operation::Ban:
             return ReadBan(body, request.Ban);
+        case Operation::Announce:
+            return ReadAnnounce(body, request.Announce);
         default:
             return {};
     }
@@ -1041,6 +1124,15 @@ std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view jso
         return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
 
     return request;
+}
+
+Optional<int64> LauncherAnnouncementExpiresAt(int64 now, uint32 durationSeconds)
+{
+    int64 expires = now + (durationSeconds ? durationSeconds : DefaultLauncherAnnouncementSeconds);
+    if (expires > int64(std::numeric_limits<uint32>::max()))
+        return {};
+
+    return expires;
 }
 
 Optional<std::vector<PlannedMail>> PlanMails(std::vector<StackableGrant> const& grants, uint64 money)
@@ -1112,6 +1204,8 @@ uint32 RequiredPermission(Operation op)
         case Operation::Mute:
         case Operation::Ban:
             return rbac::RBAC_PERM_ADMIN_SANCTION;
+        case Operation::Announce:
+            return rbac::RBAC_PERM_ADMIN_ANNOUNCE;
     }
 
     return 0;

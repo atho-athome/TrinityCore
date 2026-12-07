@@ -20,6 +20,7 @@
 #include "AdminTls.h"
 #include "CharacterCache.h"
 #include "Chat.h"
+#include "ChatPackets.h"
 #include "Configuration/Config.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
@@ -631,6 +632,9 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
         case Operation::Ban:
             Ban(std::move(operation));
             return;
+        case Operation::Announce:
+            Announce(std::move(operation));
+            return;
         default:
             break;
     }
@@ -666,6 +670,7 @@ AdminResponse AdminService::Run(AdminRequest const& request)
         case Operation::Kick:
         case Operation::Mute:
         case Operation::Ban:
+        case Operation::Announce:
             break;
     }
 
@@ -1719,6 +1724,144 @@ void AdminService::BanIp(std::shared_ptr<PendingOperation> operation, uint32 acc
             return KickedSessions(response, kicked);
         });
     }));
+}
+
+namespace
+{
+uint32 PlayersInWorld()
+{
+    uint32 players = 0;
+    for (auto const& [accountId, session] : sWorld->GetAllSessions())
+        if (session && session->GetPlayer() && session->GetPlayer()->IsInWorld())
+            ++players;
+    return players;
+}
+
+uint32 SendSystemMessage(std::string const& text)
+{
+    uint32 recipients = PlayersInWorld();
+    sWorld->SendServerMessage(SERVER_MSG_STRING,
+        ChatHandler::PGetParseString(sObjectMgr->GetTrinityStringForDBCLocale(LANG_SYSTEMMESSAGE), text.c_str()));
+    return recipients;
+}
+
+uint32 SendNotification(std::string const& text)
+{
+    uint32 recipients = PlayersInWorld();
+    std::string notification = sObjectMgr->GetTrinityStringForDBCLocale(LANG_GLOBAL_NOTIFY);
+    notification += text;
+    sWorld->SendGlobalMessage(WorldPackets::Chat::PrintNotification(notification).Write());
+    return recipients;
+}
+
+uint32 SendRaidWarning(std::string const& text)
+{
+    uint32 recipients = PlayersInWorld();
+    WorldPackets::Chat::Chat packet;
+    packet.Initialize(CHAT_MSG_RAID_WARNING, LANG_UNIVERSAL, nullptr, nullptr, text);
+    sWorld->SendGlobalMessage(packet.Write());
+    return recipients;
+}
+
+constexpr std::string_view LauncherAnnouncementAuthor = "Admin";
+}
+
+void AdminService::Announce(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    AnnounceRequest const& announce = request.Announce;
+    uint32 recipients = 0;
+    std::string_view kind;
+    switch (announce.Type)
+    {
+        case AnnounceType::Chat:
+            recipients = SendSystemMessage(announce.Text);
+            kind = "a system message";
+            break;
+        case AnnounceType::Notify:
+            recipients = SendNotification(announce.Text);
+            kind = "a notification";
+            break;
+        case AnnounceType::RaidWarning:
+            recipients = SendRaidWarning(announce.Text);
+            kind = "a raid warning";
+            break;
+        case AnnounceType::Launcher:
+            AnnounceOnLauncher(std::move(operation));
+            return;
+        default:
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest, "announce.type is not known"));
+            return;
+    }
+
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} sends {} to {} players: {}", request.Context.RequestId,
+        request.Context.OperatorAccountId, kind, recipients, announce.Text);
+    operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId,
+        .Result = AnnounceResponse{ .Type = announce.Type, .Recipients = recipients } });
+}
+
+void AdminService::AnnounceOnLauncher(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    AnnounceRequest const& announce = request.Announce;
+    int64 now = GameTime::GetGameTime();
+    Optional<int64> expires = LauncherAnnouncementExpiresAt(now, announce.DurationSeconds);
+    if (!expires)
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("announce.durationSeconds {} ends after the year 2106", announce.DurationSeconds)));
+        return;
+    }
+
+    LoginDatabaseTransaction transaction = LoginDatabase.BeginTransaction();
+    LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_INS_LAUNCHER_ANNOUNCEMENT);
+    stmt->setString(0, announce.Text);
+    stmt->setString(1, LauncherAnnouncementAuthor);
+    stmt->setUInt32(2, _realmId);
+    stmt->setUInt32(3, uint32(now));
+    stmt->setUInt32(4, uint32(*expires));
+    transaction->Append(stmt);
+
+    _transactions.AddCallback(LoginDatabase.AsyncCommitTransaction(transaction)).AfterComplete(
+        [this, operation, now, expires = *expires](bool written)
+    {
+        AdminRequest const& request = operation->Request;
+        AnnounceRequest const& announce = request.Announce;
+        if (!written)
+        {
+            TC_LOG_ERROR("server.admin", "Request {}: the auth database did not store the launcher announcement of operator account {}: {}",
+                request.Context.RequestId, request.Context.OperatorAccountId, announce.Text);
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+                "the auth database did not store the launcher announcement"));
+            return;
+        }
+
+        LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_LAUNCHER_ANNOUNCEMENT_ID);
+        stmt->setString(0, announce.Text);
+        stmt->setString(1, LauncherAnnouncementAuthor);
+        stmt->setUInt32(2, uint32(now));
+        _queries.AddCallback(LoginDatabase.AsyncQuery(stmt).WithPreparedCallback([operation, now, expires](PreparedQueryResult result)
+        {
+            AdminRequest const& request = operation->Request;
+            AnnounceRequest const& announce = request.Announce;
+            if (!result || (*result)[0].IsNull())
+            {
+                TC_LOG_ERROR("server.admin", "Request {}: the launcher announcement of operator account {} was not found after storing it: {}",
+                    request.Context.RequestId, request.Context.OperatorAccountId, announce.Text);
+                operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+                    "the auth database did not store the launcher announcement"));
+                return;
+            }
+
+            uint32 id = (*result)[0].GetUInt32();
+            uint32 recipients = SendSystemMessage(announce.Text);
+            TC_LOG_INFO("server.admin", "Request {}: operator account {} posts launcher announcement #{} until {}, to {} players in game: {}",
+                request.Context.RequestId, request.Context.OperatorAccountId, id, expires, recipients, announce.Text);
+            operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId,
+                .Result = AnnounceResponse{ .Type = AnnounceType::Launcher, .Recipients = recipients, .LauncherAnnouncementId = id,
+                    .CreatedAtUnix = now, .ExpiresAtUnix = expires } });
+        }));
+    });
 }
 
 void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction,
