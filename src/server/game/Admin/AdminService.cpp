@@ -1082,7 +1082,7 @@ void AdminService::Summon(std::shared_ptr<PendingOperation> operation)
     }
 
     if (Optional<Rejection> conflict = CheckAnchor(summoner,
-        Trinity::StringFormat("summon.operator: no character of game account {}", request.Context.OperatorAccountId)))
+        Trinity::StringFormat("summon.operator: the character of game account {}", request.Context.OperatorAccountId)))
     {
         operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(*conflict) });
         return;
