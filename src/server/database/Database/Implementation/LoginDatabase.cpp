@@ -110,6 +110,7 @@ void LoginDatabaseConnection::DoPrepareStatements()
     PrepareStatement(LOGIN_DEL_RBAC_ACCOUNT_PERMISSION, "DELETE FROM rbac_account_permissions WHERE accountId = ? AND permissionId = ? AND (realmId = ? OR realmId = -1)", CONNECTION_ASYNC);
     PrepareStatement(LOGIN_SEL_RBAC_ACCOUNT_PERMISSION_ON_REALM, "SELECT a.id, p.granted FROM account a LEFT JOIN rbac_account_permissions p ON p.accountId = a.id AND p.permissionId = ? AND p.realmId = ? WHERE a.id = ?", CONNECTION_ASYNC);
     PrepareStatement(LOGIN_DEL_RBAC_ACCOUNT_PERMISSION_ON_REALM, "DELETE FROM rbac_account_permissions WHERE accountId = ? AND permissionId = ? AND realmId = ?", CONNECTION_ASYNC);
+    PrepareStatement(LOGIN_SEL_ACCOUNT_SANCTION_INFO, "SELECT a.username AS target_username, a.last_ip, EXISTS (SELECT 1 FROM account_banned ab WHERE ab.id = a.id AND ab.active = 1 AND (ab.unbandate = ab.bandate OR ab.unbandate > UNIX_TIMESTAMP())) AS banned, o.username AS operator_username FROM account a LEFT JOIN account o ON o.id = ? WHERE a.id = ?", CONNECTION_ASYNC);
 
     PrepareStatement(LOGIN_INS_ACCOUNT_MUTE, "INSERT INTO account_muted VALUES (?, UNIX_TIMESTAMP(), ?, ?, ?)", CONNECTION_ASYNC);
     PrepareStatement(LOGIN_SEL_ACCOUNT_MUTE_INFO, "SELECT mutedate, mutetime, mutereason, mutedby FROM account_muted WHERE guid = ? ORDER BY mutedate ASC", CONNECTION_SYNCH);

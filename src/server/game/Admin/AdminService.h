@@ -137,10 +137,21 @@ private:
     void Unstuck(std::shared_ptr<PendingOperation> operation);
     void SetAtLoginFlags(std::shared_ptr<PendingOperation> operation);
     void RenameCharacter(std::shared_ptr<PendingOperation> operation);
+    void Kick(std::shared_ptr<PendingOperation> operation);
+    void Mute(std::shared_ptr<PendingOperation> operation);
+    void Ban(std::shared_ptr<PendingOperation> operation);
+    void BanAccount(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author, bool banned);
+    void BanCharacter(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author);
+    void BanIp(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author, std::string ip);
+    BanResponse BanAnswer(BanRequest const& ban, uint32 accountId, std::string characterName, std::string ip, uint32 sessionsKicked) const;
     void MoveCharacter(std::shared_ptr<PendingOperation> operation, uint64 characterGuid, WorldLocation const& destination, Player* anchor,
         std::string_view what, std::string_view reason);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
         std::string done, std::string_view reason);
+    void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, LoginDatabaseTransaction transaction, AdminResponse response,
+        std::string done, std::string_view reason);
+    void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, TransactionCallback commit, std::string_view database,
+        AdminResponse response, std::string done, std::string_view reason);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;

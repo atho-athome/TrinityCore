@@ -778,6 +778,160 @@ TEST_CASE("A rejection names what exactly went wrong as the proto enum name of i
     CHECK(HttpStatusFor(Reject("r", RejectionCode::Conflict, RejectionDetail::BattlegroundNeedsGmMode, "")) == 409);
 }
 
+TEST_CASE("A Kick request names the character and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("kick", R"({"characterGuid":42,"reason":" spamming trade "})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::Kick);
+    CHECK(request.Kick.CharacterGuid == 42);
+    CHECK(request.Kick.Reason == "spamming trade");
+
+    auto proto = ParseAdminRequest(OperationJson("kick", R"({"character_guid":"42","reason":"x"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(proto));
+    CHECK(std::get<AdminRequest>(proto).Kick.CharacterGuid == 42);
+
+    CHECK(RejectionOf(OperationJson("kick", R"({"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("kick", R"({"characterGuid":0,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("kick", R"({"characterGuid":42})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("kick", R"({"characterGuid":42,"reason":"   "})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("kick", R"({"characterGuid":42,"reason":")" + std::string(256, 'a') + R"("})")).Code
+        == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A Mute request names the character, for how many minutes and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("mute", R"({"characterGuid":42,"durationMinutes":30,"reason":"insults"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::Mute);
+    CHECK(request.Mute.CharacterGuid == 42);
+    CHECK(request.Mute.DurationMinutes == 30);
+    CHECK(request.Mute.Reason == "insults");
+
+    auto year = ParseAdminRequest(OperationJson("mute", R"({"character_guid":"42","duration_minutes":"525600","reason":"x"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(year));
+    CHECK(std::get<AdminRequest>(year).Mute.DurationMinutes == 525600);
+}
+
+TEST_CASE("A mute lasts one minute to one year and needs a character and a reason", "[admin]")
+{
+    CHECK(RejectionOf(OperationJson("mute", R"({"characterGuid":42,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("mute", R"({"characterGuid":42,"durationMinutes":0,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("mute", R"({"characterGuid":42,"durationMinutes":525601,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("mute", R"({"characterGuid":42,"durationMinutes":-5,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("mute", R"({"durationMinutes":5,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("mute", R"({"characterGuid":42,"durationMinutes":5})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("mute", R"({"characterGuid":42,"durationMinutes":5,"reason":" "})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A Mute answer names the account, whether it was online, the minutes and until when the mute runs", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-27", .Result = MuteResponse{ .AccountId = 6, .Online = true, .DurationMinutes = 30,
+        .MutedUntilUnix = 1796000000 } })
+        == R"({"requestId":"req-27","mute":{"accountId":6,"online":true,"durationMinutes":30,"mutedUntilUnix":"1796000000"}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = MuteResponse{ .AccountId = 6, .DurationMinutes = 30 } })
+        == R"({"requestId":"r","mute":{"accountId":6,"online":false,"durationMinutes":30,"mutedUntilUnix":"0"}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = MuteResponse{} }) == 200);
+}
+
+TEST_CASE("A Ban request names the character, what to ban, for how long and the reason", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("ban",
+        R"({"characterGuid":42,"target":"BAN_TARGET_CHARACTER","durationSeconds":3600,"reason":"botting"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::Ban);
+    CHECK(request.Ban.CharacterGuid == 42);
+    CHECK(request.Ban.Target == BanTarget::Character);
+    CHECK(request.Ban.DurationSeconds == 3600);
+    CHECK(request.Ban.Reason == "botting");
+
+    auto byNumber = ParseAdminRequest(OperationJson("ban", R"({"character_guid":"42","target":3,"duration_seconds":"60","reason":"x"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(byNumber));
+    CHECK(std::get<AdminRequest>(byNumber).Ban.Target == BanTarget::Ip);
+    CHECK(std::get<AdminRequest>(byNumber).Ban.DurationSeconds == 60);
+}
+
+TEST_CASE("A Ban without a duration is permanent", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("ban", R"({"characterGuid":42,"target":"BAN_TARGET_ACCOUNT","reason":"x"})"));
+
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    CHECK(std::get<AdminRequest>(parsed).Ban.Target == BanTarget::Account);
+    CHECK(std::get<AdminRequest>(parsed).Ban.DurationSeconds == 0);
+}
+
+TEST_CASE("A ban needs a character, a known target and a reason", "[admin]")
+{
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"target":"BAN_TARGET_UNSPECIFIED","reason":"x"})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"target":0,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"target":4,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"target":"account","reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"target":1,"durationSeconds":-1,"reason":"x"})")).Code
+        == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"target":1,"reason":"x"})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"target":1})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("ban", R"({"characterGuid":42,"target":1,"reason":"  "})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A Ban answer names what was banned, until when and how many sessions were kicked", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-28", .Result = BanResponse{ .Target = BanTarget::Ip, .AccountId = 6,
+        .CharacterName = "Chdeety", .Ip = "10.0.0.7", .BannedAtUnix = 1796000000, .UnbanAtUnix = 1796003600, .SessionsKicked = 2 } })
+        == R"({"requestId":"req-28","ban":{"target":"BAN_TARGET_IP","accountId":6,"characterName":"Chdeety","ip":"10.0.0.7",)"
+        R"("permanent":false,"bannedAtUnix":"1796000000","unbanAtUnix":"1796003600","sessionsKicked":2}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = BanResponse{ .Target = BanTarget::Account, .AccountId = 6,
+        .CharacterName = "Chdeety", .Permanent = true, .BannedAtUnix = 1796000000 } })
+        == R"({"requestId":"r","ban":{"target":"BAN_TARGET_ACCOUNT","accountId":6,"characterName":"Chdeety","ip":"",)"
+        R"("permanent":true,"bannedAtUnix":"1796000000","unbanAtUnix":"0","sessionsKicked":0}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = BanResponse{} }) == 200);
+}
+
+TEST_CASE("Kick, Mute and Ban need the sanction permission", "[admin]")
+{
+    std::set<uint32> sanctioner = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SANCTION };
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_ITEM_GRANT,
+        rbac::RBAC_PERM_ADMIN_ROLES_MANAGE };
+
+    for (Operation op : { Operation::Kick, Operation::Mute, Operation::Ban })
+    {
+        CHECK_FALSE(CheckPermission(op, sanctioner).has_value());
+        Optional<Rejection> denied = CheckPermission(op, everythingElse);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1111);
+    }
+
+    CHECK(OperationName(Operation::Kick) == "kick");
+    CHECK(OperationName(Operation::Mute) == "mute");
+    CHECK(OperationName(Operation::Ban) == "ban");
+}
+
+TEST_CASE("A Kick answer names the kicked character and its account", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-25", .Result = KickResponse{ .CharacterName = "Chdeety", .AccountId = 6 } })
+        == R"({"requestId":"req-25","kick":{"characterName":"Chdeety","accountId":6}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = KickResponse{} }) == 200);
+}
+
+TEST_CASE("A sanction names an offline character, a missing account, an unknown IP or an existing ban", "[admin]")
+{
+    CHECK(ToJson(Reject("req-26", RejectionCode::Conflict, RejectionDetail::CharacterNotOnline, "kick.characterGuid 4 is not online")) ==
+        R"({"requestId":"req-26","rejection":{"code":"REJECTION_CODE_CONFLICT","message":"kick.characterGuid 4 is not online",)"
+        R"("requiredPermission":0,"detail":"REJECTION_DETAIL_CHARACTER_NOT_ONLINE"}})");
+    CHECK(ToJson(Reject("r", RejectionCode::NotFound, RejectionDetail::AccountNotFound, "")).ends_with(
+        R"("detail":"REJECTION_DETAIL_ACCOUNT_NOT_FOUND"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::IpNotKnown, "")).ends_with(R"("detail":"REJECTION_DETAIL_IP_NOT_KNOWN"}})"));
+    CHECK(ToJson(Reject("r", RejectionCode::Conflict, RejectionDetail::AlreadyBanned, "")).ends_with(R"("detail":"REJECTION_DETAIL_ALREADY_BANNED"}})"));
+}
+
 TEST_CASE("Proto field names and quoted numbers are read as the proto3 JSON mapping allows", "[admin]")
 {
     auto parsed = ParseAdminRequest(R"({"context":{"operator_account_id":"42","request_id":"req-2"},"server_status":{}})");
@@ -1017,11 +1171,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.7, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.8, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":7},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":8},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1199,6 +1353,15 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = RenameCharacterResponse{} }).c_str());
     CHECK(JsonKeys(document["renameCharacter"]) == ProtoJsonNames(ProtoBlock(proto, "message", "RenameCharacterResponse")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = KickResponse{} }).c_str());
+    CHECK(JsonKeys(document["kick"]) == ProtoJsonNames(ProtoBlock(proto, "message", "KickResponse")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = MuteResponse{} }).c_str());
+    CHECK(JsonKeys(document["mute"]) == ProtoJsonNames(ProtoBlock(proto, "message", "MuteResponse")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = BanResponse{} }).c_str());
+    CHECK(JsonKeys(document["ban"]) == ProtoJsonNames(ProtoBlock(proto, "message", "BanResponse")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1240,6 +1403,20 @@ TEST_CASE("Rejection codes are written with the enum names of admin_api.proto", 
     }
 }
 
+TEST_CASE("Rejection details are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
+
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::AlreadyBanned); ++detail)
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());
+        std::string name = document["rejection"]["detail"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(detail) + ";"));
+    }
+}
+
 TEST_CASE("A rejected request still names its request id when that id is valid", "[admin]")
 {
     auto parsed = ParseAdminRequest(R"({"context":{"operatorAccountId":0,"requestId":"req-7"},"serverStatus":{}})");
@@ -1276,6 +1453,20 @@ TEST_CASE("Item deliveries are written with the enum names of admin_api.proto", 
     }
 }
 
+TEST_CASE("Ban targets are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "BanTarget");
+
+    for (BanTarget target : { BanTarget::Unspecified, BanTarget::Account, BanTarget::Character, BanTarget::Ip })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = BanResponse{ .Target = target } }).c_str());
+        std::string name = document["ban"]["target"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(target)) + ";"));
+    }
+}
+
 TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
 {
     std::string proto = ReadAdminProto();
@@ -1293,4 +1484,8 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "SetAtLoginFlagsRequest"))
         == std::vector<std::string>{ "characterGuid", "rename", "customize", "reason" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "RenameCharacterRequest")) == std::vector<std::string>{ "characterGuid", "newName", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "KickRequest")) == std::vector<std::string>{ "characterGuid", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "MuteRequest")) == std::vector<std::string>{ "characterGuid", "durationMinutes", "reason" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "BanRequest"))
+        == std::vector<std::string>{ "characterGuid", "target", "durationSeconds", "reason" });
 }
