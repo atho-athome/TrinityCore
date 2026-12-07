@@ -35,8 +35,14 @@ constexpr std::size_t MaxItemTooltipIds = 256;
 constexpr std::size_t MaxPermissionChangeReasonLength = 255;
 constexpr uint32 MinManageablePermission = 1100;
 constexpr uint32 MaxManageablePermission = 1199;
+constexpr std::size_t MaxItemGrantReasonLength = 255;
+constexpr std::size_t MaxMailSubjectLength = 128;
+constexpr std::size_t MaxMailBodyLength = 8000;
+constexpr uint64 MaxMailMoney = 99999999999ULL;
+constexpr std::size_t MaxItemsPerMail = 16;
+constexpr std::size_t MaxMailsPerRequest = 1000;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 4 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 5 };
 
 struct HandshakeResponse
 {
@@ -53,7 +59,9 @@ enum class Operation : uint8
     ListOnlinePlayers,
     GetCharacter,
     GetItemTooltips,
-    SetAccountPermission
+    SetAccountPermission,
+    GiveItem,
+    SendMail
 };
 
 enum class AccountPermissionState : uint8
@@ -89,6 +97,38 @@ struct SetAccountPermissionRequest
     std::string Reason;
 };
 
+enum class ItemDelivery : uint8
+{
+    Unspecified = 0,
+    Bags        = 1,
+    Mail        = 2,
+    BagsAndMail = 3
+};
+
+struct GiveItemRequest
+{
+    uint64 CharacterGuid = 0;
+    uint32 ItemId = 0;
+    uint32 Count = 0;
+    std::string Reason;
+};
+
+struct ItemGrant
+{
+    uint32 ItemId = 0;
+    uint32 Count = 0;
+};
+
+struct SendMailRequest
+{
+    uint64 CharacterGuid = 0;
+    std::string Subject;
+    std::string Body;
+    uint64 Money = 0;
+    std::vector<ItemGrant> Items;
+    std::string Reason;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -97,6 +137,21 @@ struct AdminRequest
     GetCharacterRequest GetCharacter;
     GetItemTooltipsRequest GetItemTooltips;
     SetAccountPermissionRequest SetAccountPermission;
+    GiveItemRequest GiveItem;
+    SendMailRequest SendMail;
+};
+
+struct StackableGrant
+{
+    uint32 ItemId = 0;
+    uint32 Count = 0;
+    uint32 MaxStackSize = 1;
+};
+
+struct PlannedMail
+{
+    std::vector<ItemGrant> Stacks;
+    uint64 Money = 0;
 };
 
 struct ServerStatusResponse
@@ -221,11 +276,26 @@ struct SetAccountPermissionResponse
     bool SessionRefreshed = false;
 };
 
+struct GiveItemResponse
+{
+    ItemDelivery Delivery = ItemDelivery::Unspecified;
+    bool Online = false;
+    uint32 CountInBags = 0;
+    uint32 CountMailed = 0;
+    std::vector<uint64> MailIds;
+};
+
+struct SendMailResponse
+{
+    bool Online = false;
+    std::vector<uint64> MailIds;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
-        GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse> Result;
+        GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -287,6 +357,8 @@ TC_GAME_API std::string ToJson(AdminResponse const& response);
 TC_GAME_API std::string ToJson(HandshakeResponse const& response);
 TC_GAME_API std::string ToJson(Event const& event);
 TC_GAME_API uint32 HttpStatusFor(AdminResponse const& response);
+
+TC_GAME_API Optional<std::vector<PlannedMail>> PlanMails(std::vector<StackableGrant> const& grants, uint64 money);
 
 TC_GAME_API std::string_view OperationName(Operation op);
 TC_GAME_API uint32 RequiredPermission(Operation op);

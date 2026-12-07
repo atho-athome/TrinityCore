@@ -46,7 +46,8 @@ enum class RejectionCode : uint8
     UnknownOperation = 2,
     PermissionDenied = 3,
     Unavailable      = 4,
-    Internal         = 5
+    Internal         = 5,
+    NotFound         = 6
 };
 
 struct Rejection

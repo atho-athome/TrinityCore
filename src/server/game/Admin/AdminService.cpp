@@ -18,6 +18,7 @@
 #include "AdminService.h"
 #include "AccountMgr.h"
 #include "AdminTls.h"
+#include "CharacterCache.h"
 #include "Configuration/Config.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
@@ -31,6 +32,7 @@
 #include "ItemRules.h"
 #include "ItemTemplate.h"
 #include "Log.h"
+#include "Mail.h"
 #include "Map.h"
 #include "MapManager.h"
 #include "ObjectAccessor.h"
@@ -587,10 +589,19 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
     TC_LOG_DEBUG("server.admin", "Request {}: operator account {} runs {}", request.Context.RequestId,
         request.Context.OperatorAccountId, OperationName(request.Op));
 
-    if (request.Op == Operation::SetAccountPermission)
+    switch (request.Op)
     {
-        SetAccountPermission(std::move(operation));
-        return;
+        case Operation::SetAccountPermission:
+            SetAccountPermission(std::move(operation));
+            return;
+        case Operation::GiveItem:
+            GiveItem(std::move(operation));
+            return;
+        case Operation::SendMail:
+            SendMail(std::move(operation));
+            return;
+        default:
+            break;
     }
 
     operation->Response.set_value(Run(request));
@@ -613,6 +624,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
         case Operation::GetItemTooltips:
             return { .RequestId = request.Context.RequestId, .Result = GetItemTooltips(request.GetItemTooltips) };
         case Operation::SetAccountPermission:
+        case Operation::GiveItem:
+        case Operation::SendMail:
             break;
     }
 
@@ -699,6 +712,183 @@ void AdminService::SetAccountPermission(std::shared_ptr<PendingOperation> operat
                 .Result = SetAccountPermissionResponse{ .PreviousState = previous, .SessionRefreshed = refreshed } });
         });
     }));
+}
+
+namespace
+{
+static_assert(MaxItemsPerMail == MAX_MAIL_ITEMS);
+
+bool IsLivingCharacter(uint64 characterGuid)
+{
+    CharacterCacheEntry const* character = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(characterGuid));
+    return character && !character->IsDeleted;
+}
+
+std::vector<uint64> SendPlannedMails(CharacterDatabaseTransaction transaction, std::vector<PlannedMail> const& mails, uint64 characterGuid,
+    Player* receiver, std::string const& subject, std::string const& body)
+{
+    std::vector<uint64> mailIds;
+    mailIds.reserve(mails.size());
+    for (PlannedMail const& planned : mails)
+    {
+        MailDraft draft(subject, body);
+        if (planned.Money)
+            draft.AddMoney(planned.Money);
+
+        for (ItemGrant const& stack : planned.Stacks)
+        {
+            if (Item* item = Item::CreateItem(stack.ItemId, stack.Count, ItemContext::NONE, receiver))
+            {
+                item->SaveToDB(transaction);
+                draft.AddItem(item);
+            }
+        }
+
+        mailIds.push_back(draft.SendMailTo(transaction, MailReceiver(receiver, characterGuid),
+            MailSender(MAIL_NORMAL, UI64LIT(0), MAIL_STATIONERY_GM), MAIL_CHECK_MASK_NOT_RETURNABLE));
+    }
+    return mailIds;
+}
+}
+
+void AdminService::GiveItem(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    GiveItemRequest const& grant = request.GiveItem;
+
+    if (!IsLivingCharacter(grant.CharacterGuid))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("giveItem.characterGuid {} is not a character", grant.CharacterGuid)));
+        return;
+    }
+
+    ItemTemplate const* proto = sObjectMgr->GetItemTemplate(grant.ItemId);
+    if (!proto)
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("giveItem.itemId {} is not an item", grant.ItemId)));
+        return;
+    }
+
+    uint32 maxStackSize = proto->GetMaxStackSize();
+    if (!PlanMails({ { .ItemId = grant.ItemId, .Count = grant.Count, .MaxStackSize = maxStackSize } }, 0))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("giveItem.count {} would need more than {} mails", grant.Count, MaxMailsPerRequest)));
+        return;
+    }
+
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(grant.CharacterGuid);
+    Player* connected = ObjectAccessor::FindConnectedPlayer(guid);
+    Player* inWorld = ObjectAccessor::FindPlayer(guid);
+
+    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
+
+    uint32 countInBags = 0;
+    if (inWorld)
+    {
+        ItemPosCountVec dest;
+        uint32 noSpace = 0;
+        uint32 storable = grant.Count;
+        if (inWorld->CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, grant.ItemId, grant.Count, &noSpace) != EQUIP_ERR_OK)
+            storable = noSpace < grant.Count ? grant.Count - noSpace : 0;
+
+        if (storable && !dest.empty())
+        {
+            if (Item* item = inWorld->StoreNewItem(dest, grant.ItemId, true, GenerateItemRandomBonusListId(grant.ItemId)))
+            {
+                inWorld->SendNewItem(item, storable, true, false);
+                inWorld->SaveInventoryAndGoldToDB(transaction);
+                countInBags = storable;
+            }
+        }
+    }
+
+    uint32 countMailed = grant.Count - countInBags;
+    std::vector<uint64> mailIds;
+    if (countMailed)
+    {
+        Optional<std::vector<PlannedMail>> mails = PlanMails({ { .ItemId = grant.ItemId, .Count = countMailed, .MaxStackSize = maxStackSize } }, 0);
+        mailIds = SendPlannedMails(transaction, *mails, grant.CharacterGuid, connected, "Item delivery", "");
+    }
+
+    ItemDelivery delivery = !countMailed ? ItemDelivery::Bags : countInBags ? ItemDelivery::BagsAndMail : ItemDelivery::Mail;
+
+    std::string done = Trinity::StringFormat("gives {}x item {} to character {} ({} in bags, {} by {} mails{})", grant.Count, grant.ItemId,
+        grant.CharacterGuid, countInBags, countMailed, mailIds.size(), connected ? ", online" : "");
+
+    AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
+        .Result = GiveItemResponse{ .Delivery = delivery, .Online = connected != nullptr, .CountInBags = countInBags,
+            .CountMailed = countMailed, .MailIds = std::move(mailIds) } }, std::move(done));
+}
+
+void AdminService::SendMail(std::shared_ptr<PendingOperation> operation)
+{
+    AdminRequest const& request = operation->Request;
+    SendMailRequest const& mail = request.SendMail;
+
+    if (!IsLivingCharacter(mail.CharacterGuid))
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+            Trinity::StringFormat("sendMail.characterGuid {} is not a character", mail.CharacterGuid)));
+        return;
+    }
+
+    std::vector<StackableGrant> grants;
+    grants.reserve(mail.Items.size());
+    for (std::size_t i = 0; i < mail.Items.size(); ++i)
+    {
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(mail.Items[i].ItemId);
+        if (!proto)
+        {
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::NotFound,
+                Trinity::StringFormat("sendMail.items[{}].itemId {} is not an item", i, mail.Items[i].ItemId)));
+            return;
+        }
+        grants.push_back({ .ItemId = mail.Items[i].ItemId, .Count = mail.Items[i].Count, .MaxStackSize = proto->GetMaxStackSize() });
+    }
+
+    Optional<std::vector<PlannedMail>> mails = PlanMails(grants, mail.Money);
+    if (!mails)
+    {
+        operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::InvalidRequest,
+            Trinity::StringFormat("sendMail.items would need more than {} mails", MaxMailsPerRequest)));
+        return;
+    }
+
+    Player* connected = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(mail.CharacterGuid));
+
+    CharacterDatabaseTransaction transaction = CharacterDatabase.BeginTransaction();
+    std::vector<uint64> mailIds = SendPlannedMails(transaction, *mails, mail.CharacterGuid, connected, mail.Subject, mail.Body);
+
+    std::string done = Trinity::StringFormat("sends {} mails with {} copper and {} item kinds to character {}{}", mailIds.size(), mail.Money,
+        mail.Items.size(), mail.CharacterGuid, connected ? ", online" : "");
+
+    AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
+        .Result = SendMailResponse{ .Online = connected != nullptr, .MailIds = std::move(mailIds) } }, std::move(done));
+}
+
+void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response, std::string done)
+{
+    _transactions.AddCallback(CharacterDatabase.AsyncCommitTransaction(transaction)).AfterComplete(
+        [operation, response = std::move(response), done = std::move(done)](bool written) mutable
+    {
+        AdminRequest const& request = operation->Request;
+        std::string_view reason = request.Op == Operation::GiveItem ? request.GiveItem.Reason : request.SendMail.Reason;
+        if (!written)
+        {
+            TC_LOG_ERROR("server.admin", "Request {}: the characters database did not write: operator account {} {}: {}",
+                request.Context.RequestId, request.Context.OperatorAccountId, done, reason);
+            operation->Response.set_value(Reject(request.Context.RequestId, RejectionCode::Internal,
+                "the characters database did not write the delivery"));
+            return;
+        }
+
+        TC_LOG_INFO("server.admin", "Request {}: operator account {} {}: {}", request.Context.RequestId,
+            request.Context.OperatorAccountId, done, reason);
+        operation->Response.set_value(std::move(response));
+    });
 }
 
 AdminResponse AdminService::ScheduleShutdown(AdminRequest const& request)

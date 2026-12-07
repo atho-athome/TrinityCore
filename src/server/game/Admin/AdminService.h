@@ -126,6 +126,9 @@ private:
     void Execute(std::shared_ptr<PendingOperation> operation);
     AdminResponse Run(AdminRequest const& request);
     void SetAccountPermission(std::shared_ptr<PendingOperation> operation);
+    void GiveItem(std::shared_ptr<PendingOperation> operation);
+    void SendMail(std::shared_ptr<PendingOperation> operation);
+    void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response, std::string done);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;

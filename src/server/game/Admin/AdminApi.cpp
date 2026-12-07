@@ -42,7 +42,9 @@ constexpr OperationField OperationFields[] =
     { "listOnlinePlayers", "list_online_players", Operation::ListOnlinePlayers },
     { "getCharacter", "get_character", Operation::GetCharacter },
     { "getItemTooltips", "get_item_tooltips", Operation::GetItemTooltips },
-    { "setAccountPermission", "set_account_permission", Operation::SetAccountPermission }
+    { "setAccountPermission", "set_account_permission", Operation::SetAccountPermission },
+    { "giveItem", "give_item", Operation::GiveItem },
+    { "sendMail", "send_mail", Operation::SendMail }
 };
 
 struct AccountPermissionStateName
@@ -93,6 +95,17 @@ Optional<AccountPermissionState> ReadAccountPermissionState(rapidjson::Value con
     return {};
 }
 
+std::string_view ItemDeliveryName(ItemDelivery delivery)
+{
+    switch (delivery)
+    {
+        case ItemDelivery::Bags: return "ITEM_DELIVERY_BAGS";
+        case ItemDelivery::Mail: return "ITEM_DELIVERY_MAIL";
+        case ItemDelivery::BagsAndMail: return "ITEM_DELIVERY_BAGS_AND_MAIL";
+        default: return "ITEM_DELIVERY_UNSPECIFIED";
+    }
+}
+
 std::string_view TrimWhitespace(std::string_view text)
 {
     constexpr std::string_view Whitespace = " \t\n\v\f\r";
@@ -101,6 +114,24 @@ std::string_view TrimWhitespace(std::string_view text)
         return {};
 
     return text.substr(first, text.find_last_not_of(Whitespace) - first + 1);
+}
+
+Optional<std::string> ReadReason(rapidjson::Value const& body, std::string_view operation, std::string& reason)
+{
+    std::string const missing = std::string(operation) + ".reason must be given";
+    rapidjson::Value const* value = FindField(body, "reason", "reason");
+    if (!value || !value->IsString())
+        return missing;
+
+    std::string_view text = TrimWhitespace({ value->GetString(), value->GetStringLength() });
+    if (text.empty())
+        return missing;
+
+    if (text.size() > MaxItemGrantReasonLength)
+        return std::string(operation) + ".reason must be at most " + std::to_string(MaxItemGrantReasonLength) + " bytes";
+
+    reason.assign(text);
+    return {};
 }
 
 OperationField const* FindOperationField(std::string_view key)
@@ -282,6 +313,36 @@ void WriteBody(JsonWriter& writer, SetAccountPermissionResponse const& changed)
     writer.StartObject();
     writer.Key("previousState"); WriteString(writer, AccountPermissionStateNameOf(changed.PreviousState));
     writer.Key("sessionRefreshed"); writer.Bool(changed.SessionRefreshed);
+    writer.EndObject();
+}
+
+void WriteMailIds(JsonWriter& writer, std::vector<uint64> const& mailIds)
+{
+    writer.Key("mailIds");
+    writer.StartArray();
+    for (uint64 mailId : mailIds)
+        WriteUInt64(writer, mailId);
+    writer.EndArray();
+}
+
+void WriteBody(JsonWriter& writer, GiveItemResponse const& given)
+{
+    writer.Key("giveItem");
+    writer.StartObject();
+    writer.Key("delivery"); WriteString(writer, ItemDeliveryName(given.Delivery));
+    writer.Key("online"); writer.Bool(given.Online);
+    writer.Key("countInBags"); writer.Uint(given.CountInBags);
+    writer.Key("countMailed"); writer.Uint(given.CountMailed);
+    WriteMailIds(writer, given.MailIds);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, SendMailResponse const& sent)
+{
+    writer.Key("sendMail");
+    writer.StartObject();
+    writer.Key("online"); writer.Bool(sent.Online);
+    WriteMailIds(writer, sent.MailIds);
     writer.EndObject();
 }
 
@@ -481,6 +542,110 @@ Optional<std::string> ReadSetAccountPermission(rapidjson::Value const& body, uin
     return {};
 }
 
+Optional<std::string> ReadGiveItem(rapidjson::Value const& body, GiveItemRequest& request)
+{
+    Optional<uint64> guid = ReadUInt64(FindField(body, "characterGuid", "character_guid"));
+    if (!guid || !*guid)
+        return "giveItem.characterGuid must be a positive character guid";
+
+    Optional<uint32> itemId = ReadUInt32(FindField(body, "itemId", "item_id"));
+    if (!itemId || !*itemId)
+        return "giveItem.itemId must be a positive item id";
+
+    Optional<uint32> count = ReadUInt32(FindField(body, "count", "count"));
+    if (!count || !*count)
+        return "giveItem.count must be at least 1";
+
+    if (Optional<std::string> invalid = ReadReason(body, "giveItem", request.Reason))
+        return invalid;
+
+    request.CharacterGuid = *guid;
+    request.ItemId = *itemId;
+    request.Count = *count;
+    return {};
+}
+
+Optional<std::string> ReadMailItems(rapidjson::Value const* items, std::vector<ItemGrant>& grants)
+{
+    if (!items)
+        return {};
+
+    if (!items->IsArray())
+        return "sendMail.items must be a list of items";
+
+    for (rapidjson::SizeType i = 0; i < items->Size(); ++i)
+    {
+        rapidjson::Value const& item = (*items)[i];
+        std::string const field = "sendMail.items[" + std::to_string(i) + "]";
+        if (!item.IsObject())
+            return field + " must be an object";
+
+        Optional<uint32> itemId = ReadUInt32(FindField(item, "itemId", "item_id"));
+        if (!itemId || !*itemId)
+            return field + ".itemId must be a positive item id";
+
+        Optional<uint32> count = ReadUInt32(FindField(item, "count", "count"));
+        if (!count || !*count)
+            return field + ".count must be at least 1";
+
+        grants.push_back({ .ItemId = *itemId, .Count = *count });
+    }
+
+    return {};
+}
+
+Optional<std::string> ReadSendMail(rapidjson::Value const& body, SendMailRequest& request)
+{
+    Optional<uint64> guid = ReadUInt64(FindField(body, "characterGuid", "character_guid"));
+    if (!guid || !*guid)
+        return "sendMail.characterGuid must be a positive character guid";
+
+    std::string const subjectLimits = "sendMail.subject must be 1 to " + std::to_string(MaxMailSubjectLength) + " bytes of text";
+    rapidjson::Value const* subject = FindField(body, "subject", "subject");
+    if (!subject || !subject->IsString())
+        return subjectLimits;
+
+    std::string_view subjectText = TrimWhitespace({ subject->GetString(), subject->GetStringLength() });
+    if (subjectText.empty() || subjectText.size() > MaxMailSubjectLength)
+        return subjectLimits;
+
+    std::string_view bodyText;
+    if (rapidjson::Value const* text = FindField(body, "body", "body"))
+    {
+        if (!text->IsString() || text->GetStringLength() > MaxMailBodyLength)
+            return "sendMail.body must be at most " + std::to_string(MaxMailBodyLength) + " bytes of text";
+
+        bodyText = { text->GetString(), text->GetStringLength() };
+    }
+
+    uint64 money = 0;
+    if (rapidjson::Value const* value = FindField(body, "money", "money"))
+    {
+        Optional<uint64> copper = ReadUInt64(value);
+        if (!copper || *copper > MaxMailMoney)
+            return "sendMail.money must be 0 to " + std::to_string(MaxMailMoney) + " copper";
+
+        money = *copper;
+    }
+
+    std::vector<ItemGrant> items;
+    if (Optional<std::string> invalid = ReadMailItems(FindField(body, "items", "items"), items))
+        return invalid;
+
+    if (TrimWhitespace(bodyText).empty() && !money && items.empty())
+        return "sendMail needs a body, money or items";
+
+    if (Optional<std::string> invalid = ReadReason(body, "sendMail", request.Reason))
+        return invalid;
+
+    request.CharacterGuid = *guid;
+    request.Subject.assign(subjectText);
+    request.Body.assign(bodyText);
+    request.Money = money;
+    request.Items = std::move(items);
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -493,6 +658,10 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadGetItemTooltips(body, request.GetItemTooltips);
         case Operation::SetAccountPermission:
             return ReadSetAccountPermission(body, request.Context.OperatorAccountId, request.SetAccountPermission);
+        case Operation::GiveItem:
+            return ReadGiveItem(body, request.GiveItem);
+        case Operation::SendMail:
+            return ReadSendMail(body, request.SendMail);
         default:
             return {};
     }
@@ -514,6 +683,37 @@ std::variant<AdminRequest, AdminResponse> ParseAdminRequest(std::string_view jso
         return Reject(request.Context.RequestId, RejectionCode::InvalidRequest, std::move(*invalid));
 
     return request;
+}
+
+Optional<std::vector<PlannedMail>> PlanMails(std::vector<StackableGrant> const& grants, uint64 money)
+{
+    uint64 stackCount = 0;
+    for (StackableGrant const& grant : grants)
+    {
+        uint32 maxStack = std::max<uint32>(grant.MaxStackSize, 1);
+        stackCount += (uint64(grant.Count) + maxStack - 1) / maxStack;
+    }
+
+    if (stackCount > uint64(MaxMailsPerRequest) * MaxItemsPerMail)
+        return {};
+
+    std::vector<PlannedMail> mails(1);
+    mails.front().Money = money;
+    for (StackableGrant const& grant : grants)
+    {
+        uint32 maxStack = std::max<uint32>(grant.MaxStackSize, 1);
+        for (uint32 left = grant.Count; left > 0;)
+        {
+            uint32 count = std::min(left, maxStack);
+            if (mails.back().Stacks.size() == MaxItemsPerMail)
+                mails.emplace_back();
+
+            mails.back().Stacks.push_back({ .ItemId = grant.ItemId, .Count = count });
+            left -= count;
+        }
+    }
+
+    return mails;
 }
 
 std::string_view OperationName(Operation op)
@@ -540,6 +740,9 @@ uint32 RequiredPermission(Operation op)
             return rbac::RBAC_PERM_ADMIN_CHAR_VIEW;
         case Operation::SetAccountPermission:
             return rbac::RBAC_PERM_ADMIN_ROLES_MANAGE;
+        case Operation::GiveItem:
+        case Operation::SendMail:
+            return rbac::RBAC_PERM_ADMIN_ITEM_GRANT;
     }
 
     return 0;
