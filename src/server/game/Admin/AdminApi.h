@@ -43,8 +43,10 @@ constexpr std::size_t MaxItemsPerMail = 16;
 constexpr std::size_t MaxMailsPerRequest = 1000;
 constexpr std::size_t MaxCharacterNameLength = 48;
 constexpr uint32 MaxMuteMinutes = 525600;
+constexpr std::size_t MaxAnnounceTextLength = 255;
+constexpr uint32 DefaultLauncherAnnouncementSeconds = 86400;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 8 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 9 };
 
 struct HandshakeResponse
 {
@@ -72,7 +74,8 @@ enum class Operation : uint8
     RenameCharacter,
     Kick,
     Mute,
-    Ban
+    Ban,
+    Announce
 };
 
 enum class BanTarget : uint32
@@ -81,6 +84,15 @@ enum class BanTarget : uint32
     Account = 1,
     Character = 2,
     Ip = 3
+};
+
+enum class AnnounceType : uint32
+{
+    Unspecified = 0,
+    Chat = 1,
+    Notify = 2,
+    RaidWarning = 3,
+    Launcher = 4
 };
 
 enum class AccountPermissionState : uint8
@@ -214,6 +226,13 @@ struct BanRequest
     std::string Reason;
 };
 
+struct AnnounceRequest
+{
+    AnnounceType Type = AnnounceType::Unspecified;
+    std::string Text;
+    uint32 DurationSeconds = 0;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -233,6 +252,7 @@ struct AdminRequest
     KickRequest Kick;
     MuteRequest Mute;
     BanRequest Ban;
+    AnnounceRequest Announce;
 };
 
 struct StackableGrant
@@ -440,12 +460,21 @@ struct BanResponse
     uint32 SessionsKicked = 0;
 };
 
+struct AnnounceResponse
+{
+    AnnounceType Type = AnnounceType::Unspecified;
+    uint32 Recipients = 0;
+    uint32 LauncherAnnouncementId = 0;
+    int64 CreatedAtUnix = 0;
+    int64 ExpiresAtUnix = 0;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
-        SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse> Result;
+        SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -510,6 +539,7 @@ TC_GAME_API std::string ToJson(Event const& event);
 TC_GAME_API uint32 HttpStatusFor(AdminResponse const& response);
 
 TC_GAME_API Optional<std::vector<PlannedMail>> PlanMails(std::vector<StackableGrant> const& grants, uint64 money);
+TC_GAME_API Optional<int64> LauncherAnnouncementExpiresAt(int64 now, uint32 durationSeconds);
 
 TC_GAME_API std::string_view OperationName(Operation op);
 TC_GAME_API uint32 RequiredPermission(Operation op);

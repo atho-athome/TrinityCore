@@ -141,6 +141,8 @@ private:
     void Kick(std::shared_ptr<PendingOperation> operation);
     void Mute(std::shared_ptr<PendingOperation> operation);
     void Ban(std::shared_ptr<PendingOperation> operation);
+    void Announce(std::shared_ptr<PendingOperation> operation);
+    void AnnounceOnLauncher(std::shared_ptr<PendingOperation> operation);
     void BanAccount(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author, bool banned);
     void BanCharacter(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author);
     void BanIp(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author, std::string ip);

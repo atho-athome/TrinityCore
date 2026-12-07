@@ -44,6 +44,7 @@ message AdminRequest {
     KickRequest kick = 25;
     MuteRequest mute = 26;
     BanRequest ban = 27;
+    AnnounceRequest announce = 28;
   }
 }
 
@@ -69,6 +70,7 @@ message AdminResponse {
     KickResponse kick = 25;
     MuteResponse mute = 26;
     BanResponse ban = 27;
+    AnnounceResponse announce = 28;
   }
 }
 
@@ -364,6 +366,28 @@ message BanResponse {
   int64 banned_at_unix = 6;
   int64 unban_at_unix = 7;
   uint32 sessions_kicked = 8;
+}
+
+enum AnnounceType {
+  ANNOUNCE_TYPE_UNSPECIFIED = 0;
+  ANNOUNCE_TYPE_CHAT = 1;
+  ANNOUNCE_TYPE_NOTIFY = 2;
+  ANNOUNCE_TYPE_RAID_WARNING = 3;
+  ANNOUNCE_TYPE_LAUNCHER = 4;
+}
+
+message AnnounceRequest {
+  AnnounceType type = 1;
+  string text = 2;
+  uint32 duration_seconds = 3;
+}
+
+message AnnounceResponse {
+  AnnounceType type = 1;
+  uint32 recipients = 2;
+  uint32 launcher_announcement_id = 3;
+  int64 created_at_unix = 4;
+  int64 expires_at_unix = 5;
 }
 
 message GetItemTooltipsRequest {
