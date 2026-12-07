@@ -43,7 +43,7 @@ constexpr std::size_t MaxItemsPerMail = 16;
 constexpr std::size_t MaxMailsPerRequest = 1000;
 constexpr std::size_t MaxCharacterNameLength = 48;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 7 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 8 };
 
 struct HandshakeResponse
 {

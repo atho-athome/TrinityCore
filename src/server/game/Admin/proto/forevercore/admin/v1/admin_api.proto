@@ -41,6 +41,9 @@ message AdminRequest {
     UnstuckRequest unstuck = 22;
     SetAtLoginFlagsRequest set_at_login_flags = 23;
     RenameCharacterRequest rename_character = 24;
+    KickRequest kick = 25;
+    MuteRequest mute = 26;
+    BanRequest ban = 27;
   }
 }
 
@@ -63,6 +66,9 @@ message AdminResponse {
     TeleportResponse unstuck = 22;
     SetAtLoginFlagsResponse set_at_login_flags = 23;
     RenameCharacterResponse rename_character = 24;
+    KickResponse kick = 25;
+    MuteResponse mute = 26;
+    BanResponse ban = 27;
   }
 }
 
@@ -95,6 +101,10 @@ enum RejectionDetail {
   REJECTION_DETAIL_INSTANCE_NEEDS_GM_MODE = 14;
   REJECTION_DETAIL_BATTLEGROUND_NEEDS_GM_MODE = 15;
   REJECTION_DETAIL_INSTANCE_ENTRY_REFUSED = 16;
+  REJECTION_DETAIL_CHARACTER_NOT_ONLINE = 17;
+  REJECTION_DETAIL_ACCOUNT_NOT_FOUND = 18;
+  REJECTION_DETAIL_IP_NOT_KNOWN = 19;
+  REJECTION_DETAIL_ALREADY_BANNED = 20;
 }
 
 message Rejection {
@@ -306,6 +316,54 @@ message RenameCharacterResponse {
   string previous_name = 1;
   string new_name = 2;
   bool online = 3;
+}
+
+message KickRequest {
+  uint64 character_guid = 1;
+  string reason = 2;
+}
+
+message KickResponse {
+  string character_name = 1;
+  uint32 account_id = 2;
+}
+
+message MuteRequest {
+  uint64 character_guid = 1;
+  uint32 duration_minutes = 2;
+  string reason = 3;
+}
+
+message MuteResponse {
+  uint32 account_id = 1;
+  bool online = 2;
+  uint32 duration_minutes = 3;
+  int64 muted_until_unix = 4;
+}
+
+enum BanTarget {
+  BAN_TARGET_UNSPECIFIED = 0;
+  BAN_TARGET_ACCOUNT = 1;
+  BAN_TARGET_CHARACTER = 2;
+  BAN_TARGET_IP = 3;
+}
+
+message BanRequest {
+  uint64 character_guid = 1;
+  BanTarget target = 2;
+  uint32 duration_seconds = 3;
+  string reason = 4;
+}
+
+message BanResponse {
+  BanTarget target = 1;
+  uint32 account_id = 2;
+  string character_name = 3;
+  string ip = 4;
+  bool permanent = 5;
+  int64 banned_at_unix = 6;
+  int64 unban_at_unix = 7;
+  uint32 sessions_kicked = 8;
 }
 
 message GetItemTooltipsRequest {
