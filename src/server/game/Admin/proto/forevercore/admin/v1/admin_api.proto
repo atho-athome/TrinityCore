@@ -56,6 +56,7 @@ message AdminRequest {
     ReloadTableRequest reload_table = 37;
     GetTemplateRequest get_template = 38;
     GetSpellInfoRequest get_spell_info = 39;
+    GetLiveObjectRequest get_live_object = 40;
   }
 }
 
@@ -93,6 +94,7 @@ message AdminResponse {
     ReloadTableResponse reload_table = 37;
     GetTemplateResponse get_template = 38;
     GetSpellInfoResponse get_spell_info = 39;
+    GetLiveObjectResponse get_live_object = 40;
   }
 }
 
@@ -511,6 +513,38 @@ message SpawnInfo {
   bool in_world = 15;
   float distance = 16;
   int64 despawn_at_unix = 17;
+  LiveState live_state = 18;
+  int64 respawn_at_unix = 19;
+}
+
+enum LiveState {
+  LIVE_STATE_UNSPECIFIED = 0;
+  LIVE_STATE_GRID_NOT_LOADED = 1;
+  LIVE_STATE_ALIVE = 2;
+  LIVE_STATE_DEAD = 3;
+  LIVE_STATE_RESPAWNING = 4;
+  LIVE_STATE_NOT_SPAWNED = 5;
+}
+
+message GetLiveObjectRequest {
+  SpawnRef spawn = 1;
+}
+
+message GetLiveObjectResponse {
+  SpawnInfo spawn = 1;
+  uint64 health = 2;
+  uint64 max_health = 3;
+  repeated uint32 phase_ids = 4;
+  string ai_name = 5;
+  string script_name = 6;
+  uint32 respawn_delay_seconds = 7;
+  uint32 game_object_state = 8;
+  uint32 loot_state = 9;
+  float loaded_position_x = 10;
+  float loaded_position_y = 11;
+  float loaded_position_z = 12;
+  float loaded_orientation = 13;
+  uint32 loaded_phase_id = 14;
 }
 
 message SpawnResponse {
