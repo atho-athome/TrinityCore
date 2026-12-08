@@ -154,6 +154,13 @@ public:
     // Sets country lock on own account
     static bool HandleAccountLockCountryCommand(ChatHandler* handler, bool state)
     {
+        if (!handler->GetSession())
+        {
+            handler->SendSysMessage("This command locks your own Battle.net account and only works in the game.");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
         if (state)
         {
             if (IpLocationRecord const* location = sIPLocation->GetLocationRecord(handler->GetSession()->GetRemoteAddress()))
@@ -184,6 +191,13 @@ public:
     // Sets ip lock on own account
     static bool HandleAccountLockIpCommand(ChatHandler* handler, bool state)
     {
+        if (!handler->GetSession())
+        {
+            handler->SendSysMessage("This command locks your own Battle.net account and only works in the game.");
+            handler->SetSentErrorMessage(true);
+            return false;
+        }
+
         LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_UPD_BNET_ACCOUNT_LOCK);
 
         if (state)

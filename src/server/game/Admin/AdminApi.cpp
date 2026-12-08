@@ -1418,7 +1418,7 @@ Optional<std::string> ReadRunCommand(rapidjson::Value const& body, RunCommandReq
 
     std::string_view command = TrimWhitespace({ text->GetString(), text->GetStringLength() });
     if (command.starts_with('.') || command.starts_with('!'))
-        command.remove_prefix(1);
+        command = TrimWhitespace(command.substr(1));
 
     if (command.empty() || command.size() > MaxCommandTextLength)
         return limits;
@@ -1613,10 +1613,41 @@ CommandMatch MatchCommand(CommandTreeNode const& root, std::string_view text, Us
     return match;
 }
 
+constexpr std::string_view SecretCommands[] =
+{
+    "account set password", "account create", "account set 2fa", "account 2fa", "account password", "account email",
+    "bnetaccount set password", "bnetaccount create", "bnetaccount password"
+};
+
 Rejection CommandNotFound(std::string message)
 {
     return { .Code = RejectionCode::NotFound, .Message = std::move(message), .Detail = RejectionDetail::CommandNotFound };
 }
+}
+
+std::string RedactCommandText(std::string_view text)
+{
+    std::vector<std::string_view> words = Trinity::Tokenize(text, COMMAND_DELIMITER, false);
+    for (std::string_view secret : SecretCommands)
+    {
+        std::vector<std::string_view> secretWords = Trinity::Tokenize(secret, COMMAND_DELIMITER, false);
+        if (words.size() <= secretWords.size())
+            continue;
+
+        if (!std::equal(secretWords.begin(), secretWords.end(), words.begin(), [](std::string_view word, std::string_view typed)
+            {
+                return StringStartsWithI(word, typed);
+            }))
+            continue;
+
+        std::string redacted;
+        for (std::size_t i = 0; i < secretWords.size(); ++i)
+            redacted.append(words[i]).push_back(COMMAND_DELIMITER);
+
+        return redacted.append("***");
+    }
+
+    return std::string(text);
 }
 
 ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions)
@@ -1648,7 +1679,7 @@ std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleComma
         for (std::string_view candidate : match.Candidates)
             candidates.append(candidates.empty() ? "" : ", ").append(candidate);
 
-        return CommandNotFound("\"" + std::string(text) + "\" is ambiguous, it may mean " + candidates);
+        return CommandNotFound("\"" + RedactCommandText(text) + "\" is ambiguous, it may mean " + candidates);
     }
 
     if (match.Node && match.Node->Command && runnable(*match.Node->Command))
@@ -1667,7 +1698,7 @@ std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleComma
                 + "\" needs a character in the game and cannot run from the console", .Detail = RejectionDetail::CommandNeedsCharacter };
     }
 
-    return CommandNotFound("there is no command \"" + std::string(text) + "\"");
+    return CommandNotFound("there is no command \"" + RedactCommandText(text) + "\"");
 }
 
 std::string_view OperationName(Operation op)

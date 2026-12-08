@@ -700,6 +700,7 @@ TC_GAME_API uint32 HttpStatusFor(AdminResponse const& response);
 TC_GAME_API Optional<std::vector<PlannedMail>> PlanMails(std::vector<StackableGrant> const& grants, uint64 money);
 TC_GAME_API Optional<int64> LauncherAnnouncementExpiresAt(int64 now, uint32 durationSeconds);
 
+TC_GAME_API std::string RedactCommandText(std::string_view text);
 TC_GAME_API ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions);
 TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions,
     std::string_view text);

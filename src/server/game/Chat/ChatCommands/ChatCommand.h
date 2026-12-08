@@ -212,6 +212,7 @@ namespace Trinity::Impl::ChatCommands
 
             void ResolveNames(std::string name);
             void SendCommandHelp(ChatHandler& handler) const;
+            bool Invoke(ChatHandler& handler, std::string_view args) const;
             void CollectExecutableCommands(ChatHandler const& handler, std::vector<ChatCommandDescription>& commands) const;
 
             bool IsVisible(ChatHandler const& who) const { return (IsInvokerVisible(who) || HasVisibleSubCommands(who)); }

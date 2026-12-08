@@ -712,25 +712,30 @@ std::vector<ConsoleCommand> CollectConsoleCommands(ChatHandler const& handler)
 
 AdminResponse AdminService::ListConsoleCommands(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions) const
 {
-    AdminCommandHandler handler(request.Context.OperatorAccountId, AccountTypes(securityLevel), permissions);
+    AdminCommandHandler handler(request.Context.OperatorAccountId, {}, AccountTypes(securityLevel), permissions);
     return { .RequestId = request.Context.RequestId, .Result = ListCommands(CollectConsoleCommands(handler), permissions) };
 }
 
 AdminResponse AdminService::RunConsoleCommand(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions)
 {
     std::string const& text = request.RunCommand.Text;
-    AdminCommandHandler handler(request.Context.OperatorAccountId, AccountTypes(securityLevel), permissions);
+    std::string operatorName;
+    if (!AccountMgr::GetName(request.Context.OperatorAccountId, operatorName))
+        operatorName = Trinity::StringFormat("Admin-API account {}", request.Context.OperatorAccountId);
+
+    AdminCommandHandler handler(request.Context.OperatorAccountId, std::move(operatorName), AccountTypes(securityLevel), permissions);
     std::variant<ResolvedCommand, Rejection> resolved = ResolveCommand(CollectConsoleCommands(handler), permissions, text);
     if (Rejection* rejected = std::get_if<Rejection>(&resolved))
     {
         TC_LOG_INFO("server.admin", "Request {}: operator account {} may not run \"{}\": {}", request.Context.RequestId,
-            request.Context.OperatorAccountId, text, rejected->Message);
+            request.Context.OperatorAccountId, RedactCommandText(text), rejected->Message);
         return { .RequestId = request.Context.RequestId, .Result = std::move(*rejected) };
     }
 
     ResolvedCommand const& command = std::get<ResolvedCommand>(resolved);
     TC_LOG_INFO("server.admin", "Request {}: operator account {} runs the command {} with security level {}: {}", request.Context.RequestId,
-        request.Context.OperatorAccountId, command.Name, uint32(securityLevel), text);
+        request.Context.OperatorAccountId, command.Name, uint32(securityLevel),
+        RedactCommandText(command.Arguments.empty() ? command.Name : command.Name + ' ' + command.Arguments));
 
     Optional<bool> success = Trinity::Impl::ChatCommands::ChatCommandNode::ExecuteCommand(handler, command.Name, command.Arguments);
     if (!success)

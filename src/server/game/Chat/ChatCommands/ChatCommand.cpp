@@ -307,21 +307,8 @@ namespace Trinity::Impl::ChatCommands
 
     if (cmd)
     { /* if we matched a command at some point, invoke it */
-        handler.SetSentErrorMessage(false);
-        if (cmd->IsInvokerVisible(handler) && cmd->_invoker(&handler, oldTail))
-        { /* invocation succeeded, log this */
-            if (!handler.IsConsole())
-                LogCommandUsage(*handler.GetSession(), cmd->_permission.RequiredPermission, cmdStr);
-
-            // let modules refresh what they cached after any successful .reload
-            if (StringEqualI(std::string_view(path).substr(0, path.find(COMMAND_DELIMITER)), "reload"))
-                sScriptMgr->OnAfterReload(path);
-        }
-        else if (!handler.HasSentErrorMessage())
-        { /* invocation failed, we should show usage */
-            cmd->SendCommandHelp(handler);
-            handler.SetSentErrorMessage(true);
-        }
+        if (cmd->Invoke(handler, oldTail) && !handler.IsConsole())
+            LogCommandUsage(*handler.GetSession(), cmd->_permission.RequiredPermission, cmdStr);
         return true;
     }
 
@@ -520,18 +507,23 @@ void Trinity::Impl::ChatCommands::ChatCommandNode::CollectExecutableCommands(Cha
     if (!cmd || !cmd->IsInvokerVisible(handler))
         return {};
 
-    std::string const path = cmd->_name;
+    return cmd->Invoke(handler, args);
+}
+
+bool Trinity::Impl::ChatCommands::ChatCommandNode::Invoke(ChatHandler& handler, std::string_view args) const
+{
     handler.SetSentErrorMessage(false);
-    if (cmd->_invoker(&handler, args))
+    if (IsInvokerVisible(handler) && _invoker(&handler, args))
     {
-        if (StringEqualI(std::string_view(path).substr(0, path.find(COMMAND_DELIMITER)), "reload"))
-            sScriptMgr->OnAfterReload(path);
+        // let modules refresh what they cached after any successful .reload
+        if (StringEqualI(std::string_view(_name).substr(0, _name.find(COMMAND_DELIMITER)), "reload"))
+            sScriptMgr->OnAfterReload(_name);
         return true;
     }
 
     if (!handler.HasSentErrorMessage())
     {
-        cmd->SendCommandHelp(handler);
+        SendCommandHelp(handler);
         handler.SetSentErrorMessage(true);
     }
     return false;

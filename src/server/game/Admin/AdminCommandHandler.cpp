@@ -23,8 +23,8 @@
 
 namespace Trinity::Admin
 {
-AdminCommandHandler::AdminCommandHandler(uint32 accountId, AccountTypes security, std::set<uint32> permissions)
-    : _accountId(accountId), _security(security), _permissions(std::move(permissions))
+AdminCommandHandler::AdminCommandHandler(uint32 accountId, std::string accountName, AccountTypes security, std::set<uint32> permissions)
+    : _accountId(accountId), _accountName(std::move(accountName)), _security(security), _permissions(std::move(permissions))
 {
 }
 

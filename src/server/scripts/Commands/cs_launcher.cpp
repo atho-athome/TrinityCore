@@ -124,7 +124,7 @@ public:
             return false;
         }
 
-        std::string const author = handler->GetSession() ? handler->GetSession()->GetPlayerName() : std::string("Console");
+        std::string const author = handler->GetCommandAuthor("Console");
         uint32 const now = uint32(time(nullptr));
         if (lifetime > std::numeric_limits<uint32>::max() - now)
             return false;

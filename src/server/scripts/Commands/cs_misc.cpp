@@ -1050,7 +1050,7 @@ public:
         }
 
         if (sWorld->getBoolConfig(CONFIG_SHOW_KICK_IN_WORLD))
-            sWorld->SendWorldText(LANG_COMMAND_KICKMESSAGE_WORLD, (handler->GetSession() ? handler->GetSession()->GetPlayerName().c_str() : "Server"), playerName.c_str(), kickReasonStr.c_str());
+            sWorld->SendWorldText(LANG_COMMAND_KICKMESSAGE_WORLD, handler->GetCommandAuthor("Server").c_str(), playerName.c_str(), kickReasonStr.c_str());
         else
             handler->PSendSysMessage(LANG_COMMAND_KICKMESSAGE, playerName.c_str());
 
@@ -1065,16 +1065,16 @@ public:
 #define SPELL_UNSTUCK_VISUAL 2683
 
         // No args required for players
-        if (!handler->HasPermission(rbac::RBAC_PERM_COMMANDS_USE_UNSTUCK_WITH_ARGS))
+        if (handler->GetSession() && !handler->GetSession()->HasPermission(rbac::RBAC_PERM_COMMANDS_USE_UNSTUCK_WITH_ARGS))
         {
-            Player* player = handler->GetPlayer();
-            if (!player)
-                return false;
-
             // 7355: "Stuck"
-            player->CastSpell(player, SPELL_UNSTUCK_ID, false);
+            if (Player* player = handler->GetSession()->GetPlayer())
+                player->CastSpell(player, SPELL_UNSTUCK_ID, false);
             return true;
         }
+
+        if (!handler->HasPermission(rbac::RBAC_PERM_COMMANDS_USE_UNSTUCK_WITH_ARGS))
+            return false;
 
         if (!*args)
             return false;

@@ -64,6 +64,11 @@ uint32 ChatHandler::GetAccountId() const
     return m_session ? m_session->GetAccountId() : 0;
 }
 
+std::string ChatHandler::GetCommandAuthor(std::string_view consoleAuthor) const
+{
+    return m_session ? m_session->GetPlayerName() : std::string(consoleAuthor);
+}
+
 std::string ChatHandler::GetNameLink() const
 {
     return GetNameLink(m_session->GetPlayer());

@@ -28,7 +28,7 @@ namespace Trinity::Admin
 class TC_GAME_API AdminCommandHandler : public ChatHandler
 {
 public:
-    AdminCommandHandler(uint32 accountId, AccountTypes security, std::set<uint32> permissions);
+    AdminCommandHandler(uint32 accountId, std::string accountName, AccountTypes security, std::set<uint32> permissions);
 
     char const* GetTrinityString(uint32 entry) const override;
     void SendSysMessage(std::string_view str, bool escapeCharacters) override;
@@ -37,6 +37,7 @@ public:
     bool HasConsoleSecurity() const override { return false; }
     AccountTypes GetSecurity() const override { return _security; }
     uint32 GetAccountId() const override { return _accountId; }
+    std::string GetCommandAuthor(std::string_view /*consoleAuthor*/) const override { return _accountName; }
     std::string GetNameLink() const override;
     bool needReportToTarget(Player* chr) const override;
     LocaleConstant GetSessionDbcLocale() const override;
@@ -46,6 +47,7 @@ public:
 
 private:
     uint32 _accountId;
+    std::string _accountName;
     AccountTypes _security;
     std::set<uint32> _permissions;
     std::vector<std::string> _output;

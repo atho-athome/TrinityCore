@@ -96,6 +96,7 @@ class TC_GAME_API ChatHandler
         virtual bool HasConsoleSecurity() const { return IsConsole(); }
         virtual AccountTypes GetSecurity() const;
         virtual uint32 GetAccountId() const;
+        virtual std::string GetCommandAuthor(std::string_view consoleAuthor) const;
         virtual std::string GetNameLink() const;
         virtual bool needReportToTarget(Player* chr) const;
         virtual LocaleConstant GetSessionDbcLocale() const;

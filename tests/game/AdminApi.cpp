@@ -2053,6 +2053,9 @@ TEST_CASE("A command text is trimmed and loses one leading . or !", "[admin]")
     CHECK(RunCommandText(".!saveall") == "!saveall");
     CHECK(RunCommandText(std::string(255, 'a')) == std::string(255, 'a'));
     CHECK(RunCommandText("." + std::string(255, 'a')) == std::string(255, 'a'));
+    CHECK(RunCommandText(". server info") == "server info");
+    CHECK(RunCommandText(" ! \tsaveall ") == "saveall");
+    CHECK(RunCommandText(".  " + std::string(255, 'a')) == std::string(255, 'a'));
 }
 
 TEST_CASE("A command text is 1 to 255 bytes after trimming and the leading . or !", "[admin]")
@@ -2060,7 +2063,7 @@ TEST_CASE("A command text is 1 to 255 bytes after trimming and the leading . or 
     std::string const limits = "runCommand.text must be 1 to 255 bytes after trimming whitespace and one leading . or !";
     for (std::string body : { std::string("{}"), std::string(R"({"text":""})"), std::string(R"({"text":"   "})"), std::string(R"({"text":"."})"),
         std::string(R"({"text":" ! "})"), std::string(R"({"text":7})"), std::string(R"({"text":["saveall"]})"),
-        R"({"text":")" + std::string(256, 'a') + R"("})", R"({"text":"!)" + std::string(256, 'a') + R"("})",
+        R"({"text":")" + std::string(256, 'a') + R"("})", R"({"text":"!)" + std::string(256, 'a') + R"("})", std::string(R"({"text":". \t"})"),
         R"({"text":")" + std::string(254, 'a') + "ä" + R"("})" })
     {
         Rejection rejection = RejectionOf(OperationJson("runCommand", body));
@@ -2148,6 +2151,7 @@ TEST_CASE("A command that does not exist, is ambiguous or names only a group is 
 
     CHECK(Unresolved(Granted, "server uptime").Detail == RejectionDetail::CommandNotFound);
     CHECK(Unresolved(Granted, "serverinfo").Detail == RejectionDetail::CommandNotFound);
+    CHECK(Unresolved(Granted, "account create Thrall secret").Message == R"(there is no command "account create ***")");
 }
 
 TEST_CASE("An operator without the permission of a command cannot run it, even abbreviated", "[admin]")
@@ -2182,7 +2186,7 @@ TEST_CASE("A command that needs a character in the game cannot run from the cons
 
 TEST_CASE("The admin command handler checks the operator's permissions and has no console privileges", "[admin]")
 {
-    AdminCommandHandler handler(7, SEC_GAMEMASTER, { rbac::RBAC_PERM_COMMAND_SERVER_INFO });
+    AdminCommandHandler handler(7, "THRALL", SEC_GAMEMASTER, { rbac::RBAC_PERM_COMMAND_SERVER_INFO });
 
     CHECK(handler.HasPermission(rbac::RBAC_PERM_COMMAND_SERVER_INFO));
     CHECK_FALSE(handler.HasPermission(rbac::RBAC_PERM_COMMAND_ACCOUNT));
@@ -2194,9 +2198,41 @@ TEST_CASE("The admin command handler checks the operator's permissions and has n
     CHECK(handler.GetSession() == nullptr);
 }
 
+TEST_CASE("A command run by an operator credits the operator's account, the console keeps its own name", "[admin]")
+{
+    AdminCommandHandler handler(7, "THRALL", SEC_GAMEMASTER, {});
+    CHECK(static_cast<ChatHandler const&>(handler).GetCommandAuthor("Server") == "THRALL");
+
+    CliHandler console(nullptr, nullptr);
+    CHECK(console.GetCommandAuthor("Server") == "Server");
+    CHECK(console.GetCommandAuthor("Console") == "Console");
+}
+
+TEST_CASE("The arguments of a command that takes a password or a token are not logged", "[admin]")
+{
+    CHECK(RedactCommandText("account set password Thrall secret secret") == "account set password ***");
+    CHECK(RedactCommandText("acc S p Thrall secret secret") == "acc S p ***");
+    CHECK(RedactCommandText("account create Thrall secret") == "account create ***");
+    CHECK(RedactCommandText("account set 2fa Thrall JBSWY3DPEHPK3PXP") == "account set 2fa ***");
+    CHECK(RedactCommandText("account 2fa setup 123456") == "account 2fa ***");
+    CHECK(RedactCommandText("account 2fa remove 123456") == "account 2fa ***");
+    CHECK(RedactCommandText("account password old new new") == "account password ***");
+    CHECK(RedactCommandText("account email old@x secret new@x new@x") == "account email ***");
+    CHECK(RedactCommandText("bnetaccount set password a@b secret secret") == "bnetaccount set password ***");
+    CHECK(RedactCommandText("bnet create a@b secret") == "bnet create ***");
+    CHECK(RedactCommandText("bnetaccount password old new new") == "bnetaccount password ***");
+    CHECK(RedactCommandText("account  set   password   Thrall  a b") == "account set password ***");
+
+    CHECK(RedactCommandText("account set password") == "account set password");
+    CHECK(RedactCommandText("account set seclevel Thrall 3") == "account set seclevel Thrall 3");
+    CHECK(RedactCommandText("server motd Welcome") == "server motd Welcome");
+    CHECK(RedactCommandText("account onlinelist") == "account onlinelist");
+    CHECK(RedactCommandText("account") == "account");
+}
+
 TEST_CASE("The admin command handler collects every line it is sent, in order", "[admin]")
 {
-    AdminCommandHandler handler(7, SEC_ADMINISTRATOR, {});
+    AdminCommandHandler handler(7, "THRALL", SEC_ADMINISTRATOR, {});
     ChatHandler& chat = handler;
 
     chat.SendSysMessage("TrinityCore rev. 36dd67c79c");
