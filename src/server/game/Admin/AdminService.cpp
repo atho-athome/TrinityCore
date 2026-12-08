@@ -688,6 +688,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return HandleGetTemplate(request);
         case Operation::GetSpellInfo:
             return HandleGetSpellInfo(request);
+        case Operation::GetLiveObject:
+            return HandleGetLiveObject(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:

@@ -26,6 +26,7 @@ AdminResponse HandleSpawn(AdminRequest const& request);
 AdminResponse HandleDeleteSpawn(AdminRequest const& request);
 AdminResponse HandleMoveSpawn(AdminRequest const& request);
 AdminResponse HandleListSpawnsNear(AdminRequest const& request);
+AdminResponse HandleGetLiveObject(AdminRequest const& request);
 }
 
 #endif

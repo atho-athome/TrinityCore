@@ -72,7 +72,8 @@ constexpr OperationField OperationFields[] =
     { "listReloadTables", "list_reload_tables", Operation::ListReloadTables },
     { "reloadTable", "reload_table", Operation::ReloadTable },
     { "getTemplate", "get_template", Operation::GetTemplate },
-    { "getSpellInfo", "get_spell_info", Operation::GetSpellInfo }
+    { "getSpellInfo", "get_spell_info", Operation::GetSpellInfo },
+    { "getLiveObject", "get_live_object", Operation::GetLiveObject }
 };
 
 struct ReloadableTable
@@ -281,6 +282,30 @@ std::string_view SpawnKindNameOf(SpawnKind kind)
         if (entry.Kind == kind)
             return entry.Name;
     return SpawnKindNames[0].Name;
+}
+
+struct LiveStateName
+{
+    std::string_view Name;
+    LiveState State;
+};
+
+constexpr LiveStateName LiveStateNames[] =
+{
+    { "LIVE_STATE_UNSPECIFIED", LiveState::Unspecified },
+    { "LIVE_STATE_GRID_NOT_LOADED", LiveState::GridNotLoaded },
+    { "LIVE_STATE_ALIVE", LiveState::Alive },
+    { "LIVE_STATE_DEAD", LiveState::Dead },
+    { "LIVE_STATE_RESPAWNING", LiveState::Respawning },
+    { "LIVE_STATE_NOT_SPAWNED", LiveState::NotSpawned }
+};
+
+std::string_view LiveStateNameOf(LiveState state)
+{
+    for (LiveStateName const& entry : LiveStateNames)
+        if (entry.State == state)
+            return entry.Name;
+    return LiveStateNames[0].Name;
 }
 
 Optional<SpawnKind> ReadSpawnKind(rapidjson::Value const* value)
@@ -694,6 +719,8 @@ void WriteSpawnInfo(JsonWriter& writer, SpawnInfo const& spawn)
     writer.Key("inWorld"); writer.Bool(spawn.InWorld);
     writer.Key("distance"); writer.Double(spawn.Distance);
     writer.Key("despawnAtUnix"); WriteInt64(writer, spawn.DespawnAtUnix);
+    writer.Key("liveState"); WriteString(writer, LiveStateNameOf(spawn.State));
+    writer.Key("respawnAtUnix"); WriteInt64(writer, spawn.RespawnAtUnix);
     writer.EndObject();
 }
 
@@ -711,6 +738,31 @@ void WriteBody(JsonWriter& writer, DeleteSpawnResponse const& deleted)
     writer.StartObject();
     writer.Key("spawn"); WriteSpawnInfo(writer, deleted.Spawn);
     writer.Key("objectsRemoved"); writer.Uint(deleted.ObjectsRemoved);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetLiveObjectResponse const& live)
+{
+    writer.Key("getLiveObject");
+    writer.StartObject();
+    writer.Key("spawn"); WriteSpawnInfo(writer, live.Spawn);
+    writer.Key("health"); WriteUInt64(writer, live.Health);
+    writer.Key("maxHealth"); WriteUInt64(writer, live.MaxHealth);
+    writer.Key("phaseIds");
+    writer.StartArray();
+    for (uint32 phaseId : live.PhaseIds)
+        writer.Uint(phaseId);
+    writer.EndArray();
+    writer.Key("aiName"); WriteString(writer, live.AiName);
+    writer.Key("scriptName"); WriteString(writer, live.ScriptName);
+    writer.Key("respawnDelaySeconds"); writer.Uint(live.RespawnDelaySeconds);
+    writer.Key("gameObjectState"); writer.Uint(live.GameObjectState);
+    writer.Key("lootState"); writer.Uint(live.LootState);
+    writer.Key("loadedPositionX"); writer.Double(live.LoadedPositionX);
+    writer.Key("loadedPositionY"); writer.Double(live.LoadedPositionY);
+    writer.Key("loadedPositionZ"); writer.Double(live.LoadedPositionZ);
+    writer.Key("loadedOrientation"); writer.Double(live.LoadedOrientation);
+    writer.Key("loadedPhaseId"); writer.Uint(live.LoadedPhaseId);
     writer.EndObject();
 }
 
@@ -1580,6 +1632,11 @@ Optional<std::string> ReadMoveSpawn(rapidjson::Value const& body, MoveSpawnReque
     return ReadOptionalReason(body, "moveSpawn", request.Reason);
 }
 
+Optional<std::string> ReadGetLiveObject(rapidjson::Value const& body, GetLiveObjectRequest& request)
+{
+    return ReadSpawnRef(body, "getLiveObject", request.Spawn);
+}
+
 Optional<std::string> ReadListSpawnsNear(rapidjson::Value const& body, ListSpawnsNearRequest& request)
 {
     ListSpawnsNearRequest list;
@@ -1747,6 +1804,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadGetTemplate(body, request.GetTemplate);
         case Operation::GetSpellInfo:
             return ReadGetSpellInfo(body, request.GetSpellInfo);
+        case Operation::GetLiveObject:
+            return ReadGetLiveObject(body, request.GetLiveObject);
         default:
             return {};
     }
@@ -2069,16 +2128,48 @@ uint32 RequiredPermission(Operation op)
             return rbac::RBAC_PERM_ADMIN_CONTENT_RUN;
         case Operation::GetTemplate:
         case Operation::GetSpellInfo:
+        case Operation::GetLiveObject:
             return rbac::RBAC_PERM_ADMIN_CONTENT_VIEW;
     }
 
     return 0;
 }
 
+namespace
+{
+uint32 AlternativePermission(Operation op)
+{
+    return op == Operation::ListSpawnsNear ? uint32(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW) : 0;
+}
+}
+
+LiveState DeriveLiveState(LiveObjectCondition object, bool gridLoaded, int64 respawnAtUnix)
+{
+    switch (object)
+    {
+        case LiveObjectCondition::Alive:
+            return LiveState::Alive;
+        case LiveObjectCondition::Corpse:
+            return LiveState::Dead;
+        case LiveObjectCondition::Despawned:
+            return respawnAtUnix ? LiveState::Respawning : LiveState::NotSpawned;
+        case LiveObjectCondition::Absent:
+            break;
+    }
+
+    if (!gridLoaded)
+        return LiveState::GridNotLoaded;
+
+    return respawnAtUnix ? LiveState::Respawning : LiveState::NotSpawned;
+}
+
 Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grantedPermissions)
 {
     uint32 required = RequiredPermission(op);
     if (required && grantedPermissions.contains(required))
+        return {};
+
+    if (uint32 alternative = AlternativePermission(op); alternative && grantedPermissions.contains(alternative))
         return {};
 
     return PermissionDenied(required);

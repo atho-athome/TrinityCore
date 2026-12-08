@@ -54,7 +54,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 14 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 15 };
 
 struct HandshakeResponse
 {
@@ -94,7 +94,8 @@ enum class Operation : uint8
     ListReloadTables,
     ReloadTable,
     GetTemplate,
-    GetSpellInfo
+    GetSpellInfo,
+    GetLiveObject
 };
 
 enum class BanTarget : uint32
@@ -285,6 +286,11 @@ struct SpawnRef
     bool IsPersistent() const { return SpawnId != 0; }
 };
 
+struct GetLiveObjectRequest
+{
+    SpawnRef Spawn;
+};
+
 struct DeleteSpawnRequest
 {
     SpawnRef Spawn;
@@ -374,6 +380,7 @@ struct AdminRequest
     ReloadTableRequest ReloadTable;
     GetTemplateRequest GetTemplate;
     GetSpellInfoRequest GetSpellInfo;
+    GetLiveObjectRequest GetLiveObject;
 };
 
 struct StackableGrant
@@ -590,6 +597,24 @@ struct AnnounceResponse
     int64 ExpiresAtUnix = 0;
 };
 
+enum class LiveState : uint8
+{
+    Unspecified = 0,
+    GridNotLoaded = 1,
+    Alive = 2,
+    Dead = 3,
+    Respawning = 4,
+    NotSpawned = 5
+};
+
+enum class LiveObjectCondition : uint8
+{
+    Absent,
+    Alive,
+    Corpse,
+    Despawned
+};
+
 struct SpawnInfo
 {
     SpawnKind Kind = SpawnKind::Unspecified;
@@ -609,6 +634,8 @@ struct SpawnInfo
     bool InWorld = false;
     float Distance = 0.0f;
     int64 DespawnAtUnix = 0;
+    LiveState State = LiveState::Unspecified;
+    int64 RespawnAtUnix = 0;
 };
 
 struct SpawnResult
@@ -621,6 +648,24 @@ struct DeleteSpawnResponse
 {
     SpawnInfo Spawn;
     uint32 ObjectsRemoved = 0;
+};
+
+struct GetLiveObjectResponse
+{
+    SpawnInfo Spawn;
+    uint64 Health = 0;
+    uint64 MaxHealth = 0;
+    std::vector<uint32> PhaseIds;
+    std::string AiName;
+    std::string ScriptName;
+    uint32 RespawnDelaySeconds = 0;
+    uint32 GameObjectState = 0;
+    uint32 LootState = 0;
+    float LoadedPositionX = 0.0f;
+    float LoadedPositionY = 0.0f;
+    float LoadedPositionZ = 0.0f;
+    float LoadedOrientation = 0.0f;
+    uint32 LoadedPhaseId = 0;
 };
 
 struct ListSpawnsNearResponse
@@ -712,7 +757,7 @@ struct AdminResponse
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
-        GetTemplateResponse, GetSpellInfoResponse> Result;
+        GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -788,6 +833,8 @@ TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<
     std::string_view text);
 
 TC_GAME_API std::string_view OperationName(Operation op);
+TC_GAME_API LiveState DeriveLiveState(LiveObjectCondition object, bool gridLoaded, int64 respawnAtUnix);
+
 TC_GAME_API uint32 RequiredPermission(Operation op);
 TC_GAME_API Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grantedPermissions);
 TC_GAME_API Optional<Rejection> CheckPermission(AdminRequest const& request, std::set<uint32> const& grantedPermissions);
