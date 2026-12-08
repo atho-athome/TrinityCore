@@ -33,6 +33,7 @@ public:
     char const* GetTrinityString(uint32 entry) const override;
     void SendSysMessage(std::string_view str, bool escapeCharacters) override;
     using ChatHandler::SendSysMessage;
+    void SendGlobalGMSysMessage(char const* str) override;
     bool HasPermission(uint32 permission) const override;
     bool HasConsoleSecurity() const override { return false; }
     AccountTypes GetSecurity() const override { return _security; }

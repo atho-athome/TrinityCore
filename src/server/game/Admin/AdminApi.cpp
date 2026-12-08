@@ -68,7 +68,65 @@ constexpr OperationField OperationFields[] =
     { "moveSpawn", "move_spawn", Operation::MoveSpawn },
     { "listSpawnsNear", "list_spawns_near", Operation::ListSpawnsNear },
     { "listCommands", "list_commands", Operation::ListCommands },
-    { "runCommand", "run_command", Operation::RunCommand }
+    { "runCommand", "run_command", Operation::RunCommand },
+    { "listReloadTables", "list_reload_tables", Operation::ListReloadTables },
+    { "reloadTable", "reload_table", Operation::ReloadTable }
+};
+
+struct ReloadableTable
+{
+    std::string_view Name;
+    uint32 Permission;
+    bool NeedsEntries;
+};
+
+constexpr ReloadableTable ReloadableTables[] =
+{
+    { "areatrigger_involvedrelation",  rbac::RBAC_PERM_COMMAND_RELOAD_AREATRIGGER_INVOLVEDRELATION, false },
+    { "conditions",                    rbac::RBAC_PERM_COMMAND_RELOAD_CONDITIONS, false },
+    { "creature_loot_template",        rbac::RBAC_PERM_COMMAND_RELOAD_CREATURE_LOOT_TEMPLATE, false },
+    { "creature_onkill_reputation",    rbac::RBAC_PERM_COMMAND_RELOAD_CREATURE_ONKILL_REPUTATION, false },
+    { "creature_questender",           rbac::RBAC_PERM_COMMAND_RELOAD_CREATURE_QUESTENDER, false },
+    { "creature_queststarter",         rbac::RBAC_PERM_COMMAND_RELOAD_CREATURE_QUESTSTARTER, false },
+    { "creature_template",             rbac::RBAC_PERM_COMMAND_RELOAD_CREATURE_TEMPLATE, true },
+    { "creature_template_locale",      rbac::RBAC_PERM_COMMAND_RELOAD_CRETURE_TEMPLATE_LOCALE, false },
+    { "creature_text",                 rbac::RBAC_PERM_COMMAND_RELOAD_CREATURE_TEXT, false },
+    { "creature_text_locale",          rbac::RBAC_PERM_COMMAND_RELOAD_CRETURE_TEXT_LOCALE, false },
+    { "disenchant_loot_template",      rbac::RBAC_PERM_COMMAND_RELOAD_DISENCHANT_LOOT_TEMPLATE, false },
+    { "fishing_loot_template",         rbac::RBAC_PERM_COMMAND_RELOAD_FISHING_LOOT_TEMPLATE, false },
+    { "gameobject_loot_template",      rbac::RBAC_PERM_COMMAND_RELOAD_GAMEOBJECT_QUEST_LOOT_TEMPLATE, false },
+    { "gameobject_questender",         rbac::RBAC_PERM_COMMAND_RELOAD_GAMEOBJECT_QUESTENDER, false },
+    { "gameobject_queststarter",       rbac::RBAC_PERM_COMMAND_RELOAD_GAMEOBJECT_QUESTSTARTER, false },
+    { "gameobject_template_locale",    rbac::RBAC_PERM_COMMAND_RELOAD_GAMEOBJECT_TEMPLATE_LOCALE, false },
+    { "gossip_menu",                   rbac::RBAC_PERM_COMMAND_RELOAD_GOSSIP_MENU, false },
+    { "gossip_menu_option",            rbac::RBAC_PERM_COMMAND_RELOAD_GOSSIP_MENU_OPTION, false },
+    { "gossip_menu_option_locale",     rbac::RBAC_PERM_COMMAND_RELOAD_GOSSIP_MENU_OPTION_LOCALE, false },
+    { "item_loot_template",            rbac::RBAC_PERM_COMMAND_RELOAD_ITEM_LOOT_TEMPLATE, false },
+    { "mail_loot_template",            rbac::RBAC_PERM_COMMAND_RELOAD_MAIL_LOOT_TEMPLATE, false },
+    { "milling_loot_template",         rbac::RBAC_PERM_COMMAND_RELOAD_MILLING_LOOT_TEMPLATE, false },
+    { "npc_spellclick_spells",         rbac::RBAC_PERM_COMMAND_RELOAD_NPC_SPELLCLICK_SPELLS, false },
+    { "npc_vendor",                    rbac::RBAC_PERM_COMMAND_RELOAD_NPC_VENDOR, false },
+    { "pickpocketing_loot_template",   rbac::RBAC_PERM_COMMAND_RELOAD_PICKPOCKETING_LOOT_TEMPLATE, false },
+    { "prospecting_loot_template",     rbac::RBAC_PERM_COMMAND_RELOAD_PROSPECTING_LOOT_TEMPLATE, false },
+    { "quest_greeting",                rbac::RBAC_PERM_COMMAND_RELOAD_QUEST_GREETING, false },
+    { "quest_locale",                  rbac::RBAC_PERM_COMMAND_RELOAD_QUEST_TEMPLATE_LOCALE, false },
+    { "quest_poi",                     rbac::RBAC_PERM_COMMAND_RELOAD_QUEST_POI, false },
+    { "quest_template",                rbac::RBAC_PERM_COMMAND_RELOAD_QUEST_TEMPLATE, false },
+    { "reference_loot_template",       rbac::RBAC_PERM_COMMAND_RELOAD_REFERENCE_LOOT_TEMPLATE, false },
+    { "skinning_loot_template",        rbac::RBAC_PERM_COMMAND_RELOAD_SKINNING_LOOT_TEMPLATE, false },
+    { "smart_scripts",                 rbac::RBAC_PERM_COMMAND_RELOAD_SMART_SCRIPTS, false },
+    { "spell_area",                    rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_AREA, false },
+    { "spell_group",                   rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_GROUP, false },
+    { "spell_group_stack_rules",       rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_GROUP_STACK_RULES, false },
+    { "spell_learn_spell",             rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_LEARN_SPELL, false },
+    { "spell_linked_spell",            rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_LINKED_SPELL, false },
+    { "spell_loot_template",           rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_LOOT_TEMPLATE, false },
+    { "spell_pet_auras",               rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_PET_AURAS, false },
+    { "spell_proc",                    rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_PROC, false },
+    { "spell_required",                rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_REQUIRED, false },
+    { "spell_target_position",         rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_TARGET_POSITION, false },
+    { "spell_threats",                 rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_THREATS, false },
+    { "trainer",                       rbac::RBAC_PERM_COMMAND_RELOAD_TRAINER, false }
 };
 
 struct BanTargetName
@@ -635,6 +693,38 @@ void WriteBody(JsonWriter& writer, RunCommandResponse const& run)
     writer.Key("output");
     writer.StartArray();
     for (std::string const& line : run.Output)
+        WriteString(writer, line);
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, ListReloadTablesResponse const& list)
+{
+    writer.Key("listReloadTables");
+    writer.StartObject();
+    writer.Key("tables");
+    writer.StartArray();
+    for (ReloadTableInfo const& table : list.Tables)
+    {
+        writer.StartObject();
+        writer.Key("name"); WriteString(writer, table.Name);
+        writer.Key("permission"); writer.Uint(table.Permission);
+        writer.Key("needsEntries"); writer.Bool(table.NeedsEntries);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, ReloadTableResponse const& reload)
+{
+    writer.Key("reloadTable");
+    writer.StartObject();
+    writer.Key("table"); WriteString(writer, reload.Table);
+    writer.Key("success"); writer.Bool(reload.Success);
+    writer.Key("output");
+    writer.StartArray();
+    for (std::string const& line : reload.Output)
         WriteString(writer, line);
     writer.EndArray();
     writer.EndObject();
@@ -1427,6 +1517,35 @@ Optional<std::string> ReadRunCommand(rapidjson::Value const& body, RunCommandReq
     return {};
 }
 
+Optional<std::string> ReadReloadTable(rapidjson::Value const& body, ReloadTableRequest& request)
+{
+    if (rapidjson::Value const* table = FindField(body, "table", "table"))
+    {
+        if (!table->IsString())
+            return std::string("reloadTable.table must be a string");
+
+        request.Table.assign(TrimWhitespace({ table->GetString(), table->GetStringLength() }));
+    }
+
+    if (rapidjson::Value const* entries = FindField(body, "entries", "entries"))
+    {
+        std::string const invalid = "reloadTable.entries must list unsigned 32-bit entries";
+        if (!entries->IsArray())
+            return invalid;
+
+        for (rapidjson::Value const& value : entries->GetArray())
+        {
+            Optional<uint32> entry = ReadUInt32(&value);
+            if (!entry)
+                return invalid;
+
+            request.Entries.push_back(*entry);
+        }
+    }
+
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -1475,6 +1594,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadListSpawnsNear(body, request.ListSpawnsNear);
         case Operation::RunCommand:
             return ReadRunCommand(body, request.RunCommand);
+        case Operation::ReloadTable:
+            return ReadReloadTable(body, request.ReloadTable);
         default:
             return {};
     }
@@ -1650,6 +1771,48 @@ std::string RedactCommandText(std::string_view text)
     return std::string(text);
 }
 
+ListReloadTablesResponse ListReloadTables(std::set<uint32> const& grantedPermissions)
+{
+    ListReloadTablesResponse list;
+    for (ReloadableTable const& table : ReloadableTables)
+        if (grantedPermissions.contains(table.Permission))
+            list.Tables.push_back({ .Name = std::string(table.Name), .Permission = table.Permission, .NeedsEntries = table.NeedsEntries });
+
+    return list;
+}
+
+std::string JoinReloadEntries(std::vector<uint32> const& entries)
+{
+    std::string joined;
+    for (uint32 entry : entries)
+        joined.append(joined.empty() ? "" : " ").append(std::to_string(entry));
+    return joined;
+}
+
+std::variant<ResolvedCommand, Rejection> ResolveReloadTable(ReloadTableRequest const& request, std::set<uint32> const& grantedPermissions)
+{
+    auto table = std::ranges::find(ReloadableTables, std::string_view(request.Table), &ReloadableTable::Name);
+    if (table == std::ranges::end(ReloadableTables))
+        return Rejection{ .Code = RejectionCode::InvalidRequest, .Message = "the table \"" + request.Table + "\" cannot be reloaded through the Admin-API",
+            .Detail = RejectionDetail::TableNotReloadable };
+
+    if (table->NeedsEntries)
+    {
+        if (request.Entries.empty() || request.Entries.size() > MaxReloadEntries || std::ranges::find(request.Entries, 0u) != request.Entries.end())
+            return Rejection{ .Code = RejectionCode::InvalidRequest, .Message = "reloadTable.entries must list 1 to " + std::to_string(MaxReloadEntries)
+                + " " + request.Table + " entries, each greater than 0" };
+    }
+    else if (!request.Entries.empty())
+        return Rejection{ .Code = RejectionCode::InvalidRequest, .Message = "reloadTable.entries must be empty for " + request.Table };
+
+    std::string command = "reload " + request.Table;
+    if (!grantedPermissions.contains(table->Permission))
+        return Rejection{ .Code = RejectionCode::PermissionDenied, .Message = "the command \"" + command + "\" needs permission "
+            + std::to_string(table->Permission), .RequiredPermission = table->Permission, .Detail = RejectionDetail::CommandNotPermitted };
+
+    return ResolvedCommand{ .Name = std::move(command), .Arguments = JoinReloadEntries(request.Entries) };
+}
+
 ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions)
 {
     ListCommandsResponse list;
@@ -1750,6 +1913,9 @@ uint32 RequiredPermission(Operation op)
         case Operation::ListCommands:
         case Operation::RunCommand:
             return rbac::RBAC_PERM_ADMIN_COMMAND_RAW;
+        case Operation::ListReloadTables:
+        case Operation::ReloadTable:
+            return rbac::RBAC_PERM_ADMIN_CONTENT_RUN;
     }
 
     return 0;

@@ -25,6 +25,7 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 #include <fstream>
+#include <numeric>
 #include <regex>
 #include <sstream>
 
@@ -1283,11 +1284,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.11, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.12, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":11},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":12},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1498,6 +1499,13 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = RunCommandResponse{} }).c_str());
     CHECK(JsonKeys(document["runCommand"]) == ProtoJsonNames(ProtoBlock(proto, "message", "RunCommandResponse")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = ListReloadTablesResponse{ .Tables = { ReloadTableInfo{} } } }).c_str());
+    CHECK(JsonKeys(document["listReloadTables"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ListReloadTablesResponse")));
+    CHECK(JsonKeys(document["listReloadTables"]["tables"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "ReloadTableInfo")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = ReloadTableResponse{} }).c_str());
+    CHECK(JsonKeys(document["reloadTable"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ReloadTableResponse")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1544,7 +1552,7 @@ TEST_CASE("Rejection details are written with the enum names of admin_api.proto"
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
 
-    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::CommandNeedsCharacter); ++detail)
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::TableNotReloadable); ++detail)
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());
@@ -1652,6 +1660,8 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
         == std::vector<std::string>{ "mapId", "instanceId", "positionX", "positionY", "positionZ", "radius", "limit", "kind", "entry" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ListCommandsRequest")).empty());
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "RunCommandRequest")) == std::vector<std::string>{ "text" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ListReloadTablesRequest")).empty());
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ReloadTableRequest")) == std::vector<std::string>{ "table", "entries" });
 }
 
 TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
@@ -2264,4 +2274,279 @@ TEST_CASE("The console command rejections name their detail with the enum names 
         .ends_with(R"("detail":"REJECTION_DETAIL_COMMAND_NOT_PERMITTED"}})"));
     CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::CommandNeedsCharacter, ""))
         .ends_with(R"("detail":"REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER"}})"));
+}
+
+TEST_CASE("Listing and reloading tables need the content run permission", "[admin]")
+{
+    std::set<uint32> console = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_COMMAND_RAW, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+    std::set<uint32> developer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_RUN };
+
+    for (Operation op : { Operation::ListReloadTables, Operation::ReloadTable })
+    {
+        CHECK(RequiredPermission(op) == 1118);
+        CHECK_FALSE(CheckPermission(op, developer).has_value());
+        Optional<Rejection> denied = CheckPermission(op, console);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == 1118);
+    }
+
+    CHECK(OperationName(Operation::ListReloadTables) == "listReloadTables");
+    CHECK(OperationName(Operation::ReloadTable) == "reloadTable");
+}
+
+namespace
+{
+std::vector<std::string> TableNames(ListReloadTablesResponse const& list)
+{
+    std::vector<std::string> names;
+    for (ReloadTableInfo const& table : list.Tables)
+        names.push_back(table.Name);
+    return names;
+}
+}
+
+TEST_CASE("The reloadable tables are listed when the operator holds their reload permission, sorted by name", "[admin]")
+{
+    ListReloadTablesResponse list = ListReloadTables({ rbac::RBAC_PERM_ADMIN_CONTENT_RUN, 679, 639, 643, 9999 });
+
+    REQUIRE(list.Tables.size() == 2);
+    CHECK(list.Tables[0].Name == "creature_template");
+    CHECK(list.Tables[0].Permission == 639);
+    CHECK(list.Tables[0].NeedsEntries);
+    CHECK(list.Tables[1].Name == "quest_template");
+    CHECK(list.Tables[1].Permission == 679);
+    CHECK_FALSE(list.Tables[1].NeedsEntries);
+
+    CHECK(ListReloadTables({}).Tables.empty());
+    CHECK(ListReloadTables({ rbac::RBAC_PERM_ADMIN_CONTENT_RUN, rbac::RBAC_PERM_COMMAND_RELOAD_ALL, rbac::RBAC_PERM_COMMAND_RELOAD_CONFIG,
+        rbac::RBAC_PERM_COMMAND_RELOAD_RBAC }).Tables.empty());
+}
+
+TEST_CASE("The whitelist holds the tables the content pages read, only creature_template needs entries", "[admin]")
+{
+    std::set<uint32> everything;
+    for (uint32 permission = 0; permission < 2000; ++permission)
+        everything.insert(permission);
+
+    ListReloadTablesResponse list = ListReloadTables(everything);
+    CHECK(TableNames(list) == std::vector<std::string>{ "areatrigger_involvedrelation", "conditions", "creature_loot_template",
+        "creature_onkill_reputation", "creature_questender", "creature_queststarter", "creature_template", "creature_template_locale",
+        "creature_text", "creature_text_locale", "disenchant_loot_template", "fishing_loot_template", "gameobject_loot_template",
+        "gameobject_questender", "gameobject_queststarter", "gameobject_template_locale", "gossip_menu", "gossip_menu_option",
+        "gossip_menu_option_locale", "item_loot_template", "mail_loot_template", "milling_loot_template", "npc_spellclick_spells", "npc_vendor",
+        "pickpocketing_loot_template", "prospecting_loot_template", "quest_greeting", "quest_locale", "quest_poi", "quest_template",
+        "reference_loot_template", "skinning_loot_template", "smart_scripts", "spell_area", "spell_group", "spell_group_stack_rules",
+        "spell_learn_spell", "spell_linked_spell", "spell_loot_template", "spell_pet_auras", "spell_proc", "spell_required",
+        "spell_target_position", "spell_threats", "trainer" });
+
+    for (ReloadTableInfo const& table : list.Tables)
+        CHECK(table.NeedsEntries == (table.Name == "creature_template"));
+}
+
+namespace
+{
+std::string ReadSource(std::string const& path)
+{
+    std::ifstream file(TC_SOURCE_DIR "/" + path);
+    REQUIRE(file.is_open());
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+}
+
+TEST_CASE("Every whitelisted table is a .reload command of cs_reload.cpp with the same permission", "[admin]")
+{
+    std::string const reload = ReadSource("src/server/scripts/Commands/cs_reload.cpp");
+    std::string const rbacHeader = ReadSource("src/server/game/Accounts/RBAC.h");
+
+    std::set<uint32> everything;
+    for (uint32 permission = 0; permission < 2000; ++permission)
+        everything.insert(permission);
+
+    for (ReloadTableInfo const& table : ListReloadTables(everything).Tables)
+    {
+        CAPTURE(table.Name);
+        std::smatch command;
+        REQUIRE(std::regex_search(reload, command, std::regex("\\{ \"" + table.Name + "\",\\s+rbac::(\\w+),\\s+true,\\s+&(\\w+),")));
+        std::smatch permission;
+        REQUIRE(std::regex_search(rbacHeader, permission, std::regex("\\b" + command[1].str() + "\\s+=\\s+(\\d+)")));
+        CHECK(table.Permission == std::stoul(permission[1].str()));
+
+        std::smatch handler;
+        REQUIRE(std::regex_search(reload, handler, std::regex("static bool " + command[2].str() + "\\(ChatHandler\\* handler, char const\\* (/\\*)?args")));
+        CHECK(handler[1].matched != table.NeedsEntries);
+    }
+}
+
+TEST_CASE("A ListReloadTables request has no fields and a ReloadTable request names the table, trimmed, and its entries", "[admin]")
+{
+    auto list = ParseAdminRequest(OperationJson("listReloadTables", "{}"));
+    REQUIRE(std::holds_alternative<AdminRequest>(list));
+    CHECK(std::get<AdminRequest>(list).Op == Operation::ListReloadTables);
+
+    auto quest = ParseAdminRequest(OperationJson("reloadTable", R"({"table":" quest_template\t"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(quest));
+    CHECK(std::get<AdminRequest>(quest).Op == Operation::ReloadTable);
+    CHECK(std::get<AdminRequest>(quest).ReloadTable.Table == "quest_template");
+    CHECK(std::get<AdminRequest>(quest).ReloadTable.Entries.empty());
+
+    auto creature = ParseAdminRequest(OperationJson("reload_table", R"({"table":"creature_template","entries":[3100,"6",3100]})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(creature));
+    CHECK(std::get<AdminRequest>(creature).ReloadTable.Table == "creature_template");
+    CHECK(std::get<AdminRequest>(creature).ReloadTable.Entries == std::vector<uint32>{ 3100, 6, 3100 });
+
+    auto empty = ParseAdminRequest(OperationJson("reloadTable", "{}"));
+    REQUIRE(std::holds_alternative<AdminRequest>(empty));
+    CHECK(std::get<AdminRequest>(empty).ReloadTable.Table.empty());
+    CHECK(std::get<AdminRequest>(empty).ReloadTable.Entries.empty());
+}
+
+TEST_CASE("A ReloadTable request whose table is no string or whose entries are no unsigned 32-bit numbers is invalid", "[admin]")
+{
+    for (std::string body : { R"({"table":7})", R"({"table":["quest_template"]})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("reloadTable", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == "reloadTable.table must be a string");
+    }
+
+    for (std::string body : { R"({"table":"creature_template","entries":3100})", R"({"table":"creature_template","entries":[-1]})",
+        R"({"table":"creature_template","entries":[1.5]})", R"({"table":"creature_template","entries":[4294967296]})",
+        R"({"table":"creature_template","entries":["x"]})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("reloadTable", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == "reloadTable.entries must list unsigned 32-bit entries");
+    }
+}
+
+namespace
+{
+std::set<uint32> const ReloadGranted = { rbac::RBAC_PERM_ADMIN_CONTENT_RUN, rbac::RBAC_PERM_COMMAND_RELOAD_QUEST_TEMPLATE,
+    rbac::RBAC_PERM_COMMAND_RELOAD_CREATURE_TEMPLATE, rbac::RBAC_PERM_COMMAND_RELOAD_ALL, rbac::RBAC_PERM_COMMAND_RELOAD_CONFIG,
+    rbac::RBAC_PERM_COMMAND_RELOAD_RBAC, rbac::RBAC_PERM_COMMAND_RELOAD_AUCTIONS, rbac::RBAC_PERM_COMMAND_RELOAD_SUPPORT_SYSTEM,
+    rbac::RBAC_PERM_COMMAND_RELOAD_TRINITY_STRING, rbac::RBAC_PERM_COMMAND_RELOAD_SPELL_SCRIPT_NAMES };
+
+ResolvedCommand ReloadResolved(std::set<uint32> const& granted, std::string table, std::vector<uint32> entries = {})
+{
+    auto resolved = ResolveReloadTable({ .Table = std::move(table), .Entries = std::move(entries) }, granted);
+    REQUIRE(std::holds_alternative<ResolvedCommand>(resolved));
+    return std::get<ResolvedCommand>(resolved);
+}
+
+Rejection ReloadRejected(std::set<uint32> const& granted, std::string table, std::vector<uint32> entries = {})
+{
+    auto resolved = ResolveReloadTable({ .Table = std::move(table), .Entries = std::move(entries) }, granted);
+    REQUIRE(std::holds_alternative<Rejection>(resolved));
+    return std::get<Rejection>(resolved);
+}
+}
+
+TEST_CASE("A whitelisted table reloads through its .reload command, creature_template with its entries", "[admin]")
+{
+    ResolvedCommand quest = ReloadResolved(ReloadGranted, "quest_template");
+    CHECK(quest.Name == "reload quest_template");
+    CHECK(quest.Arguments.empty());
+
+    ResolvedCommand creature = ReloadResolved(ReloadGranted, "creature_template", { 3100, 6, 3100 });
+    CHECK(creature.Name == "reload creature_template");
+    CHECK(creature.Arguments == "3100 6 3100");
+}
+
+TEST_CASE("A table that is not on the whitelist cannot be reloaded, even when it is a .reload command the operator may run", "[admin]")
+{
+    for (std::string table : { "all", "config", "rbac", "auctions", "support", "trinity_string", "spell_script_names", "frobnicate", "",
+        "Quest_Template", "quest", "quest_template ", "reload quest_template", "all quest" })
+    {
+        CAPTURE(table);
+        Rejection rejection = ReloadRejected(ReloadGranted, table);
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Detail == RejectionDetail::TableNotReloadable);
+        CHECK(rejection.RequiredPermission == 0);
+        CHECK(rejection.Message == "the table \"" + table + "\" cannot be reloaded through the Admin-API");
+    }
+
+    CHECK(ReloadRejected({}, "config").Detail == RejectionDetail::TableNotReloadable);
+    CHECK(ReloadRejected(ReloadGranted, "all", { 1 }).Detail == RejectionDetail::TableNotReloadable);
+}
+
+TEST_CASE("creature_template needs 1 to 50 entries greater than 0, every other table no entries", "[admin]")
+{
+    std::vector<uint32> fifty(50);
+    std::iota(fifty.begin(), fifty.end(), 1);
+    CHECK(ReloadResolved(ReloadGranted, "creature_template", fifty).Name == "reload creature_template");
+    CHECK(ReloadResolved(ReloadGranted, "creature_template", { 4294967295 }).Arguments == "4294967295");
+
+    std::vector<uint32> fiftyOne = fifty;
+    fiftyOne.push_back(51);
+    for (std::vector<uint32> entries : { std::vector<uint32>{}, std::vector<uint32>{ 0 }, std::vector<uint32>{ 3100, 0 }, fiftyOne })
+    {
+        Rejection rejection = ReloadRejected(ReloadGranted, "creature_template", entries);
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Detail == RejectionDetail::Unspecified);
+        CHECK(rejection.Message == "reloadTable.entries must list 1 to 50 creature_template entries, each greater than 0");
+    }
+
+    for (std::vector<uint32> entries : { std::vector<uint32>{ 1 }, std::vector<uint32>{ 0 } })
+    {
+        Rejection rejection = ReloadRejected(ReloadGranted, "quest_template", entries);
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Detail == RejectionDetail::Unspecified);
+        CHECK(rejection.Message == "reloadTable.entries must be empty for quest_template");
+    }
+}
+
+TEST_CASE("An operator without the .reload permission of a whitelisted table cannot reload it", "[admin]")
+{
+    std::set<uint32> contentRunOnly = { rbac::RBAC_PERM_ADMIN_CONTENT_RUN, rbac::RBAC_PERM_COMMAND_RELOAD_ALL };
+
+    Rejection quest = ReloadRejected(contentRunOnly, "quest_template");
+    CHECK(quest.Code == RejectionCode::PermissionDenied);
+    CHECK(quest.Detail == RejectionDetail::CommandNotPermitted);
+    CHECK(quest.RequiredPermission == 679);
+    CHECK(quest.Message == R"(the command "reload quest_template" needs permission 679)");
+
+    Rejection loot = ReloadRejected(ReloadGranted, "creature_loot_template");
+    CHECK(loot.Code == RejectionCode::PermissionDenied);
+    CHECK(loot.RequiredPermission == 634);
+
+    CHECK(ReloadRejected(contentRunOnly, "creature_template", { 3100 }).RequiredPermission == 639);
+    CHECK(ReloadRejected(contentRunOnly, "creature_template").Detail == RejectionDetail::Unspecified);
+    CHECK(ReloadRejected(contentRunOnly, "quest_template", { 1 }).Detail == RejectionDetail::Unspecified);
+}
+
+TEST_CASE("The table rejection names its detail with the enum name of admin_api.proto", "[admin]")
+{
+    CHECK(ToJson(Reject("r", RejectionCode::InvalidRequest, RejectionDetail::TableNotReloadable, ""))
+        .ends_with(R"("detail":"REJECTION_DETAIL_TABLE_NOT_RELOADABLE"}})"));
+}
+
+TEST_CASE("The table list and a reload result are written with the field names of admin_api.proto", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = ListReloadTablesResponse{ .Tables = {
+        ReloadTableInfo{ .Name = "creature_template", .Permission = 639, .NeedsEntries = true },
+        ReloadTableInfo{ .Name = "quest_template", .Permission = 679 } } } })
+        == R"({"requestId":"r","listReloadTables":{"tables":[{"name":"creature_template","permission":639,"needsEntries":true},)"
+           R"({"name":"quest_template","permission":679,"needsEntries":false}]}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = ListReloadTablesResponse{} }) == R"({"requestId":"r","listReloadTables":{"tables":[]}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = ReloadTableResponse{ .Table = "quest_template", .Success = true,
+        .Output = { "DB table `quest_template` (quest definitions) reloaded." } } })
+        == R"({"requestId":"r","reloadTable":{"table":"quest_template","success":true,"output":["DB table `quest_template` (quest definitions) reloaded."]}})");
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = ReloadTableResponse{ .Table = "creature_template" } })
+        == R"({"requestId":"r","reloadTable":{"table":"creature_template","success":false,"output":[]}})");
+}
+
+TEST_CASE("The admin command handler also collects the lines a command broadcasts to the game masters", "[admin]")
+{
+    AdminCommandHandler handler(7, "DEVELOPER", SEC_ADMINISTRATOR, {});
+    ChatHandler& chat = handler;
+
+    chat.SendGlobalGMSysMessage("DB table `quest_template` (quest definitions) reloaded.");
+    chat.SendSysMessage("Data GameObjects for quests reloaded.");
+    chat.SendGlobalGMSysMessage("Criteria lists for quests reloaded.");
+
+    CHECK(handler.GetOutput() == std::vector<std::string>{ "DB table `quest_template` (quest definitions) reloaded.",
+        "Data GameObjects for quests reloaded.", "Criteria lists for quests reloaded." });
 }

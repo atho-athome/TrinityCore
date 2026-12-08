@@ -51,8 +51,9 @@ constexpr float MaxSpawnSearchRadius = 250.0f;
 constexpr uint32 DefaultSpawnSearchResults = 100;
 constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
+constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 11 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 12 };
 
 struct HandshakeResponse
 {
@@ -88,7 +89,9 @@ enum class Operation : uint8
     MoveSpawn,
     ListSpawnsNear,
     ListCommands,
-    RunCommand
+    RunCommand,
+    ListReloadTables,
+    ReloadTable
 };
 
 enum class BanTarget : uint32
@@ -313,6 +316,12 @@ struct RunCommandRequest
     std::string Text;
 };
 
+struct ReloadTableRequest
+{
+    std::string Table;
+    std::vector<uint32> Entries;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -338,6 +347,7 @@ struct AdminRequest
     MoveSpawnRequest MoveSpawn;
     ListSpawnsNearRequest ListSpawnsNear;
     RunCommandRequest RunCommand;
+    ReloadTableRequest ReloadTable;
 };
 
 struct StackableGrant
@@ -627,13 +637,32 @@ struct ResolvedCommand
     std::string Arguments;
 };
 
+struct ReloadTableInfo
+{
+    std::string Name;
+    uint32 Permission = 0;
+    bool NeedsEntries = false;
+};
+
+struct ListReloadTablesResponse
+{
+    std::vector<ReloadTableInfo> Tables;
+};
+
+struct ReloadTableResponse
+{
+    std::string Table;
+    bool Success = false;
+    std::vector<std::string> Output;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
-        ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse> Result;
+        ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -702,6 +731,9 @@ TC_GAME_API Optional<int64> LauncherAnnouncementExpiresAt(int64 now, uint32 dura
 
 TC_GAME_API std::string RedactCommandText(std::string_view text);
 TC_GAME_API ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions);
+TC_GAME_API ListReloadTablesResponse ListReloadTables(std::set<uint32> const& grantedPermissions);
+TC_GAME_API std::string JoinReloadEntries(std::vector<uint32> const& entries);
+TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveReloadTable(ReloadTableRequest const& request, std::set<uint32> const& grantedPermissions);
 TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions,
     std::string_view text);
 

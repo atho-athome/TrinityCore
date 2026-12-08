@@ -644,6 +644,12 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
         case Operation::RunCommand:
             operation->Response.set_value(RunConsoleCommand(request, operation->SecurityLevel, operatorRbac.GetPermissions()));
             return;
+        case Operation::ListReloadTables:
+            operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = ListReloadTables(operatorRbac.GetPermissions()) });
+            return;
+        case Operation::ReloadTable:
+            operation->Response.set_value(ReloadTable(request, operation->SecurityLevel, operatorRbac.GetPermissions()));
+            return;
         default:
             break;
     }
@@ -691,6 +697,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
         case Operation::Announce:
         case Operation::ListCommands:
         case Operation::RunCommand:
+        case Operation::ListReloadTables:
+        case Operation::ReloadTable:
             break;
     }
 
@@ -745,6 +753,40 @@ AdminResponse AdminService::RunConsoleCommand(AdminRequest const& request, uint8
         *success ? "succeeded" : "failed", handler.GetOutput().size());
     return { .RequestId = request.Context.RequestId,
         .Result = RunCommandResponse{ .Command = command.Name, .Success = *success, .Output = handler.GetOutput() } };
+}
+
+AdminResponse AdminService::ReloadTable(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions)
+{
+    ReloadTableRequest const& reload = request.ReloadTable;
+    std::string loggedEntries = JoinReloadEntries(reload.Entries);
+    if (loggedEntries.empty())
+        loggedEntries = "none";
+    else if (reload.Entries.size() > MaxReloadEntries)
+        loggedEntries = std::to_string(reload.Entries.size()) + " entries";
+    std::variant<ResolvedCommand, Rejection> resolved = ResolveReloadTable(reload, permissions);
+    if (Rejection* rejected = std::get_if<Rejection>(&resolved))
+    {
+        TC_LOG_INFO("server.admin", "Request {}: operator account {} may not reload the table \"{}\" with entries {}: {}", request.Context.RequestId,
+            request.Context.OperatorAccountId, reload.Table, loggedEntries, rejected->Message);
+        return { .RequestId = request.Context.RequestId, .Result = std::move(*rejected) };
+    }
+
+    ResolvedCommand const& command = std::get<ResolvedCommand>(resolved);
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} reloads the table {} with entries {}", request.Context.RequestId,
+        request.Context.OperatorAccountId, reload.Table, loggedEntries);
+
+    std::string operatorName;
+    if (!AccountMgr::GetName(request.Context.OperatorAccountId, operatorName))
+        operatorName = Trinity::StringFormat("Admin-API account {}", request.Context.OperatorAccountId);
+
+    AdminCommandHandler handler(request.Context.OperatorAccountId, std::move(operatorName), AccountTypes(securityLevel), permissions);
+    Optional<bool> success = Trinity::Impl::ChatCommands::ChatCommandNode::ExecuteCommand(handler, command.Name, command.Arguments);
+    if (!success)
+        return Reject(request.Context.RequestId, RejectionCode::Internal, "the command \"" + command.Name + "\" could not be run");
+
+    TC_LOG_INFO("server.admin", "Request {}: the table {} {} reloading with {} lines of output", request.Context.RequestId, reload.Table,
+        *success ? "succeeded" : "failed", handler.GetOutput().size());
+    return { .RequestId = request.Context.RequestId, .Result = ReloadTableResponse{ .Table = reload.Table, .Success = *success, .Output = handler.GetOutput() } };
 }
 
 void AdminService::SetAccountPermission(std::shared_ptr<PendingOperation> operation)

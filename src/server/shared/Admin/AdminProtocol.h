@@ -83,7 +83,8 @@ enum class RejectionDetail : uint8
     SpawnNotManageable           = 27,
     CommandNotFound              = 28,
     CommandNotPermitted          = 29,
-    CommandNeedsCharacter        = 30
+    CommandNeedsCharacter        = 30,
+    TableNotReloadable           = 31
 };
 
 struct Rejection

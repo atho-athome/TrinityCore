@@ -47,6 +47,12 @@ void AdminCommandHandler::SendSysMessage(std::string_view str, bool /*escapeChar
     }
 }
 
+void AdminCommandHandler::SendGlobalGMSysMessage(char const* str)
+{
+    ChatHandler::SendGlobalGMSysMessage(str);
+    SendSysMessage(str, false);
+}
+
 bool AdminCommandHandler::HasPermission(uint32 permission) const
 {
     return _permissions.contains(permission);

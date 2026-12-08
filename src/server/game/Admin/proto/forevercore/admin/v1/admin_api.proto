@@ -52,6 +52,8 @@ message AdminRequest {
     ListSpawnsNearRequest list_spawns_near = 33;
     ListCommandsRequest list_commands = 34;
     RunCommandRequest run_command = 35;
+    ListReloadTablesRequest list_reload_tables = 36;
+    ReloadTableRequest reload_table = 37;
   }
 }
 
@@ -85,6 +87,8 @@ message AdminResponse {
     ListSpawnsNearResponse list_spawns_near = 33;
     ListCommandsResponse list_commands = 34;
     RunCommandResponse run_command = 35;
+    ListReloadTablesResponse list_reload_tables = 36;
+    ReloadTableResponse reload_table = 37;
   }
 }
 
@@ -131,6 +135,7 @@ enum RejectionDetail {
   REJECTION_DETAIL_COMMAND_NOT_FOUND = 28;
   REJECTION_DETAIL_COMMAND_NOT_PERMITTED = 29;
   REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER = 30;
+  REJECTION_DETAIL_TABLE_NOT_RELOADABLE = 31;
 }
 
 message Rejection {
@@ -538,6 +543,30 @@ message RunCommandRequest {
 
 message RunCommandResponse {
   string command = 1;
+  bool success = 2;
+  repeated string output = 3;
+}
+
+message ListReloadTablesRequest {
+}
+
+message ReloadTableInfo {
+  string name = 1;
+  uint32 permission = 2;
+  bool needs_entries = 3;
+}
+
+message ListReloadTablesResponse {
+  repeated ReloadTableInfo tables = 1;
+}
+
+message ReloadTableRequest {
+  string table = 1;
+  repeated uint32 entries = 2;
+}
+
+message ReloadTableResponse {
+  string table = 1;
   bool success = 2;
   repeated string output = 3;
 }
