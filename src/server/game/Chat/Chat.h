@@ -105,7 +105,7 @@ class TC_GAME_API ChatHandler
         bool HasLowerSecurity(Player* target, ObjectGuid guid, bool strong = false);
         bool HasLowerSecurityAccount(WorldSession* target, uint32 account, bool strong = false);
 
-        void SendGlobalGMSysMessage(const char *str);
+        virtual void SendGlobalGMSysMessage(const char *str);
         Player* getSelectedPlayer();
         Creature* getSelectedCreature();
         Unit* getSelectedUnit();

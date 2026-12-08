@@ -83,6 +83,7 @@ std::string_view RejectionDetailName(RejectionDetail detail)
         case RejectionDetail::CommandNotFound: return "REJECTION_DETAIL_COMMAND_NOT_FOUND";
         case RejectionDetail::CommandNotPermitted: return "REJECTION_DETAIL_COMMAND_NOT_PERMITTED";
         case RejectionDetail::CommandNeedsCharacter: return "REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER";
+        case RejectionDetail::TableNotReloadable: return "REJECTION_DETAIL_TABLE_NOT_RELOADABLE";
         default: return "REJECTION_DETAIL_UNSPECIFIED";
     }
 }
