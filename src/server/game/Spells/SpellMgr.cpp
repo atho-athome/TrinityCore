@@ -36,6 +36,7 @@
 #include "SpellAuraDefines.h"
 #include "SpellDataRules.h"
 #include "SpellInfo.h"
+#include "SpellProvenance.h"
 #include "StringConvert.h"
 #include "World.h"
 #include <G3D/g3dmath.h>
@@ -67,6 +68,8 @@ namespace
             >
         >
     > mSpellInfoMap;
+
+    std::unique_ptr<SpellProvenance> mSpellProvenance;
 
     class ServersideSpellName
     {
@@ -2602,6 +2605,52 @@ void SpellMgr::LoadSpellInfoStore()
 
     UnloadSpellInfoStore();
 
+    if (mSpellProvenance)
+    {
+        sDB2Manager.SwapFileRecords();
+        BuildSpellInfoStore(false);
+        RecordSpellProvenance(SpellLayer::Db2, {});
+        mSpellInfoMap.clear();
+        sDB2Manager.SwapFileRecords();
+        sDB2Manager.DiscardFileRecords();
+    }
+
+    BuildSpellInfoStore(true);
+    RecordSpellProvenance(SpellLayer::Hotfix, {});
+
+    TC_LOG_INFO("server.loading", ">> Loaded SpellInfo store in {} ms", GetMSTimeDiffToNow(oldMSTime));
+}
+
+void SpellMgr::EnableSpellProvenance()
+{
+    mSpellProvenance = std::make_unique<SpellProvenance>();
+}
+
+void SpellMgr::RecordSpellProvenance(SpellLayer layer, std::string_view source)
+{
+    if (!mSpellProvenance)
+        return;
+
+    std::vector<SpellInfo const*> spells;
+    spells.reserve(mSpellInfoMap.size());
+    for (SpellInfo const& spellInfo : mSpellInfoMap)
+        spells.push_back(&spellInfo);
+    mSpellProvenance->Record(layer, source, spells);
+}
+
+void SpellMgr::FinishSpellProvenance()
+{
+    if (mSpellProvenance)
+        mSpellProvenance->Finish();
+}
+
+SpellProvenance const* SpellMgr::GetSpellProvenance() const
+{
+    return mSpellProvenance.get();
+}
+
+void SpellMgr::BuildSpellInfoStore(bool registerSpellData)
+{
     std::unordered_map<std::pair<uint32, Difficulty>, SpellInfoLoadHelper> loadData;
 
     std::unordered_map<int32, BattlePetSpeciesEntry const*> battlePetSpeciesByCreature;
@@ -2630,6 +2679,9 @@ void SpellMgr::LoadSpellInfoStore()
 
         loadData[{ effect->SpellID, Difficulty(effect->DifficultyID) }].Effects[effect->EffectIndex] = effect;
 
+        if (!registerSpellData)
+            continue;
+
         if (effect->Effect == SPELL_EFFECT_SUMMON)
             if (SummonPropertiesEntry const* summonProperties = sSummonPropertiesStore.LookupEntry(effect->EffectMiscValue[1]))
                 if (summonProperties->Slot == SUMMON_SLOT_MINIPET && summonProperties->GetFlags().HasFlag(SummonPropertiesFlags::SummonFromBattlePetJournal))
@@ -2656,9 +2708,10 @@ void SpellMgr::LoadSpellInfoStore()
         }
     }
 
-    for (auto const& [field, values] : unknownEffectValues)
-        for (auto const& [value, count] : values)
-            TC_LOG_ERROR("server.loading", "SpellEffect.db2: skipped {} effects with unknown {} {}", count, field, value);
+    if (registerSpellData)
+        for (auto const& [field, values] : unknownEffectValues)
+            for (auto const& [value, count] : values)
+                TC_LOG_ERROR("server.loading", "SpellEffect.db2: skipped {} effects with unknown {} {}", count, field, value);
 
     for (SpellAuraOptionsEntry const* auraOptions : sSpellAuraOptionsStore)
         loadData[{ auraOptions->SpellID, Difficulty(auraOptions->DifficultyID) }].AuraOptions = auraOptions;
@@ -2834,8 +2887,6 @@ void SpellMgr::LoadSpellInfoStore()
 
         mSpellInfoMap.emplace(spellNameEntry, key.second, data);
     }
-
-    TC_LOG_INFO("server.loading", ">> Loaded SpellInfo store in {} ms", GetMSTimeDiffToNow(oldMSTime));
 }
 
 void SpellMgr::UnloadSpellInfoStore()

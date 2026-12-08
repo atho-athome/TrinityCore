@@ -1291,7 +1291,7 @@ TEST_CASE("The handshake answers with API version 1.12, the build and the realm"
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":13},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":14},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1513,6 +1513,11 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     CHECK(JsonKeys(document["getTemplate"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetTemplateResponse")));
     CHECK(JsonKeys(document["getTemplate"]["fields"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "TemplateField")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetSpellInfoResponse{ .Fields = { SpellInfoField{ .Below = { SpellLayerValue{} } } } } }).c_str());
+    CHECK(JsonKeys(document["getSpellInfo"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetSpellInfoResponse")));
+    CHECK(JsonKeys(document["getSpellInfo"]["fields"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellInfoField")));
+    CHECK(JsonKeys(document["getSpellInfo"]["fields"][0]["below"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellLayerValue")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1632,6 +1637,21 @@ TEST_CASE("Template kinds are written with the enum names of admin_api.proto", "
     }
 }
 
+TEST_CASE("Spell layers are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "SpellLayer");
+
+    for (SpellLayer layer : { SpellLayer::Unspecified, SpellLayer::Db2, SpellLayer::Hotfix, SpellLayer::Serverside, SpellLayer::Correction, SpellLayer::Classic })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetSpellInfoResponse{ .Fields = { { .Layer = layer, .Below = { { .Layer = layer } } } } } }).c_str());
+        std::string name = document["getSpellInfo"]["fields"][0]["layer"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(layer)) + ";"));
+        CHECK(std::string(document["getSpellInfo"]["fields"][0]["below"][0]["layer"].GetString()) == name);
+    }
+}
+
 TEST_CASE("Announce types are written with the enum names of admin_api.proto", "[admin]")
 {
     std::string proto = ReadAdminProto();
@@ -1684,6 +1704,7 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ListReloadTablesRequest")).empty());
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ReloadTableRequest")) == std::vector<std::string>{ "table", "entries" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetTemplateRequest")) == std::vector<std::string>{ "kind", "id" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetSpellInfoRequest")) == std::vector<std::string>{ "spellId", "difficulty" });
 }
 
 TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
@@ -2627,6 +2648,72 @@ TEST_CASE("A GetTemplate response lists the loaded fields by name and value", "[
 
     CHECK(json == R"({"requestId":"r","getTemplate":{"kind":"TEMPLATE_KIND_QUEST","id":783,"found":true,)"
         R"("fields":[{"name":"title","value":"A Threat Within"},{"name":"flags","value":"8"}]}})");
+}
+
+TEST_CASE("Reading a spell needs the content view permission", "[admin]")
+{
+    std::set<uint32> viewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+    std::set<uint32> runner = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_RUN };
+
+    CHECK(RequiredPermission(Operation::GetSpellInfo) == 1117);
+    CHECK_FALSE(CheckPermission(Operation::GetSpellInfo, viewer).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::GetSpellInfo, runner);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1117);
+    CHECK(OperationName(Operation::GetSpellInfo) == "getSpellInfo");
+}
+
+TEST_CASE("A GetSpellInfo request names the spell and optionally the difficulty", "[admin]")
+{
+    auto plain = ParseAdminRequest(OperationJson("getSpellInfo", R"({"spellId":13439})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(plain));
+    CHECK(std::get<AdminRequest>(plain).Op == Operation::GetSpellInfo);
+    CHECK(std::get<AdminRequest>(plain).GetSpellInfo.SpellId == 13439);
+    CHECK(std::get<AdminRequest>(plain).GetSpellInfo.Difficulty == 0);
+
+    auto heroic = ParseAdminRequest(OperationJson("get_spell_info", R"({"spell_id":"403196","difficulty":2})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(heroic));
+    CHECK(std::get<AdminRequest>(heroic).GetSpellInfo.SpellId == 403196);
+    CHECK(std::get<AdminRequest>(heroic).GetSpellInfo.Difficulty == 2);
+}
+
+TEST_CASE("A GetSpellInfo request without a positive spell id or with a bad difficulty is invalid", "[admin]")
+{
+    for (std::string body : { R"({})", R"({"spellId":0})", R"({"spellId":-1})", R"({"spellId":"x"})", R"({"difficulty":1})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("getSpellInfo", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == "getSpellInfo.spellId must be a positive unsigned 32-bit id");
+    }
+
+    for (std::string body : { R"({"spellId":13439,"difficulty":-1})", R"({"spellId":13439,"difficulty":"x"})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("getSpellInfo", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == "getSpellInfo.difficulty must be an unsigned 32-bit difficulty id");
+    }
+}
+
+TEST_CASE("A GetSpellInfo response lists each field with its layer, source and the values below", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetSpellInfoResponse{ .SpellId = 13439, .Difficulty = 0, .Found = true,
+        .ProvenanceRecorded = true, .Fields = {
+            { .Name = "castTimeMs", .Value = "1500", .Layer = SpellLayer::Classic, .Source = "classic_spell_info",
+                .Below = { { .Layer = SpellLayer::Db2, .Source = "spell_cast_times", .Value = "0" } } },
+            { .Name = "recoveryTime", .Value = "0", .Layer = SpellLayer::Db2, .Source = "spell_cooldowns" } } } });
+
+    CHECK(json == R"({"requestId":"r","getSpellInfo":{"spellId":13439,"difficulty":0,"found":true,"provenanceRecorded":true,"fields":[)"
+        R"({"name":"castTimeMs","value":"1500","layer":"SPELL_LAYER_CLASSIC","source":"classic_spell_info",)"
+        R"("below":[{"layer":"SPELL_LAYER_DB2","source":"spell_cast_times","value":"0"}]},)"
+        R"({"name":"recoveryTime","value":"0","layer":"SPELL_LAYER_DB2","source":"spell_cooldowns","below":[]}]}})");
+}
+
+TEST_CASE("A GetSpellInfo response for an unknown spell is not found and has no fields", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetSpellInfoResponse{ .SpellId = 99999999 } });
+
+    CHECK(json == R"({"requestId":"r","getSpellInfo":{"spellId":99999999,"difficulty":0,"found":false,"provenanceRecorded":false,"fields":[]}})");
 }
 
 namespace

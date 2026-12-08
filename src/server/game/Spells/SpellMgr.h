@@ -39,11 +39,14 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <string_view>
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
 
 class SpellInfo;
+class SpellProvenance;
+enum class SpellLayer : uint32;
 class Player;
 class Unit;
 class ProcEventInfo;
@@ -815,6 +818,10 @@ class TC_GAME_API SpellMgr
         void LoadSpellAreas();
         void LoadSpellInfoStore();
         void UnloadSpellInfoStore();
+        void EnableSpellProvenance();
+        void RecordSpellProvenance(SpellLayer layer, std::string_view source);
+        void FinishSpellProvenance();
+        SpellProvenance const* GetSpellProvenance() const;
         void UnloadSpellInfoImplicitTargetConditionLists();
         void LoadSpellInfoServerside();
         void LoadSpellInfoCustomAttributes();
@@ -836,6 +843,8 @@ class TC_GAME_API SpellMgr
         void LoadSpellTotemModel();
 
     private:
+        void BuildSpellInfoStore(bool registerSpellData);
+
         SpellDifficultySearcherMap mSpellDifficultySearcherMap;
         SpellChainMap              mSpellChains;
         SpellsRequiringSpellMap    mSpellsReqSpell;

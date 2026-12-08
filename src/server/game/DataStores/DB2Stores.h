@@ -456,6 +456,8 @@ public:
     uint32 LoadStores(std::string const& dataPath, LocaleConstant defaultLocale);
     void IndexLoadedStores();
     DB2StorageBase const* GetStorage(uint32 type) const;
+    void SwapFileRecords();
+    void DiscardFileRecords();
 
     void LoadHotfixData(uint32 localeMask);
     void LoadHotfixBlob(uint32 localeMask);

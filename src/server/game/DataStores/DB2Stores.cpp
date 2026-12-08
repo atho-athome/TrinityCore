@@ -1851,6 +1851,18 @@ void DB2Manager::IndexLoadedStores()
     TC_LOG_INFO("server.loading", ">> Indexed DB2 data stores in {} ms", GetMSTimeDiffToNow(oldMSTime));
 }
 
+void DB2Manager::SwapFileRecords()
+{
+    for (auto& [tableHash, store] : _stores)
+        store->SwapFileRecords();
+}
+
+void DB2Manager::DiscardFileRecords()
+{
+    for (auto& [tableHash, store] : _stores)
+        store->DiscardFileRecords();
+}
+
 DB2StorageBase const* DB2Manager::GetStorage(uint32 type) const
 {
     auto itr = _stores.find(type);

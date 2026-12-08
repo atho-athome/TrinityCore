@@ -71,7 +71,8 @@ constexpr OperationField OperationFields[] =
     { "runCommand", "run_command", Operation::RunCommand },
     { "listReloadTables", "list_reload_tables", Operation::ListReloadTables },
     { "reloadTable", "reload_table", Operation::ReloadTable },
-    { "getTemplate", "get_template", Operation::GetTemplate }
+    { "getTemplate", "get_template", Operation::GetTemplate },
+    { "getSpellInfo", "get_spell_info", Operation::GetSpellInfo }
 };
 
 struct ReloadableTable
@@ -186,6 +187,30 @@ std::string_view TemplateKindNameOf(TemplateKind kind)
         if (entry.Kind == kind)
             return entry.Name;
     return TemplateKindNames[0].Name;
+}
+
+struct SpellLayerName
+{
+    std::string_view Name;
+    SpellLayer Layer;
+};
+
+constexpr SpellLayerName SpellLayerNames[] =
+{
+    { "SPELL_LAYER_UNSPECIFIED", SpellLayer::Unspecified },
+    { "SPELL_LAYER_DB2", SpellLayer::Db2 },
+    { "SPELL_LAYER_HOTFIX", SpellLayer::Hotfix },
+    { "SPELL_LAYER_SERVERSIDE", SpellLayer::Serverside },
+    { "SPELL_LAYER_CORRECTION", SpellLayer::Correction },
+    { "SPELL_LAYER_CLASSIC", SpellLayer::Classic }
+};
+
+std::string_view SpellLayerNameOf(SpellLayer layer)
+{
+    for (SpellLayerName const& entry : SpellLayerNames)
+        if (entry.Layer == layer)
+            return entry.Name;
+    return SpellLayerNames[0].Name;
 }
 
 Optional<TemplateKind> ReadTemplateKind(rapidjson::Value const* value)
@@ -781,6 +806,40 @@ void WriteBody(JsonWriter& writer, GetTemplateResponse const& found)
         writer.StartObject();
         writer.Key("name"); WriteString(writer, field.Name);
         writer.Key("value"); WriteString(writer, field.Value);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetSpellInfoResponse const& found)
+{
+    writer.Key("getSpellInfo");
+    writer.StartObject();
+    writer.Key("spellId"); writer.Uint(found.SpellId);
+    writer.Key("difficulty"); writer.Uint(found.Difficulty);
+    writer.Key("found"); writer.Bool(found.Found);
+    writer.Key("provenanceRecorded"); writer.Bool(found.ProvenanceRecorded);
+    writer.Key("fields");
+    writer.StartArray();
+    for (SpellInfoField const& field : found.Fields)
+    {
+        writer.StartObject();
+        writer.Key("name"); WriteString(writer, field.Name);
+        writer.Key("value"); WriteString(writer, field.Value);
+        writer.Key("layer"); WriteString(writer, SpellLayerNameOf(field.Layer));
+        writer.Key("source"); WriteString(writer, field.Source);
+        writer.Key("below");
+        writer.StartArray();
+        for (SpellLayerValue const& below : field.Below)
+        {
+            writer.StartObject();
+            writer.Key("layer"); WriteString(writer, SpellLayerNameOf(below.Layer));
+            writer.Key("source"); WriteString(writer, below.Source);
+            writer.Key("value"); WriteString(writer, below.Value);
+            writer.EndObject();
+        }
+        writer.EndArray();
         writer.EndObject();
     }
     writer.EndArray();
@@ -1618,6 +1677,22 @@ Optional<std::string> ReadGetTemplate(rapidjson::Value const& body, GetTemplateR
     return {};
 }
 
+Optional<std::string> ReadGetSpellInfo(rapidjson::Value const& body, GetSpellInfoRequest& request)
+{
+    Optional<uint32> spellId = ReadUInt32(FindField(body, "spellId", "spell_id"));
+    if (!spellId || *spellId == 0)
+        return std::string("getSpellInfo.spellId must be a positive unsigned 32-bit id");
+
+    rapidjson::Value const* difficultyField = FindField(body, "difficulty", "difficulty");
+    Optional<uint32> difficulty = difficultyField ? ReadUInt32(difficultyField) : Optional<uint32>(0);
+    if (!difficulty)
+        return std::string("getSpellInfo.difficulty must be an unsigned 32-bit difficulty id");
+
+    request.SpellId = *spellId;
+    request.Difficulty = *difficulty;
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -1670,6 +1745,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadReloadTable(body, request.ReloadTable);
         case Operation::GetTemplate:
             return ReadGetTemplate(body, request.GetTemplate);
+        case Operation::GetSpellInfo:
+            return ReadGetSpellInfo(body, request.GetSpellInfo);
         default:
             return {};
     }
@@ -1991,6 +2068,7 @@ uint32 RequiredPermission(Operation op)
         case Operation::ReloadTable:
             return rbac::RBAC_PERM_ADMIN_CONTENT_RUN;
         case Operation::GetTemplate:
+        case Operation::GetSpellInfo:
             return rbac::RBAC_PERM_ADMIN_CONTENT_VIEW;
     }
 

@@ -25,7 +25,8 @@
 
 static char const* nullStr = "";
 
-char* DB2DatabaseLoader::Load(bool custom, uint32& records, char**& indexTable, std::vector<char*>& stringPool, uint32& minId)
+char* DB2DatabaseLoader::Load(bool custom, uint32& records, char**& indexTable, std::vector<char*>& stringPool, uint32& minId,
+    std::function<void(uint32 id, char const* record)> const& beforeWrite)
 {
     // Even though this query is executed only once, prepared statement is used to send data from mysql server in binary format
     HotfixDatabasePreparedStatement* stmt = HotfixDatabase.GetPreparedStatement(_loadInfo->Statement);
@@ -77,6 +78,8 @@ char* DB2DatabaseLoader::Load(bool custom, uint32& records, char**& indexTable, 
 
         // Attempt to overwrite existing data
         char* dataValue = indexTable[indexValue];
+        if (beforeWrite)
+            beforeWrite(indexValue, dataValue);
         if (!dataValue)
         {
             newIndexes[newRecords] = indexValue;

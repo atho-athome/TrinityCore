@@ -55,6 +55,7 @@ message AdminRequest {
     ListReloadTablesRequest list_reload_tables = 36;
     ReloadTableRequest reload_table = 37;
     GetTemplateRequest get_template = 38;
+    GetSpellInfoRequest get_spell_info = 39;
   }
 }
 
@@ -91,6 +92,7 @@ message AdminResponse {
     ListReloadTablesResponse list_reload_tables = 36;
     ReloadTableResponse reload_table = 37;
     GetTemplateResponse get_template = 38;
+    GetSpellInfoResponse get_spell_info = 39;
   }
 }
 
@@ -596,6 +598,42 @@ message GetTemplateResponse {
   uint32 id = 2;
   bool found = 3;
   repeated TemplateField fields = 4;
+}
+
+enum SpellLayer {
+  SPELL_LAYER_UNSPECIFIED = 0;
+  SPELL_LAYER_DB2 = 1;
+  SPELL_LAYER_HOTFIX = 2;
+  SPELL_LAYER_SERVERSIDE = 3;
+  SPELL_LAYER_CORRECTION = 4;
+  SPELL_LAYER_CLASSIC = 5;
+}
+
+message GetSpellInfoRequest {
+  uint32 spell_id = 1;
+  uint32 difficulty = 2;
+}
+
+message SpellLayerValue {
+  SpellLayer layer = 1;
+  string source = 2;
+  string value = 3;
+}
+
+message SpellInfoField {
+  string name = 1;
+  string value = 2;
+  SpellLayer layer = 3;
+  string source = 4;
+  repeated SpellLayerValue below = 5;
+}
+
+message GetSpellInfoResponse {
+  uint32 spell_id = 1;
+  uint32 difficulty = 2;
+  bool found = 3;
+  bool provenance_recorded = 4;
+  repeated SpellInfoField fields = 5;
 }
 
 message GetItemTooltipsRequest {
