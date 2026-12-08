@@ -70,7 +70,8 @@ constexpr OperationField OperationFields[] =
     { "listCommands", "list_commands", Operation::ListCommands },
     { "runCommand", "run_command", Operation::RunCommand },
     { "listReloadTables", "list_reload_tables", Operation::ListReloadTables },
-    { "reloadTable", "reload_table", Operation::ReloadTable }
+    { "reloadTable", "reload_table", Operation::ReloadTable },
+    { "getTemplate", "get_template", Operation::GetTemplate }
 };
 
 struct ReloadableTable
@@ -160,6 +161,42 @@ Optional<BanTarget> ReadBanTarget(rapidjson::Value const* value)
         if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
             || (value->IsUint() && value->GetUint() == uint32(entry.Target)))
             return entry.Target;
+
+    return {};
+}
+
+struct TemplateKindName
+{
+    std::string_view Name;
+    TemplateKind Kind;
+};
+
+constexpr TemplateKindName TemplateKindNames[] =
+{
+    { "TEMPLATE_KIND_UNSPECIFIED", TemplateKind::Unspecified },
+    { "TEMPLATE_KIND_QUEST", TemplateKind::Quest },
+    { "TEMPLATE_KIND_CREATURE", TemplateKind::Creature },
+    { "TEMPLATE_KIND_GAMEOBJECT", TemplateKind::GameObject },
+    { "TEMPLATE_KIND_ITEM", TemplateKind::Item }
+};
+
+std::string_view TemplateKindNameOf(TemplateKind kind)
+{
+    for (TemplateKindName const& entry : TemplateKindNames)
+        if (entry.Kind == kind)
+            return entry.Name;
+    return TemplateKindNames[0].Name;
+}
+
+Optional<TemplateKind> ReadTemplateKind(rapidjson::Value const* value)
+{
+    if (!value)
+        return {};
+
+    for (TemplateKindName const& entry : TemplateKindNames)
+        if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
+            || (value->IsUint() && value->GetUint() == uint32(entry.Kind)))
+            return entry.Kind;
 
     return {};
 }
@@ -726,6 +763,26 @@ void WriteBody(JsonWriter& writer, ReloadTableResponse const& reload)
     writer.StartArray();
     for (std::string const& line : reload.Output)
         WriteString(writer, line);
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetTemplateResponse const& found)
+{
+    writer.Key("getTemplate");
+    writer.StartObject();
+    writer.Key("kind"); WriteString(writer, TemplateKindNameOf(found.Kind));
+    writer.Key("id"); writer.Uint(found.Id);
+    writer.Key("found"); writer.Bool(found.Found);
+    writer.Key("fields");
+    writer.StartArray();
+    for (TemplateField const& field : found.Fields)
+    {
+        writer.StartObject();
+        writer.Key("name"); WriteString(writer, field.Name);
+        writer.Key("value"); WriteString(writer, field.Value);
+        writer.EndObject();
+    }
     writer.EndArray();
     writer.EndObject();
 }
@@ -1546,6 +1603,21 @@ Optional<std::string> ReadReloadTable(rapidjson::Value const& body, ReloadTableR
     return {};
 }
 
+Optional<std::string> ReadGetTemplate(rapidjson::Value const& body, GetTemplateRequest& request)
+{
+    Optional<TemplateKind> kind = ReadTemplateKind(FindField(body, "kind", "kind"));
+    if (!kind || *kind == TemplateKind::Unspecified)
+        return std::string("getTemplate.kind must be TEMPLATE_KIND_QUEST, TEMPLATE_KIND_CREATURE, TEMPLATE_KIND_GAMEOBJECT or TEMPLATE_KIND_ITEM");
+
+    Optional<uint32> id = ReadUInt32(FindField(body, "id", "id"));
+    if (!id || *id == 0)
+        return std::string("getTemplate.id must be a positive unsigned 32-bit id");
+
+    request.Kind = *kind;
+    request.Id = *id;
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -1596,6 +1668,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadRunCommand(body, request.RunCommand);
         case Operation::ReloadTable:
             return ReadReloadTable(body, request.ReloadTable);
+        case Operation::GetTemplate:
+            return ReadGetTemplate(body, request.GetTemplate);
         default:
             return {};
     }
@@ -1916,6 +1990,8 @@ uint32 RequiredPermission(Operation op)
         case Operation::ListReloadTables:
         case Operation::ReloadTable:
             return rbac::RBAC_PERM_ADMIN_CONTENT_RUN;
+        case Operation::GetTemplate:
+            return rbac::RBAC_PERM_ADMIN_CONTENT_VIEW;
     }
 
     return 0;

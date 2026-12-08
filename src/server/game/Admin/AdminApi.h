@@ -53,7 +53,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 12 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 13 };
 
 struct HandshakeResponse
 {
@@ -91,7 +91,8 @@ enum class Operation : uint8
     ListCommands,
     RunCommand,
     ListReloadTables,
-    ReloadTable
+    ReloadTable,
+    GetTemplate
 };
 
 enum class BanTarget : uint32
@@ -322,6 +323,21 @@ struct ReloadTableRequest
     std::vector<uint32> Entries;
 };
 
+enum class TemplateKind : uint32
+{
+    Unspecified = 0,
+    Quest = 1,
+    Creature = 2,
+    GameObject = 3,
+    Item = 4
+};
+
+struct GetTemplateRequest
+{
+    TemplateKind Kind = TemplateKind::Unspecified;
+    uint32 Id = 0;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -348,6 +364,7 @@ struct AdminRequest
     ListSpawnsNearRequest ListSpawnsNear;
     RunCommandRequest RunCommand;
     ReloadTableRequest ReloadTable;
+    GetTemplateRequest GetTemplate;
 };
 
 struct StackableGrant
@@ -656,13 +673,28 @@ struct ReloadTableResponse
     std::vector<std::string> Output;
 };
 
+struct TemplateField
+{
+    std::string Name;
+    std::string Value;
+};
+
+struct GetTemplateResponse
+{
+    TemplateKind Kind = TemplateKind::Unspecified;
+    uint32 Id = 0;
+    bool Found = false;
+    std::vector<TemplateField> Fields;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
-        ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse> Result;
+        ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
+        GetTemplateResponse> Result;
 };
 
 struct PlayerLoginEvent
