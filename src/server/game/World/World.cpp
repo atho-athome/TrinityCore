@@ -1582,7 +1582,7 @@ bool World::SetInitialWorldSettings()
 
     TC_LOG_INFO("server.loading", "Loading SpellInfo custom attributes...");
     sSpellMgr->LoadSpellInfoCustomAttributes();
-    sSpellMgr->RecordSpellProvenance(SpellLayer::Correction, "spell_custom_attr");
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Correction, "LoadSpellInfoCustomAttributes");
     sSpellMgr->FinishSpellProvenance();
 
     TC_LOG_INFO("server.loading", "Loading SpellInfo diminishing infos...");

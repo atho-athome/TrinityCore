@@ -244,7 +244,7 @@ TEST_CASE("Each Classic table names itself and every layer that set the field be
     EffectOf(*spell, 0).BonusCoefficientFromAP = 0.25f;
     provenance.Record(SpellLayer::Classic, "forever_spell_ap_share", { spell.get() });
     spell->AttributesCu |= SPELL_ATTR0_CU_SHARE_DAMAGE;
-    provenance.Record(SpellLayer::Correction, "spell_custom_attr", { spell.get() });
+    provenance.Record(SpellLayer::Correction, "LoadSpellInfoCustomAttributes", { spell.get() });
     provenance.Finish();
 
     std::vector<SpellInfoField> fields = provenance.Describe(*spell);
@@ -267,7 +267,7 @@ TEST_CASE("Each Classic table names itself and every layer that set the field be
     CHECK(FieldNamed(fields, "effects[0].bonusCoefficientFromAp").Source == "forever_spell_ap_share");
     CHECK(FieldNamed(fields, "effects[0].bonusCoefficientFromAp").Value == "0.25");
     CHECK(FieldNamed(fields, "attributesCu").Layer == SpellLayer::Correction);
-    CHECK(FieldNamed(fields, "attributesCu").Source == "spell_custom_attr");
+    CHECK(FieldNamed(fields, "attributesCu").Source == "LoadSpellInfoCustomAttributes");
     CHECK(FieldNamed(fields, "recoveryTime").Layer == SpellLayer::Db2);
 }
 
@@ -280,7 +280,10 @@ TEST_CASE("Without recording no spell has a layer", "[admin][spell_provenance]")
     std::vector<SpellInfoField> fields = provenance.Describe(*spell);
 
     CHECK(FieldNamed(fields, "castTimeMs").Value == "0");
-    CHECK(std::ranges::all_of(fields, [](SpellInfoField const& field) { return field.Layer == SpellLayer::Unspecified && field.Source.empty() && field.Below.empty(); }));
+    CHECK(std::ranges::all_of(fields, [](SpellInfoField const& field)
+    {
+        return field.Layer == SpellLayer::Unspecified && field.Source.empty() && field.Below.empty();
+    }));
 }
 
 TEST_CASE("Spell provenance is recorded only when the admin interface is enabled at startup", "[admin][spell_provenance]")

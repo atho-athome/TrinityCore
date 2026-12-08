@@ -1513,7 +1513,8 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     CHECK(JsonKeys(document["getTemplate"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetTemplateResponse")));
     CHECK(JsonKeys(document["getTemplate"]["fields"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "TemplateField")));
 
-    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetSpellInfoResponse{ .Fields = { SpellInfoField{ .Below = { SpellLayerValue{} } } } } }).c_str());
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r",
+        .Result = GetSpellInfoResponse{ .Fields = { SpellInfoField{ .Below = { SpellLayerValue{} } } } } }).c_str());
     CHECK(JsonKeys(document["getSpellInfo"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetSpellInfoResponse")));
     CHECK(JsonKeys(document["getSpellInfo"]["fields"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellInfoField")));
     CHECK(JsonKeys(document["getSpellInfo"]["fields"][0]["below"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellLayerValue")));
@@ -1642,10 +1643,12 @@ TEST_CASE("Spell layers are written with the enum names of admin_api.proto", "[a
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "SpellLayer");
 
-    for (SpellLayer layer : { SpellLayer::Unspecified, SpellLayer::Db2, SpellLayer::Hotfix, SpellLayer::Serverside, SpellLayer::Correction, SpellLayer::Classic })
+    for (SpellLayer layer : { SpellLayer::Unspecified, SpellLayer::Db2, SpellLayer::Hotfix, SpellLayer::Serverside, SpellLayer::Correction,
+        SpellLayer::Classic })
     {
         rapidjson::Document document;
-        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetSpellInfoResponse{ .Fields = { { .Layer = layer, .Below = { { .Layer = layer } } } } } }).c_str());
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r",
+            .Result = GetSpellInfoResponse{ .Fields = { { .Layer = layer, .Below = { { .Layer = layer } } } } } }).c_str());
         std::string name = document["getSpellInfo"]["fields"][0]["layer"].GetString();
         CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(layer)) + ";"));
         CHECK(std::string(document["getSpellInfo"]["fields"][0]["below"][0]["layer"].GetString()) == name);

@@ -71,7 +71,8 @@ std::string Format(ValueKind kind, uint32 value)
 }
 
 #define SPELL_FIELD(name, table, kind, expr) { name, table, ValueKind::kind, [](SpellInfo const& s, uint32) -> uint32 { return kind(expr); } }
-#define SPELL_SLOT_FIELD(name, table, kind, slot, expr, present) { name, table, ValueKind::kind, [](SpellInfo const& s, uint32 i) -> uint32 { return kind(expr); }, slot, present }
+#define SPELL_SLOT_FIELD(name, table, kind, slot, expr, present) \
+    { name, table, ValueKind::kind, [](SpellInfo const& s, uint32 i) -> uint32 { return kind(expr); }, slot, present }
 #define EFFECT_FIELD(name, table, kind, expr) { name, table, ValueKind::kind, [](SpellEffectInfo const& e) -> uint32 { return kind(expr); } }
 
 std::vector<SpellFieldDescriptor> BuildSpellFields()
@@ -181,9 +182,12 @@ std::vector<SpellFieldDescriptor> BuildSpellFields()
         std::string prefix = Trinity::StringFormat("powerCosts[{}].", slot);
         fields.push_back(SPELL_SLOT_FIELD(prefix + "powerType", "spell_power", Signed, slot, s.PowerCosts[i] ? s.PowerCosts[i]->PowerType : 0, present));
         fields.push_back(SPELL_SLOT_FIELD(prefix + "manaCost", "spell_power", Signed, slot, s.PowerCosts[i] ? s.PowerCosts[i]->ManaCost : 0, present));
-        fields.push_back(SPELL_SLOT_FIELD(prefix + "manaCostPerLevel", "spell_power", Signed, slot, s.PowerCosts[i] ? s.PowerCosts[i]->ManaCostPerLevel : 0, present));
-        fields.push_back(SPELL_SLOT_FIELD(prefix + "manaPerSecond", "spell_power", Signed, slot, s.PowerCosts[i] ? s.PowerCosts[i]->ManaPerSecond : 0, present));
-        fields.push_back(SPELL_SLOT_FIELD(prefix + "powerCostPct", "spell_power", Float, slot, s.PowerCosts[i] ? s.PowerCosts[i]->PowerCostPct : 0.0f, present));
+        fields.push_back(SPELL_SLOT_FIELD(prefix + "manaCostPerLevel", "spell_power", Signed, slot,
+            s.PowerCosts[i] ? s.PowerCosts[i]->ManaCostPerLevel : 0, present));
+        fields.push_back(SPELL_SLOT_FIELD(prefix + "manaPerSecond", "spell_power", Signed, slot,
+            s.PowerCosts[i] ? s.PowerCosts[i]->ManaPerSecond : 0, present));
+        fields.push_back(SPELL_SLOT_FIELD(prefix + "powerCostPct", "spell_power", Float, slot,
+            s.PowerCosts[i] ? s.PowerCosts[i]->PowerCostPct : 0.0f, present));
     }
 
     for (uint32 slot = 0; slot < MAX_SPELL_REAGENTS; ++slot)
@@ -390,7 +394,8 @@ void AddClassicRuntimeFields(std::vector<SpellInfoField>& fields, ClassicSpellRu
                     manaSlot = Trinity::StringFormat("powerCosts[{}].", slot);
 
         add("manaCost", Trinity::StringFormat("{}", rows.Cost->ManaCost), "classic_spell_cost", manaSlot.empty() ? std::string() : manaSlot + "manaCost");
-        add("manaCostPct", Trinity::StringFormat("{}", rows.Cost->ManaCostPct), "classic_spell_cost", manaSlot.empty() ? std::string() : manaSlot + "powerCostPct");
+        add("manaCostPct", Trinity::StringFormat("{}", rows.Cost->ManaCostPct), "classic_spell_cost",
+            manaSlot.empty() ? std::string() : manaSlot + "powerCostPct");
     }
 
     std::ranges::move(added, std::back_inserter(fields));
