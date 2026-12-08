@@ -54,6 +54,7 @@ message AdminRequest {
     RunCommandRequest run_command = 35;
     ListReloadTablesRequest list_reload_tables = 36;
     ReloadTableRequest reload_table = 37;
+    GetTemplateRequest get_template = 38;
   }
 }
 
@@ -89,6 +90,7 @@ message AdminResponse {
     RunCommandResponse run_command = 35;
     ListReloadTablesResponse list_reload_tables = 36;
     ReloadTableResponse reload_table = 37;
+    GetTemplateResponse get_template = 38;
   }
 }
 
@@ -569,6 +571,31 @@ message ReloadTableResponse {
   string table = 1;
   bool success = 2;
   repeated string output = 3;
+}
+
+enum TemplateKind {
+  TEMPLATE_KIND_UNSPECIFIED = 0;
+  TEMPLATE_KIND_QUEST = 1;
+  TEMPLATE_KIND_CREATURE = 2;
+  TEMPLATE_KIND_GAMEOBJECT = 3;
+  TEMPLATE_KIND_ITEM = 4;
+}
+
+message GetTemplateRequest {
+  TemplateKind kind = 1;
+  uint32 id = 2;
+}
+
+message TemplateField {
+  string name = 1;
+  string value = 2;
+}
+
+message GetTemplateResponse {
+  TemplateKind kind = 1;
+  uint32 id = 2;
+  bool found = 3;
+  repeated TemplateField fields = 4;
 }
 
 message GetItemTooltipsRequest {

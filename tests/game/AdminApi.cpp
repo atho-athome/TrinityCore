@@ -19,7 +19,10 @@
 
 #include "AdminApi.h"
 #include "AdminCommandHandler.h"
+#include "AdminTemplates.h"
+#include "CreatureData.h"
 #include "Errors.h"
+#include "GameObjectData.h"
 #include "RBAC.h"
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
@@ -1288,7 +1291,7 @@ TEST_CASE("The handshake answers with API version 1.12, the build and the realm"
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":12},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":13},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1506,6 +1509,10 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = ReloadTableResponse{} }).c_str());
     CHECK(JsonKeys(document["reloadTable"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ReloadTableResponse")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetTemplateResponse{ .Fields = { TemplateField{} } } }).c_str());
+    CHECK(JsonKeys(document["getTemplate"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetTemplateResponse")));
+    CHECK(JsonKeys(document["getTemplate"]["fields"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "TemplateField")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1611,6 +1618,20 @@ TEST_CASE("Ban targets are written with the enum names of admin_api.proto", "[ad
     }
 }
 
+TEST_CASE("Template kinds are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "TemplateKind");
+
+    for (TemplateKind kind : { TemplateKind::Unspecified, TemplateKind::Quest, TemplateKind::Creature, TemplateKind::GameObject, TemplateKind::Item })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetTemplateResponse{ .Kind = kind } }).c_str());
+        std::string name = document["getTemplate"]["kind"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(kind)) + ";"));
+    }
+}
+
 TEST_CASE("Announce types are written with the enum names of admin_api.proto", "[admin]")
 {
     std::string proto = ReadAdminProto();
@@ -1662,6 +1683,7 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "RunCommandRequest")) == std::vector<std::string>{ "text" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ListReloadTablesRequest")).empty());
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ReloadTableRequest")) == std::vector<std::string>{ "table", "entries" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetTemplateRequest")) == std::vector<std::string>{ "kind", "id" });
 }
 
 TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
@@ -2549,4 +2571,142 @@ TEST_CASE("The admin command handler also collects the lines a command broadcast
 
     CHECK(handler.GetOutput() == std::vector<std::string>{ "DB table `quest_template` (quest definitions) reloaded.",
         "Data GameObjects for quests reloaded.", "Criteria lists for quests reloaded." });
+}
+
+TEST_CASE("Reading a template needs the content view permission", "[admin]")
+{
+    std::set<uint32> viewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+    std::set<uint32> runner = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_RUN };
+
+    CHECK(RequiredPermission(Operation::GetTemplate) == 1117);
+    CHECK_FALSE(CheckPermission(Operation::GetTemplate, viewer).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::GetTemplate, runner);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1117);
+    CHECK(OperationName(Operation::GetTemplate) == "getTemplate");
+}
+
+TEST_CASE("A GetTemplate request names the kind by enum name or number and the id", "[admin]")
+{
+    auto quest = ParseAdminRequest(OperationJson("getTemplate", R"({"kind":"TEMPLATE_KIND_QUEST","id":783})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(quest));
+    CHECK(std::get<AdminRequest>(quest).Op == Operation::GetTemplate);
+    CHECK(std::get<AdminRequest>(quest).GetTemplate.Kind == TemplateKind::Quest);
+    CHECK(std::get<AdminRequest>(quest).GetTemplate.Id == 783);
+
+    auto item = ParseAdminRequest(OperationJson("get_template", R"({"kind":4,"id":"6948"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(item));
+    CHECK(std::get<AdminRequest>(item).GetTemplate.Kind == TemplateKind::Item);
+    CHECK(std::get<AdminRequest>(item).GetTemplate.Id == 6948);
+}
+
+TEST_CASE("A GetTemplate request without a known kind or a positive id is invalid", "[admin]")
+{
+    for (std::string body : { R"({"id":783})", R"({"kind":"TEMPLATE_KIND_UNSPECIFIED","id":783})", R"({"kind":"TEMPLATE_KIND_SPELL","id":783})",
+        R"({"kind":9,"id":783})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("getTemplate", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == "getTemplate.kind must be TEMPLATE_KIND_QUEST, TEMPLATE_KIND_CREATURE, TEMPLATE_KIND_GAMEOBJECT or TEMPLATE_KIND_ITEM");
+    }
+
+    for (std::string body : { R"({"kind":"TEMPLATE_KIND_QUEST"})", R"({"kind":"TEMPLATE_KIND_QUEST","id":0})",
+        R"({"kind":"TEMPLATE_KIND_QUEST","id":-1})", R"({"kind":"TEMPLATE_KIND_QUEST","id":"x"})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("getTemplate", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == "getTemplate.id must be a positive unsigned 32-bit id");
+    }
+}
+
+TEST_CASE("A GetTemplate response lists the loaded fields by name and value", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetTemplateResponse{ .Kind = TemplateKind::Quest, .Id = 783, .Found = true,
+        .Fields = { { .Name = "title", .Value = "A Threat Within" }, { .Name = "flags", .Value = "8" } } } });
+
+    CHECK(json == R"({"requestId":"r","getTemplate":{"kind":"TEMPLATE_KIND_QUEST","id":783,"found":true,)"
+        R"("fields":[{"name":"title","value":"A Threat Within"},{"name":"flags","value":"8"}]}})");
+}
+
+namespace
+{
+std::string FieldValue(std::vector<TemplateField> const& fields, std::string_view name)
+{
+    auto field = std::ranges::find(fields, name, &TemplateField::Name);
+    REQUIRE(field != fields.end());
+    return field->Value;
+}
+
+std::vector<std::string> FieldNames(std::vector<TemplateField> const& fields)
+{
+    std::vector<std::string> names;
+    for (TemplateField const& field : fields)
+        names.push_back(field.Name);
+    return names;
+}
+}
+
+TEST_CASE("A loaded creature template is named like the creature page of the panel, difficulties in order", "[admin]")
+{
+    CreatureTemplate creature{};
+    creature.Entry = 3100;
+    creature.Name = "Elder Mottled Boar";
+    creature.KillCredit[1] = 42;
+    creature.faction = 7;
+    creature.npcflag = 0x80000000ull << 4;
+    creature.speed_walk = 1.0f;
+    creature.speed_run = 1.14286f;
+    creature.scale = 0.5f;
+    creature.RegenHealth = true;
+    creature.Models.emplace_back(1208, 1.0f, 1.0f);
+    creature.difficultyStore[Difficulty(2)].LootID = 22;
+    creature.difficultyStore[Difficulty(0)].LootID = 3100;
+    creature.difficultyStore[Difficulty(0)].HealthModifier = 1.5f;
+
+    std::vector<TemplateField> fields = CreatureTemplateFields(creature, "npc_boar");
+
+    CHECK(FieldValue(fields, "name") == "Elder Mottled Boar");
+    CHECK(FieldValue(fields, "killCredit2") == "42");
+    CHECK(FieldValue(fields, "faction") == "7");
+    CHECK(FieldValue(fields, "npcFlags") == "34359738368");
+    CHECK(FieldValue(fields, "speedWalk") == "1");
+    CHECK(FieldValue(fields, "speedRun") == "1.14286");
+    CHECK(FieldValue(fields, "scale") == "0.5");
+    CHECK(FieldValue(fields, "regenHealth") == "true");
+    CHECK(FieldValue(fields, "scriptName") == "npc_boar");
+    CHECK(FieldValue(fields, "difficulties[0].difficultyId") == "0");
+    CHECK(FieldValue(fields, "difficulties[0].lootId") == "3100");
+    CHECK(FieldValue(fields, "difficulties[0].healthModifier") == "1.5");
+    CHECK(FieldValue(fields, "difficulties[1].difficultyId") == "2");
+    CHECK(FieldValue(fields, "difficulties[1].lootId") == "22");
+    CHECK(FieldValue(fields, "models[0].displayId") == "1208");
+}
+
+TEST_CASE("A loaded gameobject template lists every data field signed and its addon only when it has one", "[admin]")
+{
+    GameObjectTemplate gameObject{};
+    gameObject.entry = 1731;
+    gameObject.type = 3;
+    gameObject.name = "Copper Vein";
+    gameObject.size = 1.25f;
+    gameObject.raw.data[0] = 38;
+    gameObject.raw.data[34] = uint32(-1);
+
+    std::vector<TemplateField> fields = GameObjectTemplateFields(gameObject, nullptr, "");
+
+    CHECK(FieldValue(fields, "type") == "3");
+    CHECK(FieldValue(fields, "name") == "Copper Vein");
+    CHECK(FieldValue(fields, "size") == "1.25");
+    CHECK(FieldValue(fields, "data[0]") == "38");
+    CHECK(FieldValue(fields, "data[34]") == "-1");
+    CHECK(std::ranges::none_of(FieldNames(fields), [](std::string const& name) { return name.starts_with("addon."); }));
+
+    GameObjectTemplateAddon addon;
+    addon.Faction = 94;
+    addon.Maxgold = 500;
+    fields = GameObjectTemplateFields(gameObject, &addon, "go_vein");
+    CHECK(FieldValue(fields, "addon.faction") == "94");
+    CHECK(FieldValue(fields, "addon.maxGold") == "500");
+    CHECK(FieldValue(fields, "scriptName") == "go_vein");
 }
