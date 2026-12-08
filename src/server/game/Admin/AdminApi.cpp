@@ -1781,6 +1781,14 @@ ListReloadTablesResponse ListReloadTables(std::set<uint32> const& grantedPermiss
     return list;
 }
 
+std::string JoinReloadEntries(std::vector<uint32> const& entries)
+{
+    std::string joined;
+    for (uint32 entry : entries)
+        joined.append(joined.empty() ? "" : " ").append(std::to_string(entry));
+    return joined;
+}
+
 std::variant<ResolvedCommand, Rejection> ResolveReloadTable(ReloadTableRequest const& request, std::set<uint32> const& grantedPermissions)
 {
     auto table = std::ranges::find(ReloadableTables, std::string_view(request.Table), &ReloadableTable::Name);
@@ -1802,11 +1810,7 @@ std::variant<ResolvedCommand, Rejection> ResolveReloadTable(ReloadTableRequest c
         return Rejection{ .Code = RejectionCode::PermissionDenied, .Message = "the command \"" + command + "\" needs permission "
             + std::to_string(table->Permission), .RequiredPermission = table->Permission, .Detail = RejectionDetail::CommandNotPermitted };
 
-    std::string arguments;
-    for (uint32 entry : request.Entries)
-        arguments.append(arguments.empty() ? "" : " ").append(std::to_string(entry));
-
-    return ResolvedCommand{ .Name = std::move(command), .Arguments = std::move(arguments) };
+    return ResolvedCommand{ .Name = std::move(command), .Arguments = JoinReloadEntries(request.Entries) };
 }
 
 ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions)

@@ -758,24 +758,22 @@ AdminResponse AdminService::RunConsoleCommand(AdminRequest const& request, uint8
 AdminResponse AdminService::ReloadTable(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions)
 {
     ReloadTableRequest const& reload = request.ReloadTable;
-    std::string entries;
-    for (uint32 entry : reload.Entries)
-        entries.append(entries.empty() ? "" : " ").append(std::to_string(entry));
-    if (entries.empty())
-        entries = "none";
+    std::string loggedEntries = JoinReloadEntries(reload.Entries);
+    if (loggedEntries.empty())
+        loggedEntries = "none";
     else if (reload.Entries.size() > MaxReloadEntries)
-        entries = std::to_string(reload.Entries.size()) + " entries";
+        loggedEntries = std::to_string(reload.Entries.size()) + " entries";
     std::variant<ResolvedCommand, Rejection> resolved = ResolveReloadTable(reload, permissions);
     if (Rejection* rejected = std::get_if<Rejection>(&resolved))
     {
         TC_LOG_INFO("server.admin", "Request {}: operator account {} may not reload the table \"{}\" with entries {}: {}", request.Context.RequestId,
-            request.Context.OperatorAccountId, reload.Table, entries, rejected->Message);
+            request.Context.OperatorAccountId, reload.Table, loggedEntries, rejected->Message);
         return { .RequestId = request.Context.RequestId, .Result = std::move(*rejected) };
     }
 
     ResolvedCommand const& command = std::get<ResolvedCommand>(resolved);
     TC_LOG_INFO("server.admin", "Request {}: operator account {} reloads the table {} with entries {}", request.Context.RequestId,
-        request.Context.OperatorAccountId, reload.Table, entries);
+        request.Context.OperatorAccountId, reload.Table, loggedEntries);
 
     std::string operatorName;
     if (!AccountMgr::GetName(request.Context.OperatorAccountId, operatorName))

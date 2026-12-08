@@ -732,6 +732,7 @@ TC_GAME_API Optional<int64> LauncherAnnouncementExpiresAt(int64 now, uint32 dura
 TC_GAME_API std::string RedactCommandText(std::string_view text);
 TC_GAME_API ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions);
 TC_GAME_API ListReloadTablesResponse ListReloadTables(std::set<uint32> const& grantedPermissions);
+TC_GAME_API std::string JoinReloadEntries(std::vector<uint32> const& entries);
 TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveReloadTable(ReloadTableRequest const& request, std::set<uint32> const& grantedPermissions);
 TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions,
     std::string_view text);
