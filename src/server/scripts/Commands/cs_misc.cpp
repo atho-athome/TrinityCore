@@ -1050,7 +1050,7 @@ public:
         }
 
         if (sWorld->getBoolConfig(CONFIG_SHOW_KICK_IN_WORLD))
-            sWorld->SendWorldText(LANG_COMMAND_KICKMESSAGE_WORLD, (handler->GetSession() ? handler->GetSession()->GetPlayerName().c_str() : "Server"), playerName.c_str(), kickReasonStr.c_str());
+            sWorld->SendWorldText(LANG_COMMAND_KICKMESSAGE_WORLD, handler->GetCommandAuthor("Server").c_str(), playerName.c_str(), kickReasonStr.c_str());
         else
             handler->PSendSysMessage(LANG_COMMAND_KICKMESSAGE, playerName.c_str());
 
@@ -1072,6 +1072,9 @@ public:
                 player->CastSpell(player, SPELL_UNSTUCK_ID, false);
             return true;
         }
+
+        if (!handler->HasPermission(rbac::RBAC_PERM_COMMANDS_USE_UNSTUCK_WITH_ARGS))
+            return false;
 
         if (!*args)
             return false;
@@ -1913,7 +1916,7 @@ public:
 
             // Only fetch these fields if commander has sufficient rights)
             if (handler->HasPermission(rbac::RBAC_PERM_COMMANDS_PINFO_CHECK_PERSONAL_DATA) && // RBAC Perm. 48, Role 39
-               (!handler->GetSession() || handler->GetSession()->GetSecurity() >= AccountTypes(security)))
+               (handler->HasConsoleSecurity() || handler->GetSecurity() >= AccountTypes(security)))
             {
                 eMail     = fields[2].GetString();
                 regMail   = fields[3].GetString();

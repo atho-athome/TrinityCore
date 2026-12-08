@@ -50,8 +50,9 @@ constexpr uint32 MaxSpawnDespawnSeconds = 604800;
 constexpr float MaxSpawnSearchRadius = 250.0f;
 constexpr uint32 DefaultSpawnSearchResults = 100;
 constexpr uint32 MaxSpawnSearchResults = 500;
+constexpr std::size_t MaxCommandTextLength = 255;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 10 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 11 };
 
 struct HandshakeResponse
 {
@@ -85,7 +86,9 @@ enum class Operation : uint8
     SpawnGameObject,
     DeleteSpawn,
     MoveSpawn,
-    ListSpawnsNear
+    ListSpawnsNear,
+    ListCommands,
+    RunCommand
 };
 
 enum class BanTarget : uint32
@@ -305,6 +308,11 @@ struct ListSpawnsNearRequest
     uint32 Entry = 0;
 };
 
+struct RunCommandRequest
+{
+    std::string Text;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -329,6 +337,7 @@ struct AdminRequest
     DeleteSpawnRequest DeleteSpawn;
     MoveSpawnRequest MoveSpawn;
     ListSpawnsNearRequest ListSpawnsNear;
+    RunCommandRequest RunCommand;
 };
 
 struct StackableGrant
@@ -585,13 +594,46 @@ struct ListSpawnsNearResponse
     bool Truncated = false;
 };
 
+struct CommandInfo
+{
+    std::string Name;
+    std::string Help;
+    uint32 Permission = 0;
+};
+
+struct ListCommandsResponse
+{
+    std::vector<CommandInfo> Commands;
+};
+
+struct RunCommandResponse
+{
+    std::string Command;
+    bool Success = false;
+    std::vector<std::string> Output;
+};
+
+struct ConsoleCommand
+{
+    std::string Name;
+    std::string Help;
+    uint32 Permission = 0;
+    bool Console = false;
+};
+
+struct ResolvedCommand
+{
+    std::string Name;
+    std::string Arguments;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
     std::variant<Rejection, ServerStatusResponse, ScheduleShutdownResponse, CancelShutdownResponse, ListOnlinePlayersResponse,
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
-        ListSpawnsNearResponse> Result;
+        ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -657,6 +699,11 @@ TC_GAME_API uint32 HttpStatusFor(AdminResponse const& response);
 
 TC_GAME_API Optional<std::vector<PlannedMail>> PlanMails(std::vector<StackableGrant> const& grants, uint64 money);
 TC_GAME_API Optional<int64> LauncherAnnouncementExpiresAt(int64 now, uint32 durationSeconds);
+
+TC_GAME_API std::string RedactCommandText(std::string_view text);
+TC_GAME_API ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions);
+TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions,
+    std::string_view text);
 
 TC_GAME_API std::string_view OperationName(Operation op);
 TC_GAME_API uint32 RequiredPermission(Operation op);

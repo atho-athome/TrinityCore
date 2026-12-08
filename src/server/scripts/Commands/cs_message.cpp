@@ -128,7 +128,7 @@ public:
         if (message.empty())
             return false;
 
-        std::string name("Console");
+        std::string name = handler->GetCommandAuthor("Console");
         if (WorldSession* session = handler->GetSession())
             name = session->GetPlayer()->GetName();
 
@@ -141,7 +141,7 @@ public:
         if (message.empty())
             return false;
 
-        std::string name("Console");
+        std::string name = handler->GetCommandAuthor("Console");
         if (WorldSession* session = handler->GetSession())
             name = session->GetPlayer()->GetName();
 

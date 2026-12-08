@@ -17,6 +17,7 @@
 
 #include "AdminApi.h"
 #include "AdminJson.h"
+#include "ChatCommandHelpers.h"
 #include "Errors.h"
 #include "Optional.h"
 #include "RBAC.h"
@@ -25,6 +26,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numeric>
 #include <tuple>
 
@@ -64,7 +66,9 @@ constexpr OperationField OperationFields[] =
     { "spawnGameObject", "spawn_game_object", Operation::SpawnGameObject },
     { "deleteSpawn", "delete_spawn", Operation::DeleteSpawn },
     { "moveSpawn", "move_spawn", Operation::MoveSpawn },
-    { "listSpawnsNear", "list_spawns_near", Operation::ListSpawnsNear }
+    { "listSpawnsNear", "list_spawns_near", Operation::ListSpawnsNear },
+    { "listCommands", "list_commands", Operation::ListCommands },
+    { "runCommand", "run_command", Operation::RunCommand }
 };
 
 struct BanTargetName
@@ -601,6 +605,38 @@ void WriteBody(JsonWriter& writer, ListSpawnsNearResponse const& list)
     writer.EndArray();
     writer.Key("totalFound"); writer.Uint(list.TotalFound);
     writer.Key("truncated"); writer.Bool(list.Truncated);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, ListCommandsResponse const& list)
+{
+    writer.Key("listCommands");
+    writer.StartObject();
+    writer.Key("commands");
+    writer.StartArray();
+    for (CommandInfo const& command : list.Commands)
+    {
+        writer.StartObject();
+        writer.Key("name"); WriteString(writer, command.Name);
+        writer.Key("help"); WriteString(writer, command.Help);
+        writer.Key("permission"); writer.Uint(command.Permission);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, RunCommandResponse const& run)
+{
+    writer.Key("runCommand");
+    writer.StartObject();
+    writer.Key("command"); WriteString(writer, run.Command);
+    writer.Key("success"); writer.Bool(run.Success);
+    writer.Key("output");
+    writer.StartArray();
+    for (std::string const& line : run.Output)
+        WriteString(writer, line);
+    writer.EndArray();
     writer.EndObject();
 }
 
@@ -1372,6 +1408,25 @@ Optional<std::string> ReadListSpawnsNear(rapidjson::Value const& body, ListSpawn
     return {};
 }
 
+Optional<std::string> ReadRunCommand(rapidjson::Value const& body, RunCommandRequest& request)
+{
+    std::string const limits = "runCommand.text must be 1 to " + std::to_string(MaxCommandTextLength)
+        + " bytes after trimming whitespace and one leading . or !";
+    rapidjson::Value const* text = FindField(body, "text", "text");
+    if (!text || !text->IsString())
+        return limits;
+
+    std::string_view command = TrimWhitespace({ text->GetString(), text->GetStringLength() });
+    if (command.starts_with('.') || command.starts_with('!'))
+        command = TrimWhitespace(command.substr(1));
+
+    if (command.empty() || command.size() > MaxCommandTextLength)
+        return limits;
+
+    request.Text.assign(command);
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -1418,6 +1473,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadMoveSpawn(body, request.MoveSpawn);
         case Operation::ListSpawnsNear:
             return ReadListSpawnsNear(body, request.ListSpawnsNear);
+        case Operation::RunCommand:
+            return ReadRunCommand(body, request.RunCommand);
         default:
             return {};
     }
@@ -1481,6 +1538,169 @@ Optional<std::vector<PlannedMail>> PlanMails(std::vector<StackableGrant> const& 
     return mails;
 }
 
+namespace
+{
+using Trinity::Impl::ChatCommands::COMMAND_DELIMITER;
+
+struct CommandTreeNode
+{
+    ConsoleCommand const* Command = nullptr;
+    std::map<std::string_view, CommandTreeNode, StringCompareLessI_T> Children;
+};
+
+struct CommandMatch
+{
+    CommandTreeNode const* Node = nullptr;
+    std::string_view Tail;
+    std::vector<std::string_view> Candidates;
+};
+
+CommandTreeNode BuildCommandTree(std::vector<ConsoleCommand> const& commands)
+{
+    CommandTreeNode root;
+    for (ConsoleCommand const& command : commands)
+    {
+        CommandTreeNode* node = &root;
+        for (std::string_view token : Trinity::Tokenize(command.Name, COMMAND_DELIMITER, false))
+            node = &node->Children[token];
+
+        if (node != &root)
+            node->Command = &command;
+    }
+
+    return root;
+}
+
+template <typename Usable>
+bool IsVisible(CommandTreeNode const& node, Usable const& usable)
+{
+    if (node.Command && usable(*node.Command))
+        return true;
+
+    return std::ranges::any_of(node.Children, [&usable](auto const& child) { return IsVisible(child.second, usable); });
+}
+
+template <typename Usable>
+CommandMatch MatchCommand(CommandTreeNode const& root, std::string_view text, Usable const& usable)
+{
+    CommandMatch match{ .Tail = text };
+    CommandTreeNode const* node = &root;
+    while (!match.Tail.empty())
+    {
+        auto [token, tail] = Trinity::Impl::ChatCommands::tokenize(match.Tail);
+        std::vector<std::pair<std::string_view const, CommandTreeNode> const*> found;
+        for (auto it = node->Children.lower_bound(token); it != node->Children.end() && StringStartsWithI(it->first, token); ++it)
+            if (IsVisible(it->second, usable))
+                found.push_back(&*it);
+
+        if (found.empty())
+            break;
+
+        if (found.size() > 1 && !StringEqualI(found.front()->first, token))
+        {
+            for (auto const* candidate : found)
+                match.Candidates.push_back(candidate->first);
+
+            match.Node = nullptr;
+            return match;
+        }
+
+        node = &found.front()->second;
+        match.Node = node;
+        match.Tail = tail;
+    }
+
+    return match;
+}
+
+constexpr std::string_view SecretCommands[] =
+{
+    "account set password", "account create", "account set 2fa", "account 2fa", "account password", "account email",
+    "bnetaccount set password", "bnetaccount create", "bnetaccount password"
+};
+
+Rejection CommandNotFound(std::string message)
+{
+    return { .Code = RejectionCode::NotFound, .Message = std::move(message), .Detail = RejectionDetail::CommandNotFound };
+}
+}
+
+std::string RedactCommandText(std::string_view text)
+{
+    std::vector<std::string_view> words = Trinity::Tokenize(text, COMMAND_DELIMITER, false);
+    for (std::string_view secret : SecretCommands)
+    {
+        std::vector<std::string_view> secretWords = Trinity::Tokenize(secret, COMMAND_DELIMITER, false);
+        if (words.size() <= secretWords.size())
+            continue;
+
+        if (!std::equal(secretWords.begin(), secretWords.end(), words.begin(), [](std::string_view word, std::string_view typed)
+            {
+                return StringStartsWithI(word, typed);
+            }))
+            continue;
+
+        std::string redacted;
+        for (std::size_t i = 0; i < secretWords.size(); ++i)
+            redacted.append(words[i]).push_back(COMMAND_DELIMITER);
+
+        return redacted.append("***");
+    }
+
+    return std::string(text);
+}
+
+ListCommandsResponse ListCommands(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions)
+{
+    ListCommandsResponse list;
+    for (ConsoleCommand const& command : commands)
+        if (command.Console && grantedPermissions.contains(command.Permission))
+            list.Commands.push_back({ .Name = command.Name, .Help = command.Help, .Permission = command.Permission });
+
+    std::ranges::sort(list.Commands, {}, &CommandInfo::Name);
+    return list;
+}
+
+std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleCommand> const& commands, std::set<uint32> const& grantedPermissions,
+    std::string_view text)
+{
+    while (text.starts_with(COMMAND_DELIMITER))
+        text.remove_prefix(1);
+    while (text.ends_with(COMMAND_DELIMITER))
+        text.remove_suffix(1);
+
+    CommandTreeNode const root = BuildCommandTree(commands);
+    auto runnable = [&grantedPermissions](ConsoleCommand const& command) { return command.Console && grantedPermissions.contains(command.Permission); };
+
+    CommandMatch match = MatchCommand(root, text, runnable);
+    if (!match.Candidates.empty())
+    {
+        std::string candidates;
+        for (std::string_view candidate : match.Candidates)
+            candidates.append(candidates.empty() ? "" : ", ").append(candidate);
+
+        return CommandNotFound("\"" + RedactCommandText(text) + "\" is ambiguous, it may mean " + candidates);
+    }
+
+    if (match.Node && match.Node->Command && runnable(*match.Node->Command))
+        return ResolvedCommand{ .Name = match.Node->Command->Name, .Arguments = std::string(match.Tail) };
+
+    CommandMatch any = MatchCommand(root, text, [](ConsoleCommand const&) { return true; });
+    if (any.Node && any.Node->Command)
+    {
+        ConsoleCommand const& command = *any.Node->Command;
+        if (!grantedPermissions.contains(command.Permission))
+            return Rejection{ .Code = RejectionCode::PermissionDenied, .Message = "the command \"" + command.Name + "\" needs permission "
+                + std::to_string(command.Permission), .RequiredPermission = command.Permission, .Detail = RejectionDetail::CommandNotPermitted };
+
+        if (!command.Console)
+            return Rejection{ .Code = RejectionCode::InvalidRequest, .Message = "the command \"" + command.Name
+                + "\" needs a character in the game and cannot run from the console", .Detail = RejectionDetail::CommandNeedsCharacter };
+    }
+
+    return CommandNotFound("there is no command \"" + RedactCommandText(text) + "\"");
+}
+
 std::string_view OperationName(Operation op)
 {
     for (OperationField const& field : OperationFields)
@@ -1527,6 +1747,9 @@ uint32 RequiredPermission(Operation op)
         case Operation::MoveSpawn:
         case Operation::ListSpawnsNear:
             return rbac::RBAC_PERM_ADMIN_WORLD_SPAWN;
+        case Operation::ListCommands:
+        case Operation::RunCommand:
+            return rbac::RBAC_PERM_ADMIN_COMMAND_RAW;
     }
 
     return 0;

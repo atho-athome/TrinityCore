@@ -80,6 +80,9 @@ std::string_view RejectionDetailName(RejectionDetail detail)
         case RejectionDetail::GridNotLoaded: return "REJECTION_DETAIL_GRID_NOT_LOADED";
         case RejectionDetail::SpawnNotFound: return "REJECTION_DETAIL_SPAWN_NOT_FOUND";
         case RejectionDetail::SpawnNotManageable: return "REJECTION_DETAIL_SPAWN_NOT_MANAGEABLE";
+        case RejectionDetail::CommandNotFound: return "REJECTION_DETAIL_COMMAND_NOT_FOUND";
+        case RejectionDetail::CommandNotPermitted: return "REJECTION_DETAIL_COMMAND_NOT_PERMITTED";
+        case RejectionDetail::CommandNeedsCharacter: return "REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER";
         default: return "REJECTION_DETAIL_UNSPECIFIED";
     }
 }

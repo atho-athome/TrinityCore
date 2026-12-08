@@ -18,6 +18,7 @@
 #ifndef TRINITYCORE_CHAT_H
 #define TRINITYCORE_CHAT_H
 
+#include "Common.h"
 #include "ObjectGuid.h"
 #include "StringFormat.h"
 #include <fmt/printf.h>
@@ -92,6 +93,10 @@ class TC_GAME_API ChatHandler
         // function with different implementation for chat/console
         virtual bool IsHumanReadable() const { return true; }
         virtual bool HasPermission(uint32 permission) const;
+        virtual bool HasConsoleSecurity() const { return IsConsole(); }
+        virtual AccountTypes GetSecurity() const;
+        virtual uint32 GetAccountId() const;
+        virtual std::string GetCommandAuthor(std::string_view consoleAuthor) const;
         virtual std::string GetNameLink() const;
         virtual bool needReportToTarget(Player* chr) const;
         virtual LocaleConstant GetSessionDbcLocale() const;

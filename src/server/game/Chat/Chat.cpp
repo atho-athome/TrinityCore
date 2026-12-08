@@ -54,6 +54,21 @@ bool ChatHandler::HasPermission(uint32 permission) const
     return m_session->HasPermission(permission);
 }
 
+AccountTypes ChatHandler::GetSecurity() const
+{
+    return m_session ? m_session->GetSecurity() : SEC_CONSOLE;
+}
+
+uint32 ChatHandler::GetAccountId() const
+{
+    return m_session ? m_session->GetAccountId() : 0;
+}
+
+std::string ChatHandler::GetCommandAuthor(std::string_view consoleAuthor) const
+{
+    return m_session ? m_session->GetPlayerName() : std::string(consoleAuthor);
+}
+
 std::string ChatHandler::GetNameLink() const
 {
     return GetNameLink(m_session->GetPlayer());
@@ -84,11 +99,11 @@ bool ChatHandler::HasLowerSecurityAccount(WorldSession* target, uint32 target_ac
     uint32 target_sec;
 
     // allow everything from console and RA console
-    if (!m_session)
+    if (HasConsoleSecurity())
         return false;
 
     // ignore only for non-players for non strong checks (when allow apply command at least to same sec level)
-    if (m_session->HasPermission(rbac::RBAC_PERM_CAN_IGNORE_LOWER_SECURITY_CHECK) && !strong && !sWorld->getBoolConfig(CONFIG_GM_LOWER_SECURITY))
+    if (HasPermission(rbac::RBAC_PERM_CAN_IGNORE_LOWER_SECURITY_CHECK) && !strong && !sWorld->getBoolConfig(CONFIG_GM_LOWER_SECURITY))
         return false;
 
     if (target)
@@ -99,7 +114,7 @@ bool ChatHandler::HasLowerSecurityAccount(WorldSession* target, uint32 target_ac
         return true;                                        // caller must report error for (target == nullptr && target_account == 0)
 
     AccountTypes target_ac_sec = AccountTypes(target_sec);
-    if (m_session->GetSecurity() < target_ac_sec || (strong && m_session->GetSecurity() <= target_ac_sec))
+    if (GetSecurity() < target_ac_sec || (strong && GetSecurity() <= target_ac_sec))
     {
         SendSysMessage(LANG_YOURS_SECURITY_IS_LOW);
         SetSentErrorMessage(true);

@@ -117,7 +117,7 @@ public:
             return false;
         }
 
-        std::string author = handler->GetSession() ? handler->GetSession()->GetPlayerName() : "Server";
+        std::string author = handler->GetCommandAuthor("Server");
 
         switch (sWorld->BanCharacter(name, durationStr, reasonStr, author))
         {
@@ -212,7 +212,7 @@ public:
                 break;
         }
 
-        std::string author = handler->GetSession() ? handler->GetSession()->GetPlayerName() : "Server";
+        std::string author = handler->GetCommandAuthor("Server");
 
         switch (sWorld->BanAccount(mode, nameOrIP, durationStr, reasonStr, author))
         {

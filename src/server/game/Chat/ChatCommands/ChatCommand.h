@@ -175,6 +175,14 @@ namespace Trinity::Impl::ChatCommands
         Trinity::ChatCommands::Console AllowConsole;
     };
 
+    struct ChatCommandDescription
+    {
+        std::string Name;
+        std::string Help;
+        uint32 Permission;
+        Trinity::ChatCommands::Console AllowConsole;
+    };
+
     class ChatCommandNode
     {
         friend struct FilteredCommandListIterator;
@@ -186,6 +194,8 @@ namespace Trinity::Impl::ChatCommands
             static bool TryExecuteCommand(ChatHandler& handler, std::string_view cmd);
             static void SendCommandHelpFor(ChatHandler& handler, std::string_view cmd);
             static std::vector<std::string> GetAutoCompletionsFor(ChatHandler const& handler, std::string_view cmd);
+            static std::vector<ChatCommandDescription> GetExecutableCommands(ChatHandler const& handler);
+            static Optional<bool> ExecuteCommand(ChatHandler& handler, std::string_view name, std::string_view args);
 
             ChatCommandNode() = default;
             ~ChatCommandNode() = default;
@@ -202,6 +212,8 @@ namespace Trinity::Impl::ChatCommands
 
             void ResolveNames(std::string name);
             void SendCommandHelp(ChatHandler& handler) const;
+            bool Invoke(ChatHandler& handler, std::string_view args) const;
+            void CollectExecutableCommands(ChatHandler const& handler, std::vector<ChatCommandDescription>& commands) const;
 
             bool IsVisible(ChatHandler const& who) const { return (IsInvokerVisible(who) || HasVisibleSubCommands(who)); }
             bool IsInvokerVisible(ChatHandler const& who) const;

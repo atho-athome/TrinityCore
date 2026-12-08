@@ -307,21 +307,8 @@ namespace Trinity::Impl::ChatCommands
 
     if (cmd)
     { /* if we matched a command at some point, invoke it */
-        handler.SetSentErrorMessage(false);
-        if (cmd->IsInvokerVisible(handler) && cmd->_invoker(&handler, oldTail))
-        { /* invocation succeeded, log this */
-            if (!handler.IsConsole())
-                LogCommandUsage(*handler.GetSession(), cmd->_permission.RequiredPermission, cmdStr);
-
-            // let modules refresh what they cached after any successful .reload
-            if (StringEqualI(std::string_view(path).substr(0, path.find(COMMAND_DELIMITER)), "reload"))
-                sScriptMgr->OnAfterReload(path);
-        }
-        else if (!handler.HasSentErrorMessage())
-        { /* invocation failed, we should show usage */
-            cmd->SendCommandHelp(handler);
-            handler.SetSentErrorMessage(true);
-        }
+        if (cmd->Invoke(handler, oldTail) && !handler.IsConsole())
+            LogCommandUsage(*handler.GetSession(), cmd->_permission.RequiredPermission, cmdStr);
         return true;
     }
 
@@ -475,6 +462,71 @@ namespace Trinity::Impl::ChatCommands
             vec.emplace_back(possibility(it->first));
         return vec;
     }
+}
+
+/*static*/ std::vector<Trinity::Impl::ChatCommands::ChatCommandDescription>
+Trinity::Impl::ChatCommands::ChatCommandNode::GetExecutableCommands(ChatHandler const& handler)
+{
+    std::vector<ChatCommandDescription> commands;
+    for (auto const& [name, cmd] : GetTopLevelMap())
+        cmd.CollectExecutableCommands(handler, commands);
+    return commands;
+}
+
+void Trinity::Impl::ChatCommands::ChatCommandNode::CollectExecutableCommands(ChatHandler const& handler, std::vector<ChatCommandDescription>& commands) const
+{
+    if (_invoker)
+    {
+        std::string help;
+        if (std::holds_alternative<TrinityStrings>(_help))
+            help = handler.GetTrinityString(std::get<TrinityStrings>(_help));
+        else if (std::holds_alternative<std::string>(_help))
+            help = std::get<std::string>(_help);
+
+        commands.push_back({ .Name = _name, .Help = std::move(help), .Permission = _permission.RequiredPermission, .AllowConsole = _permission.AllowConsole });
+    }
+
+    for (auto const& [name, cmd] : _subCommands)
+        cmd.CollectExecutableCommands(handler, commands);
+}
+
+/*static*/ Optional<bool> Trinity::Impl::ChatCommands::ChatCommandNode::ExecuteCommand(ChatHandler& handler, std::string_view name, std::string_view args)
+{
+    ChatCommandNode const* cmd = nullptr;
+    ChatSubCommandMap const* map = &GetTopLevelMap();
+    for (std::string_view token : Trinity::Tokenize(name, COMMAND_DELIMITER, false))
+    {
+        auto it = map->find(token);
+        if (it == map->end())
+            return {};
+
+        cmd = &it->second;
+        map = &cmd->_subCommands;
+    }
+
+    if (!cmd || !cmd->IsInvokerVisible(handler))
+        return {};
+
+    return cmd->Invoke(handler, args);
+}
+
+bool Trinity::Impl::ChatCommands::ChatCommandNode::Invoke(ChatHandler& handler, std::string_view args) const
+{
+    handler.SetSentErrorMessage(false);
+    if (IsInvokerVisible(handler) && _invoker(&handler, args))
+    {
+        // let modules refresh what they cached after any successful .reload
+        if (StringEqualI(std::string_view(_name).substr(0, _name.find(COMMAND_DELIMITER)), "reload"))
+            sScriptMgr->OnAfterReload(_name);
+        return true;
+    }
+
+    if (!handler.HasSentErrorMessage())
+    {
+        SendCommandHelp(handler);
+        handler.SetSentErrorMessage(true);
+    }
+    return false;
 }
 
 bool Trinity::Impl::ChatCommands::ChatCommandNode::IsInvokerVisible(ChatHandler const& who) const

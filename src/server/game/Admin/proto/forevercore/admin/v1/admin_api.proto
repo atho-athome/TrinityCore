@@ -50,6 +50,8 @@ message AdminRequest {
     DeleteSpawnRequest delete_spawn = 31;
     MoveSpawnRequest move_spawn = 32;
     ListSpawnsNearRequest list_spawns_near = 33;
+    ListCommandsRequest list_commands = 34;
+    RunCommandRequest run_command = 35;
   }
 }
 
@@ -81,6 +83,8 @@ message AdminResponse {
     DeleteSpawnResponse delete_spawn = 31;
     SpawnResponse move_spawn = 32;
     ListSpawnsNearResponse list_spawns_near = 33;
+    ListCommandsResponse list_commands = 34;
+    RunCommandResponse run_command = 35;
   }
 }
 
@@ -124,6 +128,9 @@ enum RejectionDetail {
   REJECTION_DETAIL_GRID_NOT_LOADED = 25;
   REJECTION_DETAIL_SPAWN_NOT_FOUND = 26;
   REJECTION_DETAIL_SPAWN_NOT_MANAGEABLE = 27;
+  REJECTION_DETAIL_COMMAND_NOT_FOUND = 28;
+  REJECTION_DETAIL_COMMAND_NOT_PERMITTED = 29;
+  REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER = 30;
 }
 
 message Rejection {
@@ -510,6 +517,29 @@ message ListSpawnsNearResponse {
   repeated SpawnInfo spawns = 1;
   uint32 total_found = 2;
   bool truncated = 3;
+}
+
+message ListCommandsRequest {
+}
+
+message CommandInfo {
+  string name = 1;
+  string help = 2;
+  uint32 permission = 3;
+}
+
+message ListCommandsResponse {
+  repeated CommandInfo commands = 1;
+}
+
+message RunCommandRequest {
+  string text = 1;
+}
+
+message RunCommandResponse {
+  string command = 1;
+  bool success = 2;
+  repeated string output = 3;
 }
 
 message GetItemTooltipsRequest {
