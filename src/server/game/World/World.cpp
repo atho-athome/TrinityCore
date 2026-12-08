@@ -101,6 +101,7 @@
 #include "SkillExtraItems.h"
 #include "SmartScriptMgr.h"
 #include "SpellMgr.h"
+#include "SpellProvenance.h"
 #include "SupportMgr.h"
 #include "TaxiPathGraph.h"
 #include "TerrainMgr.h"
@@ -1483,6 +1484,11 @@ bool World::SetInitialWorldSettings()
 
     TC_LOG_INFO("server.loading", "Initialize data stores...");
     ///- Load DB2s
+    if (sConfigMgr->GetBoolDefault("Admin.Enable", false))
+    {
+        DB2StorageBase::SetKeepFileRecords(true);
+        sSpellMgr->EnableSpellProvenance();
+    }
     m_availableDbcLocaleMask = sDB2Manager.LoadStores(m_dataPath, m_defaultDbcLocale);
     if (!(m_availableDbcLocaleMask & (1 << m_defaultDbcLocale)))
     {
@@ -1547,25 +1553,37 @@ bool World::SetInitialWorldSettings()
 
     TC_LOG_INFO("server.loading", "Loading serverside spells...");
     sSpellMgr->LoadSpellInfoServerside();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Serverside, "serverside_spell");
 
     TC_LOG_INFO("server.loading", "Loading SpellInfo corrections...");
     sSpellMgr->LoadSpellInfoCorrections();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Correction, "LoadSpellInfoCorrections");
 
     TC_LOG_INFO("server.loading", "Loading classic spell values...");
     sSpellMgr->LoadClassicCreatureSpellTwins();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "classic_spell_twin");
     sSpellMgr->LoadClassicSpellInfo();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "classic_spell_info");
     sSpellMgr->LoadClassicTwinChannels();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "classic_spell_twin");
     sSpellMgr->LoadClassicSpellEffects();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "classic_spell_effect");
     sSpellMgr->LoadClassicSpellValues();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "classic_spell_value");
     sSpellMgr->LoadClassicSpellCosts();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "classic_spell_cost");
     sSpellMgr->LoadForeverSpellApShares();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "forever_spell_ap_share");
     sSpellMgr->LoadForeverVanillaAoe();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Classic, "LoadForeverVanillaAoe");
 
     TC_LOG_INFO("server.loading", "Loading SkillLineAbilityMultiMap Data...");
     sSpellMgr->LoadSkillLineAbilityMap();
 
     TC_LOG_INFO("server.loading", "Loading SpellInfo custom attributes...");
     sSpellMgr->LoadSpellInfoCustomAttributes();
+    sSpellMgr->RecordSpellProvenance(SpellLayer::Correction, "LoadSpellInfoCustomAttributes");
+    sSpellMgr->FinishSpellProvenance();
 
     TC_LOG_INFO("server.loading", "Loading SpellInfo diminishing infos...");
     sSpellMgr->LoadSpellInfoDiminishing();

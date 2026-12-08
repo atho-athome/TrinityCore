@@ -22,6 +22,7 @@
 #include "Define.h"
 #include "ObjectGuid.h"
 #include "Optional.h"
+#include "SpellProvenance.h"
 #include <set>
 #include <string>
 #include <string_view>
@@ -53,7 +54,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 13 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 14 };
 
 struct HandshakeResponse
 {
@@ -92,7 +93,8 @@ enum class Operation : uint8
     RunCommand,
     ListReloadTables,
     ReloadTable,
-    GetTemplate
+    GetTemplate,
+    GetSpellInfo
 };
 
 enum class BanTarget : uint32
@@ -338,6 +340,12 @@ struct GetTemplateRequest
     uint32 Id = 0;
 };
 
+struct GetSpellInfoRequest
+{
+    uint32 SpellId = 0;
+    uint32 Difficulty = 0;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -365,6 +373,7 @@ struct AdminRequest
     RunCommandRequest RunCommand;
     ReloadTableRequest ReloadTable;
     GetTemplateRequest GetTemplate;
+    GetSpellInfoRequest GetSpellInfo;
 };
 
 struct StackableGrant
@@ -687,6 +696,15 @@ struct GetTemplateResponse
     std::vector<TemplateField> Fields;
 };
 
+struct GetSpellInfoResponse
+{
+    uint32 SpellId = 0;
+    uint32 Difficulty = 0;
+    bool Found = false;
+    bool ProvenanceRecorded = false;
+    std::vector<SpellInfoField> Fields;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -694,7 +712,7 @@ struct AdminResponse
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
-        GetTemplateResponse> Result;
+        GetTemplateResponse, GetSpellInfoResponse> Result;
 };
 
 struct PlayerLoginEvent

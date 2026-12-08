@@ -19,6 +19,7 @@
 #define DB2_DATABASE_LOADER_H
 
 #include "DB2FileLoader.h"
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -37,7 +38,8 @@ class TC_SHARED_API DB2DatabaseLoader
 public:
     DB2DatabaseLoader(std::string_view storageName, DB2LoadInfo const* loadInfo) : _storageName(storageName), _loadInfo(loadInfo) { }
 
-    char* Load(bool custom, uint32& records, char**& indexTable, std::vector<char*>& stringPool, uint32& minId);
+    char* Load(bool custom, uint32& records, char**& indexTable, std::vector<char*>& stringPool, uint32& minId,
+        std::function<void(uint32 id, char const* record)> const& beforeWrite = {});
     void LoadStrings(bool custom, LocaleConstant locale, uint32 records, char** indexTable, std::vector<char*>& stringPool);
     static char* AddString(char const** holder, std::string_view value);
 

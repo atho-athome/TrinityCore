@@ -21,6 +21,8 @@
 #include "Common.h"
 #include "Errors.h"
 #include "DBStorageIterator.h"
+#include <memory>
+#include <unordered_map>
 #include <vector>
 
 class ByteBuffer;
@@ -63,6 +65,10 @@ public:
     // call once after all Load* calls
     void ConvertToStructLayout();
 
+    static void SetKeepFileRecords(bool keep);
+    void SwapFileRecords();
+    void DiscardFileRecords();
+
 protected:
     uint32 _tableHash;
     uint32 _layoutHash;
@@ -85,6 +91,15 @@ protected:
 
     DB2LoadInfo const* _fileLoadInfo;
     std::vector<FileFieldMove> _fileFieldMoves;
+
+    struct FileRecord
+    {
+        std::unique_ptr<char[]> Bytes;
+        char* Added = nullptr;
+    };
+
+    std::unordered_map<uint32, FileRecord> _fileRecords;
+    static bool _keepFileRecords;
 
     friend class UnitTestDataLoader;
 };

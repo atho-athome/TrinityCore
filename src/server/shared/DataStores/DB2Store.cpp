@@ -22,6 +22,7 @@
 #include "DB2Meta.h"
 #include "Log.h"
 #include "StringFormat.h"
+#include <algorithm>
 #include <cstring>
 
 DB2StorageBase::DB2StorageBase(char const* fileName, DB2LoadInfo const* loadInfo)
@@ -172,13 +173,57 @@ void DB2StorageBase::LoadStringsFrom(std::string const& path, LocaleConstant loc
             _stringPool.push_back(stringBlock);
 }
 
+bool DB2StorageBase::_keepFileRecords = false;
+
+void DB2StorageBase::SetKeepFileRecords(bool keep)
+{
+    _keepFileRecords = keep;
+}
+
 void DB2StorageBase::LoadFromDB()
 {
     DB2DatabaseLoader loader(_fileName, GetFileLoadInfo());
 
-    _dataTableEx[0] = loader.Load(false, _indexTableSize, _indexTable, _stringPool, _minId);
-    _dataTableEx[1] = loader.Load(true, _indexTableSize, _indexTable, _stringPool, _minId);
+    std::function<void(uint32, char const*)> keepFileRecord;
+    if (_keepFileRecords && !_fileLoadInfo)
+    {
+        uint32 recordSize = _loadInfo->Meta->GetRecordSize();
+        keepFileRecord = [this, recordSize](uint32 id, char const* record)
+        {
+            auto [saved, inserted] = _fileRecords.try_emplace(id);
+            if (inserted && record)
+            {
+                saved->second.Bytes = std::make_unique<char[]>(recordSize);
+                memcpy(saved->second.Bytes.get(), record, recordSize);
+            }
+        };
+    }
+
+    _dataTableEx[0] = loader.Load(false, _indexTableSize, _indexTable, _stringPool, _minId, keepFileRecord);
+    _dataTableEx[1] = loader.Load(true, _indexTableSize, _indexTable, _stringPool, _minId, keepFileRecord);
     _stringPool.shrink_to_fit();
+}
+
+void DB2StorageBase::SwapFileRecords()
+{
+    uint32 recordSize = _loadInfo->Meta->GetRecordSize();
+    for (auto& [id, saved] : _fileRecords)
+    {
+        if (id >= _indexTableSize)
+            continue;
+        if (saved.Bytes)
+        {
+            if (char* record = _indexTable[id])
+                std::swap_ranges(record, record + recordSize, saved.Bytes.get());
+        }
+        else
+            std::swap(_indexTable[id], saved.Added);
+    }
+}
+
+void DB2StorageBase::DiscardFileRecords()
+{
+    std::unordered_map<uint32, FileRecord>().swap(_fileRecords);
 }
 
 void DB2StorageBase::LoadStringsFromDB(LocaleConstant locale)

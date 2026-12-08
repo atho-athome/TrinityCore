@@ -19,6 +19,7 @@
 #include "AccountMgr.h"
 #include "AdminCommandHandler.h"
 #include "AdminSpawns.h"
+#include "AdminSpells.h"
 #include "AdminTemplates.h"
 #include "AdminTls.h"
 #include "CharacterCache.h"
@@ -685,6 +686,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return HandleListSpawnsNear(request);
         case Operation::GetTemplate:
             return HandleGetTemplate(request);
+        case Operation::GetSpellInfo:
+            return HandleGetSpellInfo(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:
