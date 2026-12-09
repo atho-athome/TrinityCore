@@ -295,7 +295,9 @@ otherwise `ERR code=invalid`. Only creatures; game objects stay in the web panel
   - no position field: the sender's position and orientation;
   - `front`, `right`: that many yards in front of and to the right of the sender (negative: behind, to the left),
     each an optional `-`, digits and optionally `.` and digits, `-100` to `100`, not both `0`; orientation the
-    sender's; `z` is the map height at that point, searched from the sender's height;
+    sender's; `z` is the map height at that point, searched down from the sender's height and from as high above
+    it as the offset is long (a climb of up to 45 degrees, plus 2 yards), whichever ground lies nearer to the
+    sender's height (uphill ground, but indoors the floor rather than the roof);
   - `map`, `x`, `y` (world map click, `C_Map.GetWorldPosFromMapPos`): `map` digits, `x` and `y` an optional `-`,
     digits and optionally `.` and digits; on the sender's map in the sender's instance and phase, otherwise the map
     must be a world map (no instance, battleground or arena) and the spawn goes into its base map in phase `0`; `z` is the highest ground

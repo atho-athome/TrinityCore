@@ -520,6 +520,18 @@ std::pair<float, float> OffsetPoint(Location const& from, float front, float rig
     return { from.X + front * cosine + right * sine, from.Y + front * sine - right * cosine };
 }
 
+Optional<float> OffsetGround(float feetZ, float front, float right, std::function<float(float z, float searchDistance)> const& groundBelow)
+{
+    constexpr float ClimbMargin = 2.0f;
+
+    float const rise = std::hypot(front, right) + ClimbMargin;
+    Optional<float> nearest;
+    for (float const ground : { groundBelow(feetZ + Z_OFFSET_FIND_HEIGHT, DEFAULT_HEIGHT_SEARCH), groundBelow(feetZ + rise, rise + DEFAULT_HEIGHT_SEARCH) })
+        if (ground > INVALID_HEIGHT && (!nearest || std::fabs(ground - feetZ) < std::fabs(*nearest - feetZ)))
+            nearest = ground;
+    return nearest;
+}
+
 Location ClickedSpot(Location const& here, SpawnPlace const& place, float z)
 {
     if (place.MapId == here.MapId)
@@ -2311,11 +2323,14 @@ std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace cons
             if (!MapManager::IsValidMapCoord(here->MapId, x, y))
                 return ErrorCode::NoGround;
 
-            float const z = player->GetMapHeight(x, y, here->Z);
-            if (z <= INVALID_HEIGHT)
+            Optional<float> const z = OffsetGround(here->Z, place.Front, place.Right, [player, x, y](float probeZ, float searchDistance)
+            {
+                return player->GetMap()->GetHeight(player->GetPhaseShift(), x, y, probeZ, true, searchDistance);
+            });
+            if (!z)
                 return ErrorCode::NoGround;
 
-            return Location{ .MapId = here->MapId, .InstanceId = here->InstanceId, .X = x, .Y = y, .Z = z, .Orientation = here->Orientation,
+            return Location{ .MapId = here->MapId, .InstanceId = here->InstanceId, .X = x, .Y = y, .Z = *z, .Orientation = here->Orientation,
                 .PhaseId = here->PhaseId };
         }
         case SpawnPosition::Map:

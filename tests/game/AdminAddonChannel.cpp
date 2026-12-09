@@ -1965,6 +1965,45 @@ TEST_CASE("An offset spawn lies that many yards in front of and to the right of 
     CHECK(left.second == Catch::Approx(205.0f));
 }
 
+TEST_CASE("An offset spawn finds ground above the sender's feet uphill and keeps the floor nearest to the feet indoors", "[admin][addon]")
+{
+    constexpr float None = -200000.0f;
+    auto layers = [](std::vector<float> surfaces)
+    {
+        return [surfaces = std::move(surfaces)](float z, float searchDistance)
+        {
+            float found = None;
+            for (float const surface : surfaces)
+                if (surface <= z && surface >= z - searchDistance && surface > found)
+                    found = surface;
+            return found;
+        };
+    };
+
+    Optional<float> const uphill = OffsetGround(50.0f, 20.0f, 0.0f, layers({ 53.0f }));
+    REQUIRE(uphill);
+    CHECK(*uphill == 53.0f);
+
+    Optional<float> const steep = OffsetGround(50.0f, 0.0f, -100.0f, layers({ 145.0f }));
+    REQUIRE(steep);
+    CHECK(*steep == 145.0f);
+
+    Optional<float> const overCave = OffsetGround(50.0f, 20.0f, 5.0f, layers({ 30.0f, 53.0f }));
+    REQUIRE(overCave);
+    CHECK(*overCave == 53.0f);
+
+    Optional<float> const indoors = OffsetGround(50.0f, 10.0f, 0.0f, layers({ 50.0f, 55.0f, 58.0f }));
+    REQUIRE(indoors);
+    CHECK(*indoors == 50.0f);
+
+    Optional<float> const downhill = OffsetGround(50.0f, -30.0f, 0.0f, layers({ 30.0f }));
+    REQUIRE(downhill);
+    CHECK(*downhill == 30.0f);
+
+    CHECK_FALSE(OffsetGround(50.0f, 20.0f, 0.0f, layers({})));
+    CHECK_FALSE(OffsetGround(50.0f, 10.0f, 0.0f, layers({ 80.0f })));
+}
+
 TEST_CASE("A world map click on the sender's map spawns in the sender's instance and phase, on another map in its base map without phase", "[admin][addon]")
 {
     Location const here{ .MapId = 0, .InstanceId = 3, .X = -9460.0f, .Y = 62.5f, .Z = 56.8f, .Orientation = 1.5f, .PhaseId = 169 };
