@@ -18,6 +18,7 @@
 #include "AdminService.h"
 #include "AccountMgr.h"
 #include "AdminCommandHandler.h"
+#include "AdminQuests.h"
 #include "AdminSpawns.h"
 #include "AdminSpells.h"
 #include "AdminTemplates.h"
@@ -690,6 +691,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return HandleGetSpellInfo(request);
         case Operation::GetLiveObject:
             return HandleGetLiveObject(request);
+        case Operation::GetQuestHolders:
+            return HandleGetQuestHolders(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:

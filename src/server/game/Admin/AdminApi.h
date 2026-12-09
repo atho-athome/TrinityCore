@@ -54,7 +54,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 15 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 16 };
 
 struct HandshakeResponse
 {
@@ -95,7 +95,8 @@ enum class Operation : uint8
     ReloadTable,
     GetTemplate,
     GetSpellInfo,
-    GetLiveObject
+    GetLiveObject,
+    GetQuestHolders
 };
 
 enum class BanTarget : uint32
@@ -352,6 +353,11 @@ struct GetSpellInfoRequest
     uint32 Difficulty = 0;
 };
 
+struct GetQuestHoldersRequest
+{
+    uint32 QuestId = 0;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -381,6 +387,7 @@ struct AdminRequest
     GetTemplateRequest GetTemplate;
     GetSpellInfoRequest GetSpellInfo;
     GetLiveObjectRequest GetLiveObject;
+    GetQuestHoldersRequest GetQuestHolders;
 };
 
 struct StackableGrant
@@ -750,6 +757,49 @@ struct GetSpellInfoResponse
     std::vector<SpellInfoField> Fields;
 };
 
+enum class QuestHolderStatus : uint8
+{
+    Unspecified = 0,
+    Incomplete = 1,
+    Complete = 2,
+    Failed = 3
+};
+
+struct QuestObjectiveProgress
+{
+    uint32 ObjectiveId = 0;
+    int32 StorageIndex = 0;
+    uint32 Type = 0;
+    int32 ObjectId = 0;
+    int32 Amount = 0;
+    int32 Count = 0;
+    bool Complete = false;
+    std::string Description;
+};
+
+struct QuestHolder
+{
+    uint64 Guid = 0;
+    std::string Name;
+    uint32 AccountId = 0;
+    uint32 Level = 0;
+    uint32 Race = 0;
+    uint32 ClassId = 0;
+    uint32 MapId = 0;
+    uint32 ZoneId = 0;
+    QuestHolderStatus Status = QuestHolderStatus::Unspecified;
+    int64 TimerEndsAtUnix = 0;
+    std::vector<QuestObjectiveProgress> Objectives;
+};
+
+struct GetQuestHoldersResponse
+{
+    uint32 QuestId = 0;
+    bool Found = false;
+    std::string Title;
+    std::vector<QuestHolder> Holders;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -757,7 +807,7 @@ struct AdminResponse
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
-        GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse> Result;
+        GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse> Result;
 };
 
 struct PlayerLoginEvent
