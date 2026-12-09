@@ -291,6 +291,26 @@ TEST_CASE("A permission change needs a reason of at most 255 bytes", "[admin]")
     CHECK(std::get<AdminRequest>(atLimit).SetAccountPermission.Reason.size() == 255);
 }
 
+TEST_CASE("A panel request checks the permissions loaded from the database, an addon request the ones it was granted", "[admin][security]")
+{
+    std::set<uint32> const loaded = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW };
+    uint32 loads = 0;
+    auto load = [&]
+    {
+        ++loads;
+        return loaded;
+    };
+
+    std::set<uint32> const panel = OperatorPermissions({}, load);
+    CHECK(panel == loaded);
+    CHECK(loads == 1);
+    CHECK_FALSE(CheckPermission(Operation::ServerStatus, panel).has_value());
+
+    std::set<uint32> const granted = { rbac::RBAC_PERM_ADMIN_ADDON_USE };
+    CHECK(OperatorPermissions(granted, load) == granted);
+    CHECK(loads == 1);
+}
+
 TEST_CASE("Setting an account permission needs the role management permission", "[admin]")
 {
     std::set<uint32> roleManager = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_ROLES_MANAGE };

@@ -607,15 +607,12 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
 {
     AdminRequest const& request = operation->Request;
 
-    std::set<uint32> permissions;
-    if (operation->Granted)
-        permissions = *operation->Granted;
-    else
+    std::set<uint32> const permissions = OperatorPermissions(operation->Granted, [&]
     {
         rbac::RBACData operatorRbac(request.Context.OperatorAccountId, "", _realmId, operation->SecurityLevel);
         operatorRbac.LoadFromDBCallback(operation->Permissions);
-        permissions = permissions;
-    }
+        return operatorRbac.GetPermissions();
+    });
 
     if (Optional<Rejection> denied = CheckPermission(request, permissions))
     {

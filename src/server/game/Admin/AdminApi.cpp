@@ -2589,6 +2589,13 @@ Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grante
     return PermissionDenied(required);
 }
 
+std::set<uint32> OperatorPermissions(Optional<std::set<uint32>> const& granted, std::function<std::set<uint32>()> const& loadFromDb)
+{
+    if (granted)
+        return *granted;
+    return loadFromDb();
+}
+
 Optional<Rejection> CheckPermission(AdminRequest const& request, std::set<uint32> const& grantedPermissions)
 {
     if (Optional<Rejection> denied = CheckPermission(request.Op, grantedPermissions))

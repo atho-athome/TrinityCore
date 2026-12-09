@@ -23,6 +23,7 @@
 #include "ObjectGuid.h"
 #include "Optional.h"
 #include "SpellProvenance.h"
+#include <functional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -1055,6 +1056,7 @@ TC_GAME_API int64 ReportedRespawnAtUnix(LiveState state, int64 respawnAtUnix);
 TC_GAME_API uint32 RequiredPermission(Operation op);
 TC_GAME_API Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grantedPermissions);
 TC_GAME_API Optional<Rejection> CheckPermission(AdminRequest const& request, std::set<uint32> const& grantedPermissions);
+TC_GAME_API std::set<uint32> OperatorPermissions(Optional<std::set<uint32>> const& granted, std::function<std::set<uint32>()> const& loadFromDb);
 }
 
 #endif
