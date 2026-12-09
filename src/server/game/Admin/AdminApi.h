@@ -834,6 +834,7 @@ TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<
 
 TC_GAME_API std::string_view OperationName(Operation op);
 TC_GAME_API LiveState DeriveLiveState(LiveObjectCondition object, bool gridLoaded, int64 respawnAtUnix);
+TC_GAME_API int64 ReportedRespawnAtUnix(LiveState state, int64 respawnAtUnix);
 
 TC_GAME_API uint32 RequiredPermission(Operation op);
 TC_GAME_API Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grantedPermissions);

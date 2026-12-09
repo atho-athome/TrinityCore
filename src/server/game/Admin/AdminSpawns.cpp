@@ -297,10 +297,11 @@ SpawnInfo DescribePersistent(SpawnKind kind, SpawnData const& data, Map const* m
         SetPosition(info, *live);
         info.InWorld = live->IsInWorld();
     }
-    info.RespawnAtUnix = map ? int64(map->GetRespawnTime(SpawnTypeOf(kind), data.spawnId)) : 0;
-    if (!info.RespawnAtUnix)
-        info.RespawnAtUnix = ObjectRespawnAtUnix(live);
-    info.State = DeriveLiveState(ConditionOf(live), info.GridLoaded, info.RespawnAtUnix);
+    int64 respawnAtUnix = map ? int64(map->GetRespawnTime(SpawnTypeOf(kind), data.spawnId)) : 0;
+    if (!respawnAtUnix)
+        respawnAtUnix = ObjectRespawnAtUnix(live);
+    info.State = DeriveLiveState(ConditionOf(live), info.GridLoaded, respawnAtUnix);
+    info.RespawnAtUnix = ReportedRespawnAtUnix(info.State, respawnAtUnix);
     return info;
 }
 

@@ -2163,6 +2163,11 @@ LiveState DeriveLiveState(LiveObjectCondition object, bool gridLoaded, int64 res
     return respawnAtUnix ? LiveState::Respawning : LiveState::NotSpawned;
 }
 
+int64 ReportedRespawnAtUnix(LiveState state, int64 respawnAtUnix)
+{
+    return state == LiveState::Respawning || state == LiveState::GridNotLoaded ? respawnAtUnix : 0;
+}
+
 Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grantedPermissions)
 {
     uint32 required = RequiredPermission(op);

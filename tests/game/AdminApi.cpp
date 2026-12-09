@@ -2094,6 +2094,15 @@ TEST_CASE("A despawned object in the world respawns when a respawn is pending, o
     CHECK(DeriveLiveState(LiveObjectCondition::Despawned, true, 0) == LiveState::NotSpawned);
 }
 
+TEST_CASE("A spawn reports its respawn time only while it respawns or its grid is not loaded", "[admin]")
+{
+    CHECK(ReportedRespawnAtUnix(LiveState::Respawning, 1796000900) == 1796000900);
+    CHECK(ReportedRespawnAtUnix(LiveState::GridNotLoaded, 1796000900) == 1796000900);
+    CHECK(ReportedRespawnAtUnix(LiveState::Alive, 1796000900) == 0);
+    CHECK(ReportedRespawnAtUnix(LiveState::Dead, 1796000900) == 0);
+    CHECK(ReportedRespawnAtUnix(LiveState::NotSpawned, 1796000900) == 0);
+}
+
 TEST_CASE("Reading the live object of a spawn needs the content view permission", "[admin]")
 {
     std::set<uint32> viewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
