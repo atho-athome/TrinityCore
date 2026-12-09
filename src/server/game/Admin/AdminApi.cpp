@@ -2135,14 +2135,6 @@ uint32 RequiredPermission(Operation op)
     return 0;
 }
 
-namespace
-{
-uint32 AlternativePermission(Operation op)
-{
-    return op == Operation::ListSpawnsNear ? uint32(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW) : 0;
-}
-}
-
 LiveState DeriveLiveState(LiveObjectCondition object, bool gridLoaded, int64 respawnAtUnix)
 {
     switch (object)
@@ -2174,7 +2166,7 @@ Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grante
     if (required && grantedPermissions.contains(required))
         return {};
 
-    if (uint32 alternative = AlternativePermission(op); alternative && grantedPermissions.contains(alternative))
+    if (op == Operation::ListSpawnsNear && grantedPermissions.contains(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
         return {};
 
     return PermissionDenied(required);

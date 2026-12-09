@@ -985,6 +985,17 @@ AdminResponse HandleGetLiveObject(AdminRequest const& request)
                 Trinity::StringFormat("{}: map {} has no running instance {}", field, data->mapId, ref.InstanceId));
 
         WorldObject const* live = LiveCopy(ref.Kind, map, ref.SpawnId);
+        if (!map)
+            sMapMgr->DoForAllMapsWithMapId(data->mapId, [&](Map* instance)
+            {
+                if (live)
+                    return;
+                if (WorldObject const* copy = LiveCopy(ref.Kind, instance, ref.SpawnId))
+                {
+                    map = instance;
+                    live = copy;
+                }
+            });
         response.Spawn = DescribePersistent(ref.Kind, *data, map, live);
         DescribeServerValue(*data, response);
         if (live)
