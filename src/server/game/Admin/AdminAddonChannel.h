@@ -198,6 +198,14 @@ struct ItemHit
     std::string Name;
 };
 
+struct CreatureHit
+{
+    uint32 Entry = 0;
+    uint32 MinLevel = 0;
+    uint32 MaxLevel = 0;
+    std::string Name;
+};
+
 struct DetachedAction
 {
     std::future<AdminResponse> Response;
@@ -231,6 +239,10 @@ TC_GAME_API bool ItemNameMatches(std::string_view name, ItemQuery const& query);
 TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
 
 TC_GAME_API void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit);
+
+TC_GAME_API Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits);
+
+TC_GAME_API void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit);
 
 TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now);
 
@@ -273,6 +285,7 @@ public:
         virtual int64 Now() = 0;
         virtual void Detach(DetachedAction action) = 0;
         virtual std::vector<ItemHit> FindItems(ItemQuery const& query) = 0;
+        virtual std::vector<CreatureHit> FindCreatures(ItemQuery const& query) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -296,6 +309,8 @@ private:
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
     Message RunItemSearch(Message const& request, Clock::time_point now);
+    Message RunCreatureSearch(Message const& request, Clock::time_point now);
+    bool TakeSearchToken(Clock::time_point now);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
     void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
@@ -362,6 +377,7 @@ public:
     int64 Now() override;
     void Detach(DetachedAction action) override;
     std::vector<ItemHit> FindItems(ItemQuery const& query) override;
+    std::vector<CreatureHit> FindCreatures(ItemQuery const& query) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

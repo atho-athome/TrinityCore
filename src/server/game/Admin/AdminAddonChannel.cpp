@@ -22,6 +22,8 @@
 #include "AdminService.h"
 #include "CharacterCache.h"
 #include "ChatPackets.h"
+#include "CreatureData.h"
+#include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "Group.h"
@@ -434,9 +436,12 @@ Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
     return message;
 }
 
-void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
+namespace
 {
-    auto byEntry = [](ItemHit const& left, ItemHit const& right) { return left.Entry < right.Entry; };
+template <typename Hit>
+void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
+{
+    auto byEntry = [](Hit const& left, Hit const& right) { return left.Entry < right.Entry; };
     if (hits.size() <= MaxItemSearchHits)
     {
         hits.push_back(std::move(hit));
@@ -450,6 +455,31 @@ void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
     std::ranges::pop_heap(hits, byEntry);
     hits.back() = std::move(hit);
     std::ranges::push_heap(hits, byEntry);
+}
+}
+
+void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
+{
+    KeepLowestHit(hits, std::move(hit));
+}
+
+Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits)
+{
+    std::ranges::sort(hits, {}, &CreatureHit::Entry);
+    std::size_t const count = std::min(hits.size(), MaxItemSearchHits);
+
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
+    if (hits.size() > MaxItemSearchHits)
+        message.Payload.emplace_back("more", "1");
+    for (std::size_t i = 0; i < count; ++i)
+        message.Payload.emplace_back("c" + std::to_string(i + 1),
+            Trinity::StringFormat("{},{},{},{}", hits[i].Entry, hits[i].MinLevel, hits[i].MaxLevel, hits[i].Name));
+    return message;
+}
+
+void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit)
+{
+    KeepLowestHit(hits, std::move(hit));
 }
 
 Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now)
@@ -918,6 +948,9 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
     if (request.Op == "ITEMSEARCH")
         return RunItemSearch(request, now);
 
+    if (request.Op == "NPCSEARCH")
+        return RunCreatureSearch(request, now);
+
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
         if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CHAR_MODIFY))
@@ -982,7 +1015,7 @@ bool Channel::Reply(Message const& request, Message answer, Clock::time_point no
     }
 
     bool caps = answer.Op == "CAPS";
-    if (request.Op != "ITEMSEARCH")
+    if (request.Op != "ITEMSEARCH" && request.Op != "NPCSEARCH" && request.Op != "NEARBY")
     {
         if (_answers.size() >= RememberedAnswers)
             _answers.pop_front();
@@ -1099,10 +1132,30 @@ Message Channel::RunItemSearch(Message const& request, Clock::time_point now)
     if (!query)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
 
-    if (!TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, ItemSearchBurst, ItemSearchPerSecond))
+    if (!TakeSearchToken(now))
         return ErrorMessage(ErrorCode::RateLimited, request.Id);
 
     return ItemSearchMessage(request.Id, _session.FindItems(*query));
+}
+
+Message Channel::RunCreatureSearch(Message const& request, Clock::time_point now)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+
+    Optional<ItemQuery> query = ParseItemQuery(request.Payload);
+    if (!query)
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    return CreatureSearchMessage(request.Id, _session.FindCreatures(*query));
+}
+
+bool Channel::TakeSearchToken(Clock::time_point now)
+{
+    return TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, ItemSearchBurst, ItemSearchPerSecond);
 }
 
 void Channel::Update(Clock::time_point now)
@@ -1560,6 +1613,44 @@ std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
     for (auto const& [entry, item] : sObjectMgr->GetItemTemplateStore())
         if (ItemNameMatches(item.GetName(locale), query))
             KeepItemHit(hits, hit(item));
+    return hits;
+}
+
+std::vector<CreatureHit> WorldSessionChannel::FindCreatures(ItemQuery const& query)
+{
+    LocaleConstant const locale = _worldSession.GetSessionDbLocaleIndex();
+    auto nameOf = [locale](CreatureTemplate const& creature) -> std::string const&
+    {
+        if (CreatureLocale const* localized = sObjectMgr->GetCreatureLocale(creature.Entry))
+            if (localized->Name.size() > std::size_t(locale) && !localized->Name[locale].empty())
+                return localized->Name[locale];
+        return creature.Name;
+    };
+    auto hit = [&nameOf](CreatureTemplate const& creature)
+    {
+        CreatureHit found{ .Entry = creature.Entry, .Name = nameOf(creature) };
+        if (CreatureDifficulty const* difficulty = creature.GetDifficulty(DIFFICULTY_NONE))
+        {
+            if (Optional<ContentTuningLevels> levels = sDB2Manager.GetContentTuningData(difficulty->ContentTuningID, {}))
+            {
+                found.MinLevel = uint32(std::max<int16>(levels->MinLevel, 0));
+                found.MaxLevel = uint32(std::max<int16>(levels->MaxLevel, 0));
+            }
+        }
+        return found;
+    };
+
+    std::vector<CreatureHit> hits;
+    if (query.Entry)
+    {
+        if (CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(query.Entry))
+            hits.push_back(hit(*creature));
+        return hits;
+    }
+
+    for (auto const& [entry, creature] : sObjectMgr->GetCreatureTemplates())
+        if (ItemNameMatches(nameOf(creature), query))
+            KeepCreatureHit(hits, hit(creature));
     return hits;
 }
 
