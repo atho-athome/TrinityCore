@@ -68,9 +68,14 @@ bool IsWhisperToSelf(ChatMsg type, std::string const& target, Optional<ObjectGui
     return name.Realm.empty() || name.Realm == sender.Realm;
 }
 
+bool IsAdminChannelMessage(std::string_view ruleset, std::string_view prefix)
+{
+    return ruleset == Trinity::Rules::ForeverRulesetName && IsChannelPrefix(prefix);
+}
+
 Route RouteAddonMessage(std::string_view ruleset, std::string_view prefix, bool channelEnabled, bool whisperToSelf)
 {
-    if (ruleset != Trinity::Rules::ForeverRulesetName || !IsChannelPrefix(prefix))
+    if (!IsAdminChannelMessage(ruleset, prefix))
         return Route::PassThrough;
 
     if (!channelEnabled || !whisperToSelf)

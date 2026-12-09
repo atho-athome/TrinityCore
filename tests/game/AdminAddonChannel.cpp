@@ -304,3 +304,16 @@ TEST_CASE("Security: an FCADM prefix followed by a NUL byte still belongs to the
     CHECK(RouteAddonMessage(forever, "FCADM\0PARTY"sv, false, false) == Route::Drop);
     CHECK(RouteAddonMessage(Trinity::Rules::RetailRulesetName, "FCADM\0"sv, true, false) == Route::PassThrough);
 }
+
+TEST_CASE("Security: on the Forever ruleset an FCADM message is an admin channel message, which keeps it out of the addon diagnostics log", "[admin][addon][security]")
+{
+    using namespace std::string_view_literals;
+    std::string_view const forever = Trinity::Rules::ForeverRulesetName;
+
+    CHECK(IsAdminChannelMessage(forever, "FCADM"));
+    CHECK(IsAdminChannelMessage(forever, "fcadm"));
+    CHECK(IsAdminChannelMessage(forever, "FCADM\0"sv));
+    CHECK_FALSE(IsAdminChannelMessage(forever, "FBOTS"));
+    CHECK_FALSE(IsAdminChannelMessage(forever, "PBC"));
+    CHECK_FALSE(IsAdminChannelMessage(Trinity::Rules::RetailRulesetName, "FCADM"));
+}

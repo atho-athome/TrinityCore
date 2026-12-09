@@ -50,6 +50,8 @@ struct Sender
 
 TC_GAME_API bool IsWhisperToSelf(ChatMsg type, std::string const& target, Optional<ObjectGuid> const& targetGuid, Sender const& sender);
 
+TC_GAME_API bool IsAdminChannelMessage(std::string_view ruleset, std::string_view prefix);
+
 TC_GAME_API Route RouteAddonMessage(std::string_view ruleset, std::string_view prefix, bool channelEnabled, bool whisperToSelf);
 
 class TC_GAME_API Channel

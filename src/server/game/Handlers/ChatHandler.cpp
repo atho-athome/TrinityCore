@@ -556,6 +556,7 @@ void WorldSession::HandleChatAddonMessageTargetedOpcode(WorldPackets::Chat::Chat
     // Classic 1.60 (70658, 2026-10-28): the ForeverBots add-on's whispers to itself (prefixes PBC and FBOTS) arrive as this opcode
     // but never reached the whisper hooks. What the packet was read as, and its raw bytes, to find which field the client's layout
     // disagrees on. Every packet, not just those two prefixes: a misread layout can garble the prefix too.
+    if (!Trinity::Admin::Addon::IsAdminChannelMessage(sRuleset.GetName(), chatAddonMessageTargeted.Params.Prefix))
     {
         WorldPacket const* raw = chatAddonMessageTargeted.GetRawPacket();
         TC_LOG_INFO("network", "[addon_targeted] {}: type {} prefix '{}' text {} bytes '{}' player '{}' guid {} realm {} channel '{}' raw {}",
