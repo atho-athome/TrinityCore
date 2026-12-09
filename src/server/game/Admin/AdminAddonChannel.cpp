@@ -16,6 +16,7 @@
  */
 
 #include "AdminAddonChannel.h"
+#include "AccountMgr.h"
 #include "AdminApi.h"
 #include "CharacterCache.h"
 #include "ChatPackets.h"
@@ -29,6 +30,7 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "RBAC.h"
+#include "RealmList.h"
 #include "Ruleset.h"
 #include "StringConvert.h"
 #include "StringFormat.h"
@@ -630,9 +632,11 @@ ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest con
 
     if (request.Op == ToolbarOp::Unstuck)
     {
-        if (Player* target = ObjectAccessor::FindConnectedPlayer(guid))
-            if (target->GetSession()->GetSecurity() > _worldSession.GetSecurity())
-                return Outcome(ToolbarOutcome::Failed);
+        Player* target = ObjectAccessor::FindConnectedPlayer(guid);
+        uint32 targetSecurity = target ? uint32(target->GetSession()->GetSecurity())
+            : AccountMgr::GetSecurity(character->AccountId, sRealmList->GetCurrentRealmId().Realm);
+        if (targetSecurity > uint32(_worldSession.GetSecurity()))
+            return Outcome(ToolbarOutcome::Failed);
         return Unstuck(guid, character->Name);
     }
 

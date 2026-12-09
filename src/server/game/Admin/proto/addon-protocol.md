@@ -142,13 +142,15 @@ every request. Every operation that ran is logged (`server.admin`) with account,
 | `GM`      | `on` = `1` or `0`          | `.gm on` / `.gm off`                                           | `on`        |
 | `INVIS`   | `on` = `1` or `0`          | `on=1`: `.gm visible off`; `on=0`: `.gm visible on`            | `on`        |
 | `FLY`     | `on` = `1` or `0`          | `.gm fly on` / `.gm fly off`                                   | `on`        |
-| `SPEED`   | `rate`: digits with at most one `.`, `0.1` to `50` | `.modify speed all <rate>` on oneself     | `rate` as sent |
+| `SPEED`   | `rate`: digits, optionally `.` and digits (`1`, `2.5`; not `.5` or `1.`), `0.1` to `50` | `.modify speed all <rate>` on oneself | `rate` as sent |
 | `APPEAR`  | `name`                     | teleports oneself to that character, who must be in the world  | `name`      |
 | `SUMMON`  | `name`                     | teleports that character, who must be in the world, to oneself | `name`      |
 | `UNSTUCK` | `name`, or no field for oneself | sends the character to its home bind, online or offline, like the Admin-API `Unstuck` | `name` |
 
 `name` in an `OK` is the character's name as stored. `APPEAR` and `SUMMON` with an offline character get
-`ERR code=not_online`; an unknown name gets `ERR code=not_found`.
+`ERR code=not_online`; an unknown name gets `ERR code=not_found`. `APPEAR`, `SUMMON` and `UNSTUCK` on a character whose
+account has a higher security level on this realm than the sender's get `ERR code=failed`, for `UNSTUCK` also when that
+character is offline.
 
 ### `OK` (worldserver -> addon, answer to a toolbar operation)
 
