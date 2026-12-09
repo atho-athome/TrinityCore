@@ -196,6 +196,9 @@ public:
     void CancelGlobalCooldown(SpellInfo const* spellInfo);
     Duration GetRemainingGlobalCooldown(SpellInfo const* spellInfo) const;
 
+    CooldownStorageType const& GetSpellCooldowns() const { return _spellCooldowns; }
+    ChargeStorageType const& GetConsumedCharges() const { return _categoryCharges; }
+
     bool IsPaused() const { return _pauseTime.has_value(); }
     void PauseCooldowns();
     void ResumeCooldowns();
