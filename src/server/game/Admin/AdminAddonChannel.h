@@ -22,6 +22,8 @@
 #include <deque>
 #include <set>
 
+class WorldSession;
+
 namespace Trinity::Admin::Addon
 {
 constexpr uint64 RateLimitBurst = 40;
@@ -65,6 +67,22 @@ private:
     uint64 _tokenMicros = RateLimitBurst * 1000000;
     Optional<Clock::time_point> _lastRefill;
     bool _rateLimitAnswered = false;
+};
+
+class TC_GAME_API WorldSessionChannel final : public Channel::Session
+{
+public:
+    explicit WorldSessionChannel(WorldSession& session) : _worldSession(session), _channel(*this) { }
+
+    void Receive(Delivery delivery, std::string_view frame) { _channel.Receive(delivery, frame, Channel::Clock::now()); }
+
+    bool HasPermission(uint32 permission) override;
+    std::set<uint32> Permissions() override;
+    void Send(std::string const& frame) override;
+
+private:
+    WorldSession& _worldSession;
+    Channel _channel;
 };
 }
 

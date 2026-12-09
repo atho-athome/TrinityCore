@@ -18,6 +18,7 @@
 #include "WorldSession.h"
 #include "Account.h"
 #include "AccountMgr.h"
+#include "AdminAddonChannel.h"
 #include "AdminService.h"
 #include "AuthenticationPackets.h"
 #include "Bag.h"

@@ -17,10 +17,13 @@
 
 #include "AdminAddonChannel.h"
 #include "AdminApi.h"
+#include "ChatPackets.h"
 #include "Log.h"
+#include "Player.h"
 #include "RBAC.h"
 #include "StringConvert.h"
 #include "StringFormat.h"
+#include "WorldSession.h"
 #include <algorithm>
 
 namespace Trinity::Admin::Addon
@@ -167,5 +170,28 @@ void Channel::Send(std::vector<std::string> const& frames)
 {
     for (std::string const& frame : frames)
         _session.Send(frame);
+}
+
+bool WorldSessionChannel::HasPermission(uint32 permission)
+{
+    return _worldSession.HasPermission(permission);
+}
+
+std::set<uint32> WorldSessionChannel::Permissions()
+{
+    if (rbac::RBACData const* rbac = _worldSession.GetRBACData())
+        return rbac->GetPermissions();
+    return {};
+}
+
+void WorldSessionChannel::Send(std::string const& frame)
+{
+    Player* player = _worldSession.GetPlayer();
+    if (!player)
+        return;
+
+    WorldPackets::Chat::Chat packet;
+    packet.Initialize(CHAT_MSG_WHISPER, LANG_ADDON, player, player, frame, 0, "", DEFAULT_LOCALE, Prefix);
+    _worldSession.SendPacket(packet.Write());
 }
 }

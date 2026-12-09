@@ -100,6 +100,11 @@ namespace rbac
 class RBACData;
 }
 
+namespace Trinity::Admin::Addon
+{
+class WorldSessionChannel;
+}
+
 namespace UF
 {
     struct ChrCustomizationChoice;
@@ -1727,6 +1732,7 @@ class TC_GAME_API WorldSession
         void HandleChatAddonMessageOpcode(WorldPackets::Chat::ChatAddonMessage& chatAddonMessage);
         void HandleChatAddonMessageTargetedOpcode(WorldPackets::Chat::ChatAddonMessageTargeted& chatAddonMessageTargeted);
         void HandleChatAddonMessage(ChatMsg type, std::string prefix, std::string text, bool isLogged, std::string target = "", Optional<ObjectGuid> targetGuid = {});
+        void HandleAdminAddonMessage(ChatMsg type, std::string_view text, std::string const& target, Optional<ObjectGuid> const& targetGuid);
         void HandleChatMessageAFKOpcode(WorldPackets::Chat::ChatMessageAFK& chatMessageAFK);
         void HandleChatMessageDNDOpcode(WorldPackets::Chat::ChatMessageDND& chatMessageDND);
         void HandleChatMessageEmoteOpcode(WorldPackets::Chat::ChatMessageEmote& chatMessageEmote);
@@ -2153,6 +2159,7 @@ class TC_GAME_API WorldSession
         PlayerDataAccount _playerDataAccount;
         std::vector<std::string> _registeredAddonPrefixes;
         bool _filterAddonMessages;
+        std::unique_ptr<Trinity::Admin::Addon::WorldSessionChannel> _adminAddonChannel;
         uint32 recruiterId;
         bool isRecruiter;
         LockedQueue<WorldPacket*> _recvQueue;

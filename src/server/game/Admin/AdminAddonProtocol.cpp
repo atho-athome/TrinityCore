@@ -17,6 +17,7 @@
 
 #include "AdminAddonProtocol.h"
 #include "StringFormat.h"
+#include "Util.h"
 #include <algorithm>
 
 namespace Trinity::Admin::Addon
@@ -172,6 +173,11 @@ Reassembler::Result Complete(uint16 id, std::string_view op, std::string_view pa
 
     return Message{ .Id = id, .Op = std::string(op), .Payload = std::move(*fields) };
 }
+}
+
+bool IsChannelPrefix(std::string_view prefix)
+{
+    return StringEqualI(prefix, Prefix);
 }
 
 std::string_view ErrorCodeName(ErrorCode code)

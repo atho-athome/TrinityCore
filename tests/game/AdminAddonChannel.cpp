@@ -228,3 +228,14 @@ TEST_CASE("Security: dropped frames do not use up the rate limit of a GM", "[adm
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117" });
 }
+
+TEST_CASE("Security: every addon message with the FCADM prefix, in any spelling, belongs to the admin channel", "[admin][addon][security]")
+{
+    CHECK(IsChannelPrefix("FCADM"));
+    CHECK(IsChannelPrefix("fcadm"));
+    CHECK(IsChannelPrefix("FcAdM"));
+    CHECK_FALSE(IsChannelPrefix("FCADM2"));
+    CHECK_FALSE(IsChannelPrefix("FCAD"));
+    CHECK_FALSE(IsChannelPrefix("FBOTS"));
+    CHECK_FALSE(IsChannelPrefix(""));
+}
