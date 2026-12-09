@@ -200,6 +200,7 @@ std::string_view ErrorCodeName(ErrorCode code)
         case ErrorCode::AlreadyBanned: return "already_banned";
         case ErrorCode::IpNotKnown: return "ip_not_known";
         case ErrorCode::Unavailable: return "unavailable";
+        case ErrorCode::ItemNotFound: return "item_not_found";
     }
     return "bad_frame";
 }

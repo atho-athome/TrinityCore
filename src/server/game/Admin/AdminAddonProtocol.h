@@ -53,7 +53,8 @@ enum class ErrorCode : uint8
     Failed,
     AlreadyBanned,
     IpNotKnown,
-    Unavailable
+    Unavailable,
+    ItemNotFound
 };
 
 TC_GAME_API bool IsChannelPrefix(std::string_view prefix);
