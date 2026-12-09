@@ -47,11 +47,11 @@ constexpr std::size_t MaxListedReasonBytes = 80;
 constexpr std::size_t ListedBans = 5;
 constexpr std::size_t ListedMutes = 3;
 constexpr uint32 MaxBanMinutes = std::numeric_limits<uint32>::max() / 60;
-constexpr std::size_t MinItemQueryBytes = 3;
-constexpr std::size_t MaxItemQueryBytes = 64;
-constexpr std::size_t MaxItemSearchHits = 20;
-constexpr uint64 ItemSearchBurst = 8;
-constexpr uint64 ItemSearchPerSecond = 2;
+constexpr std::size_t MinSearchQueryBytes = 3;
+constexpr std::size_t MaxSearchQueryBytes = 64;
+constexpr std::size_t MaxSearchHits = 20;
+constexpr uint64 SearchBurst = 8;
+constexpr uint64 SearchPerSecond = 2;
 constexpr std::size_t MaxNearbySpawns = 20;
 constexpr uint32 MaxNearbyRadius = 250;
 
@@ -187,7 +187,7 @@ struct CharacterInfo
     std::string IpBanReason;
 };
 
-struct ItemQuery
+struct SearchQuery
 {
     uint32 Entry = 0;
     std::string Text;
@@ -263,9 +263,9 @@ TC_GAME_API std::string_view TargetOpName(TargetOp op);
 
 TC_GAME_API Optional<TargetRequest> ParseTargetRequest(TargetOp op, Fields const& fields);
 
-TC_GAME_API Optional<ItemQuery> ParseItemQuery(Fields const& fields);
+TC_GAME_API Optional<SearchQuery> ParseSearchQuery(Fields const& fields);
 
-TC_GAME_API bool ItemNameMatches(std::string_view name, ItemQuery const& query);
+TC_GAME_API bool NameMatches(std::string_view name, SearchQuery const& query);
 
 TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
 
@@ -321,8 +321,8 @@ public:
         virtual void Publish(EventKind const& event) = 0;
         virtual int64 Now() = 0;
         virtual void Detach(DetachedAction action) = 0;
-        virtual std::vector<ItemHit> FindItems(ItemQuery const& query) = 0;
-        virtual std::vector<CreatureHit> FindCreatures(ItemQuery const& query) = 0;
+        virtual std::vector<ItemHit> FindItems(SearchQuery const& query) = 0;
+        virtual std::vector<CreatureHit> FindCreatures(SearchQuery const& query) = 0;
         virtual Optional<Location> Whereabouts() = 0;
         virtual std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) = 0;
         virtual Optional<uint32> CreatureSpawnMap(uint64 spawnId) = 0;
@@ -401,7 +401,7 @@ private:
     uint32 _submitted = 0;
     uint64 _tokenMicros = RateLimitBurst * MicrosPerToken;
     Optional<Clock::time_point> _lastRefill;
-    uint64 _searchTokenMicros = ItemSearchBurst * MicrosPerToken;
+    uint64 _searchTokenMicros = SearchBurst * MicrosPerToken;
     Optional<Clock::time_point> _lastSearchRefill;
     bool _rateLimitAnswered = false;
     bool _helloCompleted = false;
@@ -429,8 +429,8 @@ public:
     void Publish(EventKind const& event) override;
     int64 Now() override;
     void Detach(DetachedAction action) override;
-    std::vector<ItemHit> FindItems(ItemQuery const& query) override;
-    std::vector<CreatureHit> FindCreatures(ItemQuery const& query) override;
+    std::vector<ItemHit> FindItems(SearchQuery const& query) override;
+    std::vector<CreatureHit> FindCreatures(SearchQuery const& query) override;
     Optional<Location> Whereabouts() override;
     std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) override;
     Optional<uint32> CreatureSpawnMap(uint64 spawnId) override;

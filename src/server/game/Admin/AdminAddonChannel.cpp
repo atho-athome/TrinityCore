@@ -392,13 +392,13 @@ Optional<TargetRequest> ParseTargetRequest(TargetOp op, Fields const& fields)
     return request;
 }
 
-Optional<ItemQuery> ParseItemQuery(Fields const& fields)
+Optional<SearchQuery> ParseSearchQuery(Fields const& fields)
 {
     if (fields.size() != 1 || fields[0].first != "q")
         return {};
 
     std::string_view text = TrimSpaces(fields[0].second);
-    if (text.empty() || text.size() > MaxItemQueryBytes)
+    if (text.empty() || text.size() > MaxSearchQueryBytes)
         return {};
 
     if (std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
@@ -406,13 +406,13 @@ Optional<ItemQuery> ParseItemQuery(Fields const& fields)
         Optional<uint32> entry = ReadNumber(text, std::numeric_limits<uint32>::max());
         if (!entry)
             return {};
-        return ItemQuery{ .Entry = *entry };
+        return SearchQuery{ .Entry = *entry };
     }
 
-    if (text.size() < MinItemQueryBytes || std::ranges::any_of(text, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }))
+    if (text.size() < MinSearchQueryBytes || std::ranges::any_of(text, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }))
         return {};
 
-    ItemQuery query{ .Text = std::string(text) };
+    SearchQuery query{ .Text = std::string(text) };
     if (!Utf8toWStr(query.Text, query.Needle) || query.Needle.empty())
         return {};
 
@@ -420,7 +420,7 @@ Optional<ItemQuery> ParseItemQuery(Fields const& fields)
     return query;
 }
 
-bool ItemNameMatches(std::string_view name, ItemQuery const& query)
+bool NameMatches(std::string_view name, SearchQuery const& query)
 {
     return Utf8FitTo(name, query.Needle);
 }
@@ -428,10 +428,10 @@ bool ItemNameMatches(std::string_view name, ItemQuery const& query)
 Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
 {
     std::ranges::sort(hits, {}, &ItemHit::Entry);
-    std::size_t const count = std::min(hits.size(), MaxItemSearchHits);
+    std::size_t const count = std::min(hits.size(), MaxSearchHits);
 
     Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
-    if (hits.size() > MaxItemSearchHits)
+    if (hits.size() > MaxSearchHits)
         message.Payload.emplace_back("more", "1");
     for (std::size_t i = 0; i < count; ++i)
         message.Payload.emplace_back("i" + std::to_string(i + 1), Trinity::StringFormat("{},{},{}", hits[i].Entry, hits[i].Quality, hits[i].Name));
@@ -444,7 +444,7 @@ template <typename Hit>
 void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
 {
     auto byEntry = [](Hit const& left, Hit const& right) { return left.Entry < right.Entry; };
-    if (hits.size() <= MaxItemSearchHits)
+    if (hits.size() <= MaxSearchHits)
     {
         hits.push_back(std::move(hit));
         std::ranges::push_heap(hits, byEntry);
@@ -468,10 +468,10 @@ void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
 Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits)
 {
     std::ranges::sort(hits, {}, &CreatureHit::Entry);
-    std::size_t const count = std::min(hits.size(), MaxItemSearchHits);
+    std::size_t const count = std::min(hits.size(), MaxSearchHits);
 
     Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
-    if (hits.size() > MaxItemSearchHits)
+    if (hits.size() > MaxSearchHits)
         message.Payload.emplace_back("more", "1");
     for (std::size_t i = 0; i < count; ++i)
         message.Payload.emplace_back("c" + std::to_string(i + 1),
@@ -1500,7 +1500,7 @@ Message Channel::RunItemSearch(Message const& request, Clock::time_point now)
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_ITEM_GRANT))
         return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_ITEM_GRANT);
 
-    Optional<ItemQuery> query = ParseItemQuery(request.Payload);
+    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
     if (!query)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
 
@@ -1515,7 +1515,7 @@ Message Channel::RunCreatureSearch(Message const& request, Clock::time_point now
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
         return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
 
-    Optional<ItemQuery> query = ParseItemQuery(request.Payload);
+    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
     if (!query)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
 
@@ -1527,7 +1527,7 @@ Message Channel::RunCreatureSearch(Message const& request, Clock::time_point now
 
 bool Channel::TakeSearchToken(Clock::time_point now)
 {
-    return TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, ItemSearchBurst, ItemSearchPerSecond);
+    return TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, SearchBurst, SearchPerSecond);
 }
 
 AdminRequest Channel::AdminRequestFor(Message const& request, Actor const& actor)
@@ -2211,7 +2211,7 @@ void WorldSessionChannel::Detach(DetachedAction action)
     sAdminService.Detach(std::move(action));
 }
 
-std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
+std::vector<ItemHit> WorldSessionChannel::FindItems(SearchQuery const& query)
 {
     LocaleConstant const locale = _worldSession.GetSessionDbcLocale();
     auto hit = [locale](ItemTemplate const& item)
@@ -2228,7 +2228,7 @@ std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
     }
 
     for (auto const& [entry, item] : sObjectMgr->GetItemTemplateStore())
-        if (ItemNameMatches(item.GetName(locale), query))
+        if (NameMatches(item.GetName(locale), query))
             KeepItemHit(hits, hit(item));
     return hits;
 }
@@ -2321,7 +2321,7 @@ std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace cons
     return ErrorCode::Invalid;
 }
 
-std::vector<CreatureHit> WorldSessionChannel::FindCreatures(ItemQuery const& query)
+std::vector<CreatureHit> WorldSessionChannel::FindCreatures(SearchQuery const& query)
 {
     LocaleConstant const locale = _worldSession.GetSessionDbLocaleIndex();
     auto nameOf = [locale](CreatureTemplate const& creature) -> std::string const&
@@ -2354,7 +2354,7 @@ std::vector<CreatureHit> WorldSessionChannel::FindCreatures(ItemQuery const& que
     }
 
     for (auto const& [entry, creature] : sObjectMgr->GetCreatureTemplates())
-        if (ItemNameMatches(nameOf(creature), query))
+        if (NameMatches(nameOf(creature), query))
             KeepCreatureHit(hits, hit(creature));
     return hits;
 }

@@ -98,18 +98,18 @@ struct FakeSession : Channel::Session
     void Detach(DetachedAction action) override { Detached.push_back(std::move(action)); }
 
     std::vector<ItemHit> Items;
-    std::vector<ItemQuery> Searches;
+    std::vector<SearchQuery> Searches;
 
-    std::vector<ItemHit> FindItems(ItemQuery const& query) override
+    std::vector<ItemHit> FindItems(SearchQuery const& query) override
     {
         Searches.push_back(query);
         return Items;
     }
 
     std::vector<CreatureHit> Creatures;
-    std::vector<ItemQuery> CreatureSearches;
+    std::vector<SearchQuery> CreatureSearches;
 
-    std::vector<CreatureHit> FindCreatures(ItemQuery const& query) override
+    std::vector<CreatureHit> FindCreatures(SearchQuery const& query) override
     {
         CreatureSearches.push_back(query);
         return Creatures;
@@ -1354,9 +1354,9 @@ TEST_CASE("An item name matches a search text anywhere in it, in any case, umlau
 {
     auto matches = [](std::string_view name, std::string_view text)
     {
-        Optional<ItemQuery> query = ParseItemQuery({ { "q", std::string(text) } });
+        Optional<SearchQuery> query = ParseSearchQuery({ { "q", std::string(text) } });
         REQUIRE(query.has_value());
-        return ItemNameMatches(name, *query);
+        return NameMatches(name, *query);
     };
 
     CHECK(matches("Donnerzorn, gesegnete Klinge des Windsuchers", "donnerZORN"));
@@ -1521,7 +1521,7 @@ TEST_CASE("Security: ITEMSEARCH allows bursts of 8 and 2 searches per second, an
 
     for (uint16 id = 1; id <= 10; ++id)
         channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=Donnerzorn", Start);
-    CHECK(session.Searches.size() == ItemSearchBurst);
+    CHECK(session.Searches.size() == SearchBurst);
     REQUIRE(session.Sent.size() == 10);
     CHECK(session.Sent[7] == "v1|8|1/1|OK|count=0");
     CHECK(session.Sent[8] == "v1|9|1/1|ERR|code=rate_limited");
@@ -1531,7 +1531,7 @@ TEST_CASE("Security: ITEMSEARCH allows bursts of 8 and 2 searches per second, an
     CHECK(session.Sent.back() == "v1|11|1/1|ERR|code=rate_limited");
     channel.Receive("v1|12|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::milliseconds(500));
     CHECK(session.Sent.back() == "v1|12|1/1|OK|count=0");
-    CHECK(session.Searches.size() == ItemSearchBurst + 1);
+    CHECK(session.Searches.size() == SearchBurst + 1);
 }
 
 TEST_CASE("Security: ITEMSEARCH requests refused with permission_denied or invalid take no search token", "[admin][addon][security]")
@@ -1555,7 +1555,7 @@ TEST_CASE("Security: an item search keeps only the 21 lowest entries however man
     for (uint32 entry = 200000; entry > 100000; --entry)
         KeepItemHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
 
-    REQUIRE(hits.size() == MaxItemSearchHits + 1);
+    REQUIRE(hits.size() == MaxSearchHits + 1);
     std::vector<uint32> entries;
     for (ItemHit const& hit : hits)
         entries.push_back(hit.Entry);
@@ -1693,7 +1693,7 @@ TEST_CASE("Security: a creature search keeps only the 21 lowest entries however 
     for (uint32 entry = 1000; entry > 0; --entry)
         KeepCreatureHit(hits, { .Entry = entry, .Name = "N" });
 
-    REQUIRE(hits.size() == MaxItemSearchHits + 1);
+    REQUIRE(hits.size() == MaxSearchHits + 1);
     CHECK(std::ranges::max(hits, {}, &CreatureHit::Entry).Entry == 21);
 }
 
