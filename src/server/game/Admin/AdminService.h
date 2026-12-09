@@ -163,6 +163,7 @@ private:
         AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
+    AdminResponse AddonPush(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
     ListOnlinePlayersResponse ListOnlinePlayers() const;
     GetCharacterResponse GetCharacter(GetCharacterRequest const& request) const;

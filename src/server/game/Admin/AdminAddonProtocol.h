@@ -45,7 +45,12 @@ enum class ErrorCode : uint8
     BadPayload,
     UnknownOp,
     RateLimited,
-    TooLarge
+    TooLarge,
+    PermissionDenied,
+    Invalid,
+    NotFound,
+    NotOnline,
+    Failed
 };
 
 TC_GAME_API bool IsChannelPrefix(std::string_view prefix);

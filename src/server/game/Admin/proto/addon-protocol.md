@@ -100,6 +100,11 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `unknown_op`   | the operation does not exist (in this protocol version)                         |
 | `rate_limited` | frame dropped by the rate limit                                                 |
 | `too_large`    | the answer would need more than 32 parts                                        |
+| `permission_denied` | the session lacks the permission named in the extra field `perm` (e.g. `perm=1108`) |
+| `invalid`      | a field is missing, unknown, given in addition or out of range, or a name is empty |
+| `not_found`    | no character has that name                                                      |
+| `not_online`   | the character exists but is not in the world (`APPEAR`, `SUMMON`)               |
+| `failed`       | the operation could not run now (e.g. in flight, combat, instance or battleground rules, higher security, oneself as target) |
 
 ## Operations
 
@@ -117,10 +122,63 @@ up to 3 tries).
 
 | Field   | Value                                                                                                     |
 |---------|-----------------------------------------------------------------------------------------------------------|
-| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.17`   |
+| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.18`   |
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 
 The addon shows only the functions whose permissions are in `perms`. The worldserver checks every request anyway.
 `perms` is never stored in SavedVariables. A `HELLO` with `proto` lower than 1 or missing fields is answered with
 `ERR code=bad_payload`.
+
+### Toolbar operations (addon -> worldserver)
+
+Each needs `ADMIN_ADDON_USE` (1101, checked for every frame) and `ADMIN_CHAR_MODIFY` (1108); without 1108 the answer is
+`ERR code=permission_denied;perm=1108` and nothing runs. A request must carry exactly the fields listed, otherwise
+`ERR code=invalid`. They act on the sending character and go through the rate limit and the stored answers like
+every request. Every operation that ran is logged (`server.admin`) with account, character, operation and fields.
+
+| `op`      | Fields                     | Effect                                                         | `OK` fields |
+|-----------|----------------------------|----------------------------------------------------------------|-------------|
+| `GM`      | `on` = `1` or `0`          | `.gm on` / `.gm off`                                           | `on`        |
+| `INVIS`   | `on` = `1` or `0`          | `on=1`: `.gm visible off`; `on=0`: `.gm visible on`            | `on`        |
+| `FLY`     | `on` = `1` or `0`          | `.gm fly on` / `.gm fly off`                                   | `on`        |
+| `SPEED`   | `rate`: digits with at most one `.`, `0.1` to `50` | `.modify speed all <rate>` on oneself     | `rate` as sent |
+| `APPEAR`  | `name`                     | teleports oneself to that character, who must be in the world  | `name`      |
+| `SUMMON`  | `name`                     | teleports that character, who must be in the world, to oneself | `name`      |
+| `UNSTUCK` | `name`, or no field for oneself | sends the character to its home bind, online or offline, like the Admin-API `Unstuck` | `name` |
+
+`name` in an `OK` is the character's name as stored. `APPEAR` and `SUMMON` with an offline character get
+`ERR code=not_online`; an unknown name gets `ERR code=not_found`.
+
+### `OK` (worldserver -> addon, answer to a toolbar operation)
+
+Carries the id of the request and the fields of the table above.
+
+### `PUSH` (worldserver -> addon, id `0`)
+
+Sent by the Admin-API operation `AddonPush` to one character.
+
+| Field  | Value                                               |
+|--------|-----------------------------------------------------|
+| `kind` | `message` or `task`                                 |
+| `text` | 1 to 500 bytes of UTF-8, trimmed, no control bytes  |
+| `from` | sender name, 1 to 64 bytes                          |
+
+### `RESTART` (worldserver -> addon, id `0`)
+
+Sent whenever a shutdown or restart is scheduled, and when it is cancelled.
+
+| Field     | Value                                                             |
+|-----------|-------------------------------------------------------------------|
+| `in`      | seconds until the shutdown, `0` when cancelled                    |
+| `restart` | `1` for a restart, `0` for a shutdown (and when cancelled)        |
+| `reason`  | the reason, possibly empty                                        |
+| `cancel`  | `1`, present only when the shutdown was cancelled                 |
+
+Cancelled: `v1|0|1/1|RESTART|in=0;restart=0;reason=;cancel=1`.
+
+### Who gets server messages
+
+`PUSH` and `RESTART` go only to sessions whose addon completed `HELLO` (got `CAPS`) since the character logged in and
+that still hold `ADMIN_ADDON_USE`. A `HELLO` answered while a shutdown is pending gets, right after `CAPS`, one
+`RESTART` with the seconds still remaining.
