@@ -225,3 +225,22 @@ TEST_CASE("A message that needs more than 32 parts is not encoded", "[admin][add
     CHECK(Encode(Message{ .Id = 1, .Op = "LIST", .Payload = { { "rows", std::string(32 * 230, 'x') } } }).has_value());
     CHECK_FALSE(Encode(Message{ .Id = 1, .Op = "LIST", .Payload = { { "rows", std::string(32 * 240, 'x') } } }).has_value());
 }
+
+TEST_CASE("A value of invalid UTF-8 longer than a frame is still split into frames of at most 255 bytes", "[admin][addon][security]")
+{
+    std::string const value(600, '\x80');
+    Optional<std::vector<std::string>> frames = Encode(Message{ .Id = 1, .Op = "ECHO", .Payload = { { "a", value } } });
+    REQUIRE(frames.has_value());
+    REQUIRE(frames->size() >= 3);
+
+    Reassembler reassembler;
+    Reassembler::Result result;
+    for (std::string const& frame : *frames)
+    {
+        CHECK(frame.size() <= MaxFrameBytes);
+        result = reassembler.Add(frame, {});
+    }
+
+    REQUIRE(std::holds_alternative<Message>(result));
+    CHECK(std::get<Message>(result).Payload == Fields{ { "a", value } });
+}

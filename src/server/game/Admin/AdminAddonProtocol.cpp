@@ -48,8 +48,11 @@ std::vector<std::string_view> Split(std::string_view payload, std::size_t budget
             else if (end - position >= 2 && payload[end - 2] == '%')
                 end -= 2;
 
-            while (end > position && IsUtf8Continuation(payload[end]))
-                --end;
+            std::size_t boundary = end;
+            while (boundary > position && IsUtf8Continuation(payload[boundary]))
+                --boundary;
+            if (boundary > position)
+                end = boundary;
         }
 
         parts.push_back(payload.substr(position, end - position));
