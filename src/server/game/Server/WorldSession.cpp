@@ -636,6 +636,7 @@ void WorldSession::LogoutPlayer(bool save)
         HandleMoveWorldportAck();
 
     m_playerLogout = true;
+    _adminAddonChannel.reset();
     m_playerSave = save;
 
     if (_player)

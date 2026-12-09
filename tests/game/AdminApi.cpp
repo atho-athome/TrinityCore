@@ -1294,7 +1294,7 @@ TEST_CASE("The handshake answers with API version 1.17, the build and the realm"
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":17},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":18},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1578,7 +1578,7 @@ TEST_CASE("Rejection details are written with the enum names of admin_api.proto"
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
 
-    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::TableNotReloadable); ++detail)
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::AddonNotConnected); ++detail)
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());
@@ -3289,4 +3289,77 @@ TEST_CASE("Only a creature that is in the world and alive has live auras and coo
     CHECK_FALSE(IsLiveCreature(true, false));
     CHECK_FALSE(IsLiveCreature(false, true));
     CHECK_FALSE(IsLiveCreature(false, false));
+}
+
+TEST_CASE("An AddonPush request names the character, the kind and the trimmed text and sender", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("addonPush", R"({"characterGuid":"7","kind":"ADDON_PUSH_KIND_TASK","text":"  Check ticket 12  ","from":" Ana "})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::AddonPush);
+    CHECK(request.AddonPush.CharacterGuid == 7);
+    CHECK(request.AddonPush.Kind == AddonPushKind::Task);
+    CHECK(request.AddonPush.Text == "Check ticket 12");
+    CHECK(request.AddonPush.From == "Ana");
+
+    auto snake = ParseAdminRequest(OperationJson("addon_push", R"({"character_guid":7,"kind":1,"text":"Hi","from":"Ops"})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(snake));
+    CHECK(std::get<AdminRequest>(snake).AddonPush.Kind == AddonPushKind::Message);
+
+    auto longest = ParseAdminRequest(OperationJson("addonPush", R"({"characterGuid":7,"kind":1,"text":")" + std::string(500, 'a')
+        + R"(","from":")" + std::string(64, 'b') + R"("})"));
+    CHECK(std::holds_alternative<AdminRequest>(longest));
+}
+
+TEST_CASE("Security: an AddonPush without kind, with empty or too long text or sender, or with control bytes is rejected as invalid", "[admin][security]")
+{
+    std::vector<std::string> const bodies = {
+        R"({"characterGuid":7,"text":"Hi","from":"Ops"})",
+        R"({"characterGuid":7,"kind":"ADDON_PUSH_KIND_UNSPECIFIED","text":"Hi","from":"Ops"})",
+        R"({"characterGuid":7,"kind":3,"text":"Hi","from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"text":" \t ","from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"text":")" + std::string(501, 'a') + R"(","from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"text":")" + std::string(250, 'a') + "\xC3\xA4" + std::string(249, 'a') + R"(","from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"text":"Hi"})",
+        R"({"characterGuid":7,"kind":1,"text":"Hi","from":"  "})",
+        R"({"characterGuid":7,"kind":1,"text":"Hi","from":")" + std::string(65, 'b') + R"("})",
+        R"({"characterGuid":7,"kind":1,"text":"a\nb","from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"text":"a\u0007b","from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"text":"a\u007Fb","from":"Ops"})",
+        R"({"characterGuid":7,"kind":1,"text":"Hi","from":"O\tps"})",
+        "{\"characterGuid\":7,\"kind\":1,\"text\":\"\xC3\x28\",\"from\":\"Ops\"}",
+        R"({"characterGuid":0,"kind":1,"text":"Hi","from":"Ops"})",
+        R"({"kind":1,"text":"Hi","from":"Ops"})" };
+
+    for (std::string const& body : bodies)
+    {
+        INFO(body);
+        CHECK(RejectionOf(OperationJson("addonPush", body)).Code == RejectionCode::InvalidRequest);
+    }
+}
+
+TEST_CASE("AddonPush needs the announce permission", "[admin][security]")
+{
+    std::set<uint32> announcer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_ANNOUNCE };
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_ITEM_GRANT, rbac::RBAC_PERM_ADMIN_SANCTION,
+        rbac::RBAC_PERM_ADMIN_ROLES_MANAGE, rbac::RBAC_PERM_ADMIN_SERVER_DIAGNOSTICS, rbac::RBAC_PERM_ADMIN_ADDON_USE };
+
+    CHECK_FALSE(CheckPermission(Operation::AddonPush, announcer).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::AddonPush, everythingElse);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1120);
+
+    CHECK(OperationName(Operation::AddonPush) == "addonPush");
+}
+
+TEST_CASE("An AddonPush answer names the character, and a push to a character without the addon is a conflict", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-44", .Result = AddonPushResponse{ .CharacterName = "Ana" } })
+        == R"({"requestId":"req-44","addonPush":{"characterName":"Ana"}})");
+
+    std::string json = ToJson(Reject("req-45", RejectionCode::Conflict, RejectionDetail::AddonNotConnected, "Ana has no admin addon connected"));
+    CHECK(json.find(R"("detail":"REJECTION_DETAIL_ADDON_NOT_CONNECTED")") != std::string::npos);
 }

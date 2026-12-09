@@ -24,6 +24,7 @@
 #include "AdminTemplates.h"
 #include "AdminUnits.h"
 #include "AdminTls.h"
+#include "AdminAddonChannel.h"
 #include "CharacterCache.h"
 #include "Chat.h"
 #include "ChatCommand.h"
@@ -698,6 +699,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return HandleGetAuras(request);
         case Operation::GetCooldowns:
             return HandleGetCooldowns(request);
+        case Operation::AddonPush:
+            return AddonPush(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:
@@ -2050,6 +2053,30 @@ AdminResponse AdminService::ScheduleShutdown(AdminRequest const& request)
 
     return { .RequestId = request.Context.RequestId,
         .Result = ScheduleShutdownResponse{ .ShutdownInSeconds = sWorld->GetShutDownTimeLeft(), .Restart = shutdown.Restart } };
+}
+
+AdminResponse AdminService::AddonPush(AdminRequest const& request)
+{
+    AddonPushRequest const& push = request.AddonPush;
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(push.CharacterGuid);
+    std::string name;
+    if (!IsLivingCharacter(push.CharacterGuid) || !sCharacterCache->GetCharacterNameByGuid(guid, name))
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::CharacterNotFound,
+            Trinity::StringFormat("addonPush.characterGuid {} is not a character", push.CharacterGuid));
+
+    Player* player = ObjectAccessor::FindPlayer(guid);
+    if (!player || !player->IsInWorld())
+        return Reject(request.Context.RequestId, RejectionCode::Unavailable, RejectionDetail::CharacterNotOnline,
+            Trinity::StringFormat("addonPush.characterGuid {} is not online", push.CharacterGuid));
+
+    Addon::WorldSessionChannel* channel = player->GetSession()->GetAdminAddonChannel();
+    if (!channel || !channel->Push(Addon::PushMessage(push.Kind, push.Text, push.From)))
+        return Reject(request.Context.RequestId, RejectionCode::Conflict, RejectionDetail::AddonNotConnected,
+            Trinity::StringFormat("addonPush.characterGuid {} has no admin addon connected", push.CharacterGuid));
+
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} pushes a {} from {} to character {} ({}): {}", request.Context.RequestId,
+        request.Context.OperatorAccountId, Addon::PushKindName(push.Kind), push.From, push.CharacterGuid, name, push.Text);
+    return { .RequestId = request.Context.RequestId, .Result = AddonPushResponse{ .CharacterName = name } };
 }
 
 AdminResponse AdminService::CancelShutdown(AdminRequest const& request)

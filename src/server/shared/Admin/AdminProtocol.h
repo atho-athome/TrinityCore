@@ -84,7 +84,8 @@ enum class RejectionDetail : uint8
     CommandNotFound              = 28,
     CommandNotPermitted          = 29,
     CommandNeedsCharacter        = 30,
-    TableNotReloadable           = 31
+    TableNotReloadable           = 31,
+    AddonNotConnected            = 32
 };
 
 struct Rejection

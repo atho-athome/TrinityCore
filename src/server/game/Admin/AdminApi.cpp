@@ -76,7 +76,8 @@ constexpr OperationField OperationFields[] =
     { "getLiveObject", "get_live_object", Operation::GetLiveObject },
     { "getQuestHolders", "get_quest_holders", Operation::GetQuestHolders },
     { "getAuras", "get_auras", Operation::GetAuras },
-    { "getCooldowns", "get_cooldowns", Operation::GetCooldowns }
+    { "getCooldowns", "get_cooldowns", Operation::GetCooldowns },
+    { "addonPush", "addon_push", Operation::AddonPush }
 };
 
 struct ReloadableTable
@@ -262,6 +263,19 @@ Optional<AnnounceType> ReadAnnounceType(rapidjson::Value const* value)
         if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
             || (value->IsUint() && value->GetUint() == uint32(entry.Type)))
             return entry.Type;
+
+    return {};
+}
+
+Optional<AddonPushKind> ReadAddonPushKind(rapidjson::Value const* value)
+{
+    if (!value)
+        return {};
+
+    for (AddonPushKind kind : { AddonPushKind::Unspecified, AddonPushKind::Message, AddonPushKind::Task })
+        if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == AddonPushKindName(kind))
+            || (value->IsUint() && value->GetUint() == uint32(kind)))
+            return kind;
 
     return {};
 }
@@ -709,6 +723,14 @@ void WriteBody(JsonWriter& writer, BanResponse const& banned)
     writer.Key("bannedAtUnix"); WriteInt64(writer, banned.BannedAtUnix);
     writer.Key("unbanAtUnix"); WriteInt64(writer, banned.UnbanAtUnix);
     writer.Key("sessionsKicked"); writer.Uint(banned.SessionsKicked);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, AddonPushResponse const& pushed)
+{
+    writer.Key("addonPush");
+    writer.StartObject();
+    writer.Key("characterName"); WriteString(writer, pushed.CharacterName);
     writer.EndObject();
 }
 
@@ -1620,6 +1642,46 @@ Optional<std::string> ReadAnnounce(rapidjson::Value const& body, AnnounceRequest
     return {};
 }
 
+Optional<std::string> ReadAddonPushText(rapidjson::Value const& body, char const* name, std::size_t maxBytes, std::string& text)
+{
+    std::string const limits = std::string("addonPush.") + name + " must be 1 to " + std::to_string(maxBytes) + " bytes of UTF-8 text without control characters";
+    rapidjson::Value const* value = FindField(body, name, name);
+    if (!value || !value->IsString())
+        return limits;
+
+    std::string trimmed(TrimWhitespace({ value->GetString(), value->GetStringLength() }));
+    if (trimmed.empty() || trimmed.size() > maxBytes || !utf8length(trimmed))
+        return limits;
+
+    if (std::ranges::any_of(trimmed, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }))
+        return limits;
+
+    text = std::move(trimmed);
+    return {};
+}
+
+Optional<std::string> ReadAddonPush(rapidjson::Value const& body, AddonPushRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> guid = ReadCharacterGuid(body, "addonPush", "characterGuid", "character_guid", invalid);
+    if (!guid)
+        return invalid;
+
+    Optional<AddonPushKind> kind = ReadAddonPushKind(FindField(body, "kind", "kind"));
+    if (!kind || *kind == AddonPushKind::Unspecified)
+        return std::string("addonPush.kind must be ADDON_PUSH_KIND_MESSAGE or ADDON_PUSH_KIND_TASK");
+
+    if (Optional<std::string> error = ReadAddonPushText(body, "text", MaxAddonPushTextBytes, request.Text))
+        return error;
+
+    if (Optional<std::string> error = ReadAddonPushText(body, "from", MaxAddonPushFromBytes, request.From))
+        return error;
+
+    request.CharacterGuid = *guid;
+    request.Kind = *kind;
+    return {};
+}
+
 Optional<std::string> ReadOptionalReason(rapidjson::Value const& body, std::string_view operation, std::string& reason)
 {
     rapidjson::Value const* value = FindField(body, "reason", "reason");
@@ -2026,6 +2088,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadUnitRef(body, "getAuras", request.GetAuras.Unit);
         case Operation::GetCooldowns:
             return ReadUnitRef(body, "getCooldowns", request.GetCooldowns.Unit);
+        case Operation::AddonPush:
+            return ReadAddonPush(body, request.AddonPush);
         default:
             return {};
     }
@@ -2294,6 +2358,16 @@ std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<ConsoleComma
     return CommandNotFound("there is no command \"" + RedactCommandText(text) + "\"");
 }
 
+std::string_view AddonPushKindName(AddonPushKind kind)
+{
+    switch (kind)
+    {
+        case AddonPushKind::Message: return "ADDON_PUSH_KIND_MESSAGE";
+        case AddonPushKind::Task: return "ADDON_PUSH_KIND_TASK";
+        default: return "ADDON_PUSH_KIND_UNSPECIFIED";
+    }
+}
+
 std::string_view OperationName(Operation op)
 {
     for (OperationField const& field : OperationFields)
@@ -2333,6 +2407,7 @@ uint32 RequiredPermission(Operation op)
         case Operation::Ban:
             return rbac::RBAC_PERM_ADMIN_SANCTION;
         case Operation::Announce:
+        case Operation::AddonPush:
             return rbac::RBAC_PERM_ADMIN_ANNOUNCE;
         case Operation::SpawnCreature:
         case Operation::SpawnGameObject:

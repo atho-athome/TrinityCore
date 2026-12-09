@@ -46,6 +46,8 @@ constexpr std::size_t MaxMailsPerRequest = 1000;
 constexpr std::size_t MaxCharacterNameLength = 48;
 constexpr uint32 MaxMuteMinutes = 525600;
 constexpr std::size_t MaxAnnounceTextLength = 255;
+constexpr std::size_t MaxAddonPushTextBytes = 500;
+constexpr std::size_t MaxAddonPushFromBytes = 64;
 constexpr uint32 DefaultLauncherAnnouncementSeconds = 86400;
 constexpr uint32 MaxSpawnDespawnSeconds = 604800;
 constexpr float MaxSpawnSearchRadius = 250.0f;
@@ -54,7 +56,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 17 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 18 };
 
 struct HandshakeResponse
 {
@@ -98,7 +100,8 @@ enum class Operation : uint8
     GetLiveObject,
     GetQuestHolders,
     GetAuras,
-    GetCooldowns
+    GetCooldowns,
+    AddonPush
 };
 
 enum class BanTarget : uint32
@@ -107,6 +110,13 @@ enum class BanTarget : uint32
     Account = 1,
     Character = 2,
     Ip = 3
+};
+
+enum class AddonPushKind : uint32
+{
+    Unspecified = 0,
+    Message = 1,
+    Task = 2
 };
 
 enum class AnnounceType : uint32
@@ -378,6 +388,14 @@ struct GetCooldownsRequest
     UnitRef Unit;
 };
 
+struct AddonPushRequest
+{
+    uint64 CharacterGuid = 0;
+    AddonPushKind Kind = AddonPushKind::Unspecified;
+    std::string Text;
+    std::string From;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -410,6 +428,7 @@ struct AdminRequest
     GetQuestHoldersRequest GetQuestHolders;
     GetAurasRequest GetAuras;
     GetCooldownsRequest GetCooldowns;
+    AddonPushRequest AddonPush;
 };
 
 struct StackableGrant
@@ -892,6 +911,11 @@ struct GetCooldownsResponse
     std::vector<SpellChargeCooldown> Charges;
 };
 
+struct AddonPushResponse
+{
+    std::string CharacterName;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -900,7 +924,7 @@ struct AdminResponse
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
         GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse, GetAurasResponse,
-        GetCooldownsResponse> Result;
+        GetCooldownsResponse, AddonPushResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -976,6 +1000,7 @@ TC_GAME_API std::variant<ResolvedCommand, Rejection> ResolveCommand(std::vector<
     std::string_view text);
 
 TC_GAME_API std::string_view OperationName(Operation op);
+TC_GAME_API std::string_view AddonPushKindName(AddonPushKind kind);
 TC_GAME_API LiveState DeriveLiveState(LiveObjectCondition object, bool gridLoaded, int64 respawnAtUnix);
 TC_GAME_API int64 ReportedRespawnAtUnix(LiveState state, int64 respawnAtUnix);
 

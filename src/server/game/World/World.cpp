@@ -23,6 +23,7 @@
 #include "DeathRecap.h"
 #include "AccountMgr.h"
 #include "AchievementMgr.h"
+#include "AdminAddonChannel.h"
 #include "AdminService.h"
 #include "AreaTriggerDataStore.h"
 #include "ArenaTeamMgr.h"
@@ -195,6 +196,7 @@ World::World() : _coroutineExecutor(Trinity::make_unique_trackable<Trinity::Coro
 
     _guidWarn = false;
     _guidAlert = false;
+    _guidAlertRestartPending = false;
     _warnDiff = 0;
     _warnShutdownTime = GameTime::GetGameTime();
 }
@@ -317,7 +319,7 @@ void World::TriggerGuidAlert()
     // Lock this only to prevent multiple maps triggering at the same time
     std::scoped_lock lock(_guidAlertLock);
 
-    DoGuidAlertRestart();
+    _guidAlertRestartPending = true;
     _guidAlert = true;
     _guidWarn = false;
 }
@@ -2700,6 +2702,9 @@ void World::Update(uint32 diff)
         sGuildMgr->SaveGuilds();
     }
 
+    if (_guidAlertRestartPending.exchange(false))
+        DoGuidAlertRestart();
+
     // Check for shutdown warning
     if (_guidWarn && !_guidAlert)
     {
@@ -3202,6 +3207,7 @@ void World::ShutdownServ(uint32 time, uint32 options, uint8 exitcode, const std:
     }
 
     sAdminService.ShutdownScheduled(time, (options & SHUTDOWN_MASK_RESTART) != 0, reason);
+    Trinity::Admin::Addon::BroadcastRestart({ .InSeconds = time, .Restart = (options & SHUTDOWN_MASK_RESTART) != 0, .Reason = reason });
 
     sScriptMgr->OnShutdownInitiate(ShutdownExitCode(exitcode), ShutdownMask(options));
 }
@@ -3250,6 +3256,7 @@ uint32 World::ShutdownCancel()
     m_ExitCode = SHUTDOWN_EXIT_CODE;                       // to default value
     SendServerMessage(msgid);
     sAdminService.ShutdownCancelled();
+    Trinity::Admin::Addon::BroadcastRestart({ .Cancel = true });
 
     TC_LOG_DEBUG("misc", "Server {} cancelled.", (m_ShutdownMask & SHUTDOWN_MASK_RESTART ? "restart" : "shutdown"));
 

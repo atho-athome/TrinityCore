@@ -192,6 +192,11 @@ std::string_view ErrorCodeName(ErrorCode code)
         case ErrorCode::UnknownOp: return "unknown_op";
         case ErrorCode::RateLimited: return "rate_limited";
         case ErrorCode::TooLarge: return "too_large";
+        case ErrorCode::PermissionDenied: return "permission_denied";
+        case ErrorCode::Invalid: return "invalid";
+        case ErrorCode::NotFound: return "not_found";
+        case ErrorCode::NotOnline: return "not_online";
+        case ErrorCode::Failed: return "failed";
     }
     return "bad_frame";
 }

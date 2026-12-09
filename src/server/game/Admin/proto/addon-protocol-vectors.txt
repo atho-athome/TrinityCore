@@ -56,6 +56,56 @@ field text=Bitte Ticket #12 uebernehmen
 frame v1|0|1/1|PUSH|text=Bitte Ticket #12 uebernehmen
 end
 
+encode toolbar_request
+id 8
+op SPEED
+field rate=2.5
+frame v1|8|1/1|SPEED|rate=2.5
+end
+
+encode toolbar_ok
+id 9
+op OK
+field name=Ana
+frame v1|9|1/1|OK|name=Ana
+end
+
+encode toolbar_err_permission_denied
+id 10
+op ERR
+field code=permission_denied
+field perm=1108
+frame v1|10|1/1|ERR|code=permission_denied;perm=1108
+end
+
+encode push_task
+id 0
+op PUSH
+field kind=task
+field text=Check ticket 12; then reply
+field from=Ana
+frame v1|0|1/1|PUSH|kind=task;text=Check ticket 12%3B then reply;from=Ana
+end
+
+encode restart_scheduled
+id 0
+op RESTART
+field in=300
+field restart=1
+field reason=Patch 1.2
+frame v1|0|1/1|RESTART|in=300;restart=1;reason=Patch 1.2
+end
+
+encode restart_cancelled
+id 0
+op RESTART
+field in=0
+field restart=0
+field reason=
+field cancel=1
+frame v1|0|1/1|RESTART|in=0;restart=0;reason=;cancel=1
+end
+
 encode highest_id
 id 65535
 op HELLO
