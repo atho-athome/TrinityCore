@@ -69,6 +69,8 @@ TC_GAME_API Optional<Fields> DecodePayload(std::string_view payload);
 
 TC_GAME_API Optional<std::vector<std::string>> Encode(Message const& message);
 
+TC_GAME_API uint16 ReadableId(std::string_view frame);
+
 TC_GAME_API Optional<std::string_view> FindField(Fields const& fields, std::string_view key);
 
 class TC_GAME_API Reassembler

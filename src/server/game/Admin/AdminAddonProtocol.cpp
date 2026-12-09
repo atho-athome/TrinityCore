@@ -164,15 +164,6 @@ Optional<Frame> ParseFrame(std::string_view text)
     return Frame{ .Id = uint16(*id), .Seq = *seq, .Total = *total, .Op = parts[3], .Data = parts[4] };
 }
 
-uint16 ReadableId(std::string_view text)
-{
-    std::vector<std::string_view> parts = SplitOn(text.substr(0, MaxFrameBytes), '|');
-    if (parts.size() < 2 || parts[0] != "v1")
-        return 0;
-
-    return uint16(ParseNumber(parts[1], MaxId).value_or(0));
-}
-
 Reassembler::Result Complete(uint16 id, std::string_view op, std::string_view payload)
 {
     Optional<Fields> fields = DecodePayload(payload);
@@ -288,6 +279,15 @@ Optional<Fields> DecodePayload(std::string_view payload)
         fields.emplace_back(std::string(key), std::move(value));
     }
     return fields;
+}
+
+uint16 ReadableId(std::string_view text)
+{
+    std::vector<std::string_view> parts = SplitOn(text.substr(0, MaxFrameBytes), '|');
+    if (parts.size() < 2 || parts[0] != "v1")
+        return 0;
+
+    return uint16(ParseNumber(parts[1], MaxId).value_or(0));
 }
 
 Optional<std::string_view> FindField(Fields const& fields, std::string_view key)
