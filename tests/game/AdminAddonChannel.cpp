@@ -379,6 +379,19 @@ TEST_CASE("A toolbar request with a missing, unknown, extra or out-of-range fiel
     }
 }
 
+TEST_CASE("Every toolbar operation name maps to its operation and back", "[admin][addon]")
+{
+    for (std::string_view name : { "GM", "INVIS", "FLY", "SPEED", "APPEAR", "SUMMON", "UNSTUCK" })
+    {
+        INFO(name);
+        Optional<ToolbarOp> op = ToolbarOpFromName(name);
+        REQUIRE(op.has_value());
+        CHECK(ToolbarOpName(*op) == name);
+    }
+    CHECK_FALSE(ToolbarOpFromName("gm").has_value());
+    CHECK_FALSE(ToolbarOpFromName("HELLO").has_value());
+}
+
 TEST_CASE("Toolbar requests reach the session with their parsed fields", "[admin][addon]")
 {
     FakeSession session = Toolbar();

@@ -98,6 +98,8 @@ struct RestartNotice
 
 TC_GAME_API Optional<ToolbarOp> ToolbarOpFromName(std::string_view op);
 
+TC_GAME_API std::string_view ToolbarOpName(ToolbarOp op);
+
 TC_GAME_API Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields);
 
 TC_GAME_API std::string_view PushKindName(AddonPushKind kind);

@@ -53,6 +53,10 @@ Message PermissionDenied(uint16 id, uint32 permission)
     return message;
 }
 
+constexpr std::pair<ToolbarOp, std::string_view> ToolbarOpNames[] = { { ToolbarOp::Gm, "GM" }, { ToolbarOp::Invis, "INVIS" },
+    { ToolbarOp::Fly, "FLY" }, { ToolbarOp::Speed, "SPEED" }, { ToolbarOp::Appear, "APPEAR" }, { ToolbarOp::Summon, "SUMMON" },
+    { ToolbarOp::Unstuck, "UNSTUCK" } };
+
 std::string AdminPermissionList(std::set<uint32> const& permissions)
 {
     std::string list;
@@ -71,14 +75,18 @@ std::string AdminPermissionList(std::set<uint32> const& permissions)
 
 Optional<ToolbarOp> ToolbarOpFromName(std::string_view op)
 {
-    if (op == "GM") return ToolbarOp::Gm;
-    if (op == "INVIS") return ToolbarOp::Invis;
-    if (op == "FLY") return ToolbarOp::Fly;
-    if (op == "SPEED") return ToolbarOp::Speed;
-    if (op == "APPEAR") return ToolbarOp::Appear;
-    if (op == "SUMMON") return ToolbarOp::Summon;
-    if (op == "UNSTUCK") return ToolbarOp::Unstuck;
+    for (auto const& [value, name] : ToolbarOpNames)
+        if (name == op)
+            return value;
     return {};
+}
+
+std::string_view ToolbarOpName(ToolbarOp op)
+{
+    for (auto const& [value, name] : ToolbarOpNames)
+        if (value == op)
+            return name;
+    return "";
 }
 
 Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields)
@@ -417,21 +425,6 @@ std::string ToolbarFields(ToolbarRequest const& request)
         default:
             return request.Name.empty() ? std::string() : "name=" + request.Name;
     }
-}
-
-std::string_view ToolbarOpName(ToolbarOp op)
-{
-    switch (op)
-    {
-        case ToolbarOp::Gm: return "GM";
-        case ToolbarOp::Invis: return "INVIS";
-        case ToolbarOp::Fly: return "FLY";
-        case ToolbarOp::Speed: return "SPEED";
-        case ToolbarOp::Appear: return "APPEAR";
-        case ToolbarOp::Summon: return "SUMMON";
-        case ToolbarOp::Unstuck: return "UNSTUCK";
-    }
-    return "";
 }
 
 bool IsReady(Player const* player)
