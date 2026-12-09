@@ -18,6 +18,7 @@
 #ifndef TRINITYCORE_ADMIN_SERVICE_H
 #define TRINITYCORE_ADMIN_SERVICE_H
 
+#include "AdminAddonChannel.h"
 #include "AdminApi.h"
 #include "AdminEventBus.h"
 #include "AdminOperationQueue.h"
@@ -34,6 +35,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -103,6 +105,7 @@ public:
 
     std::future<AdminResponse> Submit(AdminRequest request, uint8 securityLevel, std::set<uint32> permissions);
     void Publish(EventKind const& event);
+    void Detach(Addon::DetachedAction action);
 
     void PlayerLoggedIn(uint64 characterGuid, std::string_view characterName, uint32 accountId);
     void PlayerLoggedOut(uint64 characterGuid, std::string_view characterName, uint32 accountId);
@@ -131,6 +134,7 @@ private:
     RequestHandlerResult HandleEvents(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context);
 
     void Enqueue(std::shared_ptr<PendingOperation> operation);
+    void AuditDetachedActions();
     void Execute(std::shared_ptr<PendingOperation> operation);
     AdminResponse Run(AdminRequest const& request);
     AdminResponse ListConsoleCommands(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions) const;
@@ -182,6 +186,8 @@ private:
     uint32 _realmId;
 
     OperationQueue<std::shared_ptr<PendingOperation>> _queue;
+    std::mutex _detachedLock;
+    std::vector<Addon::DetachedAction> _detached;
 
     EventBus _events;
     std::string _shutdownReason;

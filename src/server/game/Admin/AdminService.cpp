@@ -59,7 +59,9 @@
 #include "World.h"
 #include "WorldSession.h"
 #include <boost/beast/http/field.hpp>
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace Trinity::Admin
 {
@@ -583,6 +585,34 @@ void AdminService::Publish(EventKind const& event)
     PublishEvent([&]() -> EventKind { return event; });
 }
 
+void AdminService::Detach(Addon::DetachedAction action)
+{
+    std::lock_guard lock(_detachedLock);
+    _detached.push_back(std::move(action));
+}
+
+void AdminService::AuditDetachedActions()
+{
+    std::vector<Addon::DetachedAction> ready;
+    {
+        std::lock_guard lock(_detachedLock);
+        auto finished = std::ranges::partition(_detached, [](Addon::DetachedAction const& action)
+        {
+            return action.Response.wait_for(std::chrono::seconds::zero()) != std::future_status::ready;
+        });
+        std::ranges::move(finished, std::back_inserter(ready));
+        _detached.erase(finished.begin(), finished.end());
+    }
+
+    for (Addon::DetachedAction& action : ready)
+    {
+        AddonActionEvent event = action.Audit(action.Response.get());
+        TC_LOG_INFO("server.admin", "FCADM: account {} left before its {} on {} ({}) finished: {}", event.GameAccountId, event.Action,
+            event.TargetName, event.TargetGuid, event.Result);
+        Publish(event);
+    }
+}
+
 void AdminService::Enqueue(std::shared_ptr<PendingOperation> operation)
 {
     if (!_queue.Push(operation))
@@ -591,6 +621,8 @@ void AdminService::Enqueue(std::shared_ptr<PendingOperation> operation)
 
 void AdminService::Update(uint32 diff)
 {
+    AuditDetachedActions();
+
     if (!_running)
         return;
 

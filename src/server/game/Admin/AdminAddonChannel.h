@@ -176,6 +176,12 @@ struct CharacterInfo
     std::string IpBanReason;
 };
 
+struct DetachedAction
+{
+    std::future<AdminResponse> Response;
+    std::function<AddonActionEvent(AdminResponse const&)> Audit;
+};
+
 struct RestartNotice
 {
     uint32 InSeconds = 0;
@@ -235,9 +241,14 @@ public:
         virtual void LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done) = 0;
         virtual void Publish(EventKind const& event) = 0;
         virtual int64 Now() = 0;
+        virtual void Detach(DetachedAction action) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
+    ~Channel();
+
+    Channel(Channel const&) = delete;
+    Channel& operator=(Channel const&) = delete;
 
     void Receive(std::string_view frame, Clock::time_point now);
     void Update(Clock::time_point now);
@@ -253,7 +264,8 @@ private:
     Optional<Message> Run(Message const& request);
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
-    Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, AdminResponse const& response);
+    Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
+        AdminResponse const& response);
     void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
         std::string_view reason, std::string_view result);
     void AuditRefusal(Message const& request, TargetOp op, ErrorCode code);
@@ -277,6 +289,7 @@ private:
         Message Request;
         TargetRequest Target;
         CharacterRef Character;
+        Actor Operator;
         std::future<AdminResponse> Response;
         std::shared_ptr<LoadedInfo> Loaded;
     };
@@ -313,6 +326,7 @@ public:
     void LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done) override;
     void Publish(EventKind const& event) override;
     int64 Now() override;
+    void Detach(DetachedAction action) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

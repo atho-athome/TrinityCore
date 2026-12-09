@@ -514,6 +514,152 @@ Route RouteAddonMessage(std::string_view ruleset, std::string_view prefix, bool 
     return Route::Channel;
 }
 
+namespace
+{
+struct Settled
+{
+    Message Answer;
+    AddonActionEvent Event;
+};
+
+AddonActionEvent ActionEvent(Message const& request, Actor const& actor, TargetOp op, std::string_view targetName, uint64 targetGuid,
+    std::string parameters, std::string_view reason, std::string_view result)
+{
+    return AddonActionEvent{ .BattlenetAccountId = actor.BattlenetAccountId, .GameAccountId = actor.GameAccountId,
+        .CharacterGuid = actor.CharacterGuid, .Action = std::string(ActionName(op)), .TargetGuid = targetGuid, .TargetName = std::string(targetName),
+        .ParametersJson = std::move(parameters), .Reason = std::string(reason), .Result = std::string(result), .MessageId = request.Id };
+}
+
+Settled Settle(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
+    AdminResponse const& response, bool sensitive)
+{
+    using namespace Trinity::Admin;
+
+    if (Rejection const* rejection = std::get_if<Rejection>(&response.Result))
+    {
+        ErrorCode code = RejectionError(*rejection);
+        std::string parameters = "{}";
+        if (target.Op == TargetOp::Mute)
+            parameters = ParametersJson([&](JsonWriter& writer)
+            {
+                writer.Key("durationMinutes");
+                writer.Uint(target.Minutes);
+            });
+        else if (target.Op == TargetOp::Ban)
+            parameters = ParametersJson([&](JsonWriter& writer)
+            {
+                writer.Key("banTarget");
+                WriteString(writer, BanTargetName(target.Ban));
+                writer.Key("durationSeconds");
+                writer.Uint(target.Minutes * uint32(MINUTE));
+                writer.Key("permanent");
+                writer.Bool(false);
+            });
+        else if (target.Op == TargetOp::Goto)
+            parameters = ParametersJson([&](JsonWriter& writer)
+            {
+                writer.Key("targetGuid");
+                writer.Uint64(character.Guid);
+            });
+
+        TC_LOG_DEBUG("server.admin.addon", "FCADM: account {} could not run {} on {} ({}): {}", actor.GameAccountId,
+            TargetOpName(target.Op), character.Name, character.Guid, rejection->Message);
+
+        AddonActionEvent event = ActionEvent(request, actor, target.Op, character.Name, character.Guid, std::move(parameters), target.Reason,
+            ErrorCodeName(code));
+        if (code == ErrorCode::PermissionDenied)
+            return { PermissionDenied(request.Id, rejection->RequiredPermission ? rejection->RequiredPermission : TargetPermission(target.Op)),
+                std::move(event) };
+        return { ErrorMessage(code, request.Id), std::move(event) };
+    }
+
+    Message ok{ .Id = request.Id, .Op = "OK" };
+    std::string parameters = "{}";
+    std::string name = character.Name;
+    if (KickResponse const* kick = std::get_if<KickResponse>(&response.Result))
+    {
+        if (!kick->CharacterName.empty())
+            name = kick->CharacterName;
+        ok.Payload.emplace_back("name", name);
+        parameters = ParametersJson([&](JsonWriter& writer)
+        {
+            writer.Key("characterName");
+            WriteString(writer, name);
+        });
+    }
+    else if (MuteResponse const* mute = std::get_if<MuteResponse>(&response.Result))
+    {
+        ok.Payload = { { "name", name }, { "minutes", std::to_string(mute->DurationMinutes) }, { "online", mute->Online ? "1" : "0" } };
+        parameters = ParametersJson([&](JsonWriter& writer)
+        {
+            writer.Key("durationMinutes");
+            writer.Uint(mute->DurationMinutes);
+            writer.Key("online");
+            writer.Bool(mute->Online);
+            writer.Key("accountId");
+            writer.Uint(mute->AccountId);
+        });
+    }
+    else if (BanResponse const* ban = std::get_if<BanResponse>(&response.Result))
+    {
+        if (!ban->CharacterName.empty())
+            name = ban->CharacterName;
+        ok.Payload = { { "name", name }, { "target", std::string(BanTargetName(ban->Target)) }, { "until", std::to_string(ban->UnbanAtUnix) },
+            { "kicked", std::to_string(ban->SessionsKicked) } };
+        if (!ban->Ip.empty() && sensitive)
+            ok.Payload.emplace_back("ip", ban->Ip);
+        parameters = ParametersJson([&](JsonWriter& writer)
+        {
+            writer.Key("banTarget");
+            WriteString(writer, BanTargetName(ban->Target));
+            writer.Key("durationSeconds");
+            writer.Uint(target.Minutes * uint32(MINUTE));
+            writer.Key("permanent");
+            writer.Bool(ban->Permanent);
+            writer.Key("accountId");
+            writer.Uint(ban->AccountId);
+            writer.Key("sessionsKicked");
+            writer.Uint(ban->SessionsKicked);
+            if (!ban->Ip.empty())
+            {
+                writer.Key("ip");
+                WriteString(writer, ban->Ip);
+            }
+        });
+    }
+    else if (TeleportResult const* teleport = std::get_if<TeleportResult>(&response.Result))
+    {
+        ok.Payload.emplace_back("name", name);
+        parameters = ParametersJson([&](JsonWriter& writer)
+        {
+            if (target.Op == TargetOp::Goto)
+            {
+                writer.Key("targetGuid");
+                writer.Uint64(character.Guid);
+            }
+            else
+            {
+                writer.Key("characterName");
+                WriteString(writer, name);
+            }
+            writer.Key("online");
+            writer.Bool(teleport->Moved.Online);
+            writer.Key("zoneId");
+            writer.Uint(teleport->Moved.ZoneId);
+        });
+    }
+    else
+    {
+        return { ErrorMessage(ErrorCode::Failed, request.Id),
+            ActionEvent(request, actor, target.Op, character.Name, character.Guid, "{}", target.Reason, ErrorCodeName(ErrorCode::Failed)) };
+    }
+
+    TC_LOG_INFO("server.admin", "FCADM: account {} ran {} on {} ({}): {}", actor.GameAccountId, TargetOpName(target.Op), name,
+        character.Guid, target.Reason);
+    return { std::move(ok), ActionEvent(request, actor, target.Op, name, character.Guid, std::move(parameters), target.Reason, "success") };
+}
+}
+
 void Channel::Receive(std::string_view frame, Clock::time_point now)
 {
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_ADDON_USE))
@@ -789,7 +935,8 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
     }
 
     std::future<AdminResponse> response = _session.Submit(admin);
-    _inFlight.push_back({ .Request = request, .Target = std::move(*target), .Character = std::move(*character), .Response = std::move(response) });
+    _inFlight.push_back({ .Request = request, .Target = std::move(*target), .Character = std::move(*character), .Operator = actor,
+        .Response = std::move(response) });
     return {};
 }
 
@@ -827,138 +974,35 @@ void Channel::Update(Clock::time_point now)
         {
             AdminResponse response = finished.Response.valid() ? finished.Response.get()
                 : AdminResponse{ .Result = Rejection{ .Code = Trinity::Admin::RejectionCode::Unavailable } };
-            answer = Finish(finished.Request, finished.Target, finished.Character, response);
+            answer = Finish(finished.Request, finished.Target, finished.Character, finished.Operator, response);
         }
 
         Reply(finished.Request, std::move(answer), now);
     }
 }
 
-Message Channel::Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, AdminResponse const& response)
+Message Channel::Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
+    AdminResponse const& response)
 {
-    using namespace Trinity::Admin;
+    Settled settled = Settle(request, target, character, actor, response, _session.HasPermission(rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE));
+    if (_session.AuditAvailable())
+        _session.Publish(std::move(settled.Event));
+    return std::move(settled.Answer);
+}
 
-    if (Rejection const* rejection = std::get_if<Rejection>(&response.Result))
+Channel::~Channel()
+{
+    for (InFlight& running : _inFlight)
     {
-        ErrorCode code = RejectionError(*rejection);
-        std::string parameters = "{}";
-        if (target.Op == TargetOp::Mute)
-            parameters = ParametersJson([&](JsonWriter& writer)
-            {
-                writer.Key("durationMinutes");
-                writer.Uint(target.Minutes);
-            });
-        else if (target.Op == TargetOp::Ban)
-            parameters = ParametersJson([&](JsonWriter& writer)
-            {
-                writer.Key("banTarget");
-                WriteString(writer, BanTargetName(target.Ban));
-                writer.Key("durationSeconds");
-                writer.Uint(target.Minutes * uint32(MINUTE));
-                writer.Key("permanent");
-                writer.Bool(false);
-            });
-        else if (target.Op == TargetOp::Goto)
-            parameters = ParametersJson([&](JsonWriter& writer)
-            {
-                writer.Key("targetGuid");
-                writer.Uint64(character.Guid);
-            });
+        if (running.Loaded || !running.Response.valid())
+            continue;
 
-        Audit(request, target.Op, character.Name, character.Guid, std::move(parameters), target.Reason, ErrorCodeName(code));
-        TC_LOG_DEBUG("server.admin.addon", "FCADM: account {} could not run {} on {} ({}): {}", _session.Operator().GameAccountId,
-            TargetOpName(target.Op), character.Name, character.Guid, rejection->Message);
-
-        if (code == ErrorCode::PermissionDenied)
-            return PermissionDenied(request.Id, rejection->RequiredPermission ? rejection->RequiredPermission : TargetPermission(target.Op));
-        return ErrorMessage(code, request.Id);
-    }
-
-    Message ok{ .Id = request.Id, .Op = "OK" };
-    std::string parameters = "{}";
-    std::string name = character.Name;
-    if (KickResponse const* kick = std::get_if<KickResponse>(&response.Result))
-    {
-        if (!kick->CharacterName.empty())
-            name = kick->CharacterName;
-        ok.Payload.emplace_back("name", name);
-        parameters = ParametersJson([&](JsonWriter& writer)
+        _session.Detach({ .Response = std::move(running.Response), .Audit = [request = running.Request, target = running.Target,
+            character = running.Character, actor = running.Operator](AdminResponse const& response)
         {
-            writer.Key("characterName");
-            WriteString(writer, name);
-        });
+            return Settle(request, target, character, actor, response, false).Event;
+        } });
     }
-    else if (MuteResponse const* mute = std::get_if<MuteResponse>(&response.Result))
-    {
-        ok.Payload = { { "name", name }, { "minutes", std::to_string(mute->DurationMinutes) }, { "online", mute->Online ? "1" : "0" } };
-        parameters = ParametersJson([&](JsonWriter& writer)
-        {
-            writer.Key("durationMinutes");
-            writer.Uint(mute->DurationMinutes);
-            writer.Key("online");
-            writer.Bool(mute->Online);
-            writer.Key("accountId");
-            writer.Uint(mute->AccountId);
-        });
-    }
-    else if (BanResponse const* ban = std::get_if<BanResponse>(&response.Result))
-    {
-        if (!ban->CharacterName.empty())
-            name = ban->CharacterName;
-        ok.Payload = { { "name", name }, { "target", std::string(BanTargetName(ban->Target)) }, { "until", std::to_string(ban->UnbanAtUnix) },
-            { "kicked", std::to_string(ban->SessionsKicked) } };
-        if (!ban->Ip.empty() && _session.HasPermission(rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE))
-            ok.Payload.emplace_back("ip", ban->Ip);
-        parameters = ParametersJson([&](JsonWriter& writer)
-        {
-            writer.Key("banTarget");
-            WriteString(writer, BanTargetName(ban->Target));
-            writer.Key("durationSeconds");
-            writer.Uint(target.Minutes * uint32(MINUTE));
-            writer.Key("permanent");
-            writer.Bool(ban->Permanent);
-            writer.Key("accountId");
-            writer.Uint(ban->AccountId);
-            writer.Key("sessionsKicked");
-            writer.Uint(ban->SessionsKicked);
-            if (!ban->Ip.empty())
-            {
-                writer.Key("ip");
-                WriteString(writer, ban->Ip);
-            }
-        });
-    }
-    else if (TeleportResult const* teleport = std::get_if<TeleportResult>(&response.Result))
-    {
-        ok.Payload.emplace_back("name", name);
-        parameters = ParametersJson([&](JsonWriter& writer)
-        {
-            if (target.Op == TargetOp::Goto)
-            {
-                writer.Key("targetGuid");
-                writer.Uint64(character.Guid);
-            }
-            else
-            {
-                writer.Key("characterName");
-                WriteString(writer, name);
-            }
-            writer.Key("online");
-            writer.Bool(teleport->Moved.Online);
-            writer.Key("zoneId");
-            writer.Uint(teleport->Moved.ZoneId);
-        });
-    }
-    else
-    {
-        Audit(request, target.Op, character.Name, character.Guid, "{}", target.Reason, ErrorCodeName(ErrorCode::Failed));
-        return ErrorMessage(ErrorCode::Failed, request.Id);
-    }
-
-    Audit(request, target.Op, name, character.Guid, std::move(parameters), target.Reason, "success");
-    TC_LOG_INFO("server.admin", "FCADM: account {} ran {} on {} ({}): {}", _session.Operator().GameAccountId, TargetOpName(target.Op), name,
-        character.Guid, target.Reason);
-    return ok;
 }
 
 void Channel::AuditRefusal(Message const& request, TargetOp op, ErrorCode code)
@@ -975,10 +1019,7 @@ void Channel::Audit(Message const& request, TargetOp op, std::string_view target
     if (!_session.AuditAvailable())
         return;
 
-    Actor const actor = _session.Operator();
-    _session.Publish(Trinity::Admin::AddonActionEvent{ .BattlenetAccountId = actor.BattlenetAccountId, .GameAccountId = actor.GameAccountId,
-        .CharacterGuid = actor.CharacterGuid, .Action = std::string(ActionName(op)), .TargetGuid = targetGuid, .TargetName = std::string(targetName),
-        .ParametersJson = std::move(parameters), .Reason = std::string(reason), .Result = std::string(result), .MessageId = request.Id });
+    _session.Publish(ActionEvent(request, _session.Operator(), op, targetName, targetGuid, std::move(parameters), reason, result));
 }
 
 void Channel::SendError(ErrorCode code, uint16 id)
@@ -1328,6 +1369,11 @@ void WorldSessionChannel::Publish(EventKind const& event)
 int64 WorldSessionChannel::Now()
 {
     return int64(GameTime::GetGameTime());
+}
+
+void WorldSessionChannel::Detach(DetachedAction action)
+{
+    sAdminService.Detach(std::move(action));
 }
 
 void WorldSessionChannel::LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done)

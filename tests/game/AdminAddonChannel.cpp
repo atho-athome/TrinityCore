@@ -92,6 +92,10 @@ struct FakeSession : Channel::Session
 
     int64 Now() override { return Unix; }
 
+    std::vector<DetachedAction> Detached;
+
+    void Detach(DetachedAction action) override { Detached.push_back(std::move(action)); }
+
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
     {
         Answers.at(index).set_value(AdminResponse{ .RequestId = Submitted.at(index).Context.RequestId, .Result = std::move(result) });
@@ -896,6 +900,47 @@ TEST_CASE("A refused target panel action is answered with the matching error and
     CHECK(ActionEvent(session, 0).ParametersJson == "{}");
     CHECK(ActionEvent(session, 1).Result == "already_banned");
     CHECK(ActionEvent(session, 1).ParametersJson == R"({"banTarget":"account","durationSeconds":300,"permanent":false})");
+}
+
+TEST_CASE("Security: an action still running when the channel goes away is handed over and audited once it finishes", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Sanctioner();
+    {
+        Channel channel(session);
+        channel.Receive("v1|1|1/1|BAN|name=Thrall;target=account;minutes=60;reason=bot", Start);
+        channel.Receive("v1|2|1/1|KICK|name=Thrall;reason=afk", Start);
+        channel.Receive("v1|3|1/1|CHARINFO|name=Thrall", Start);
+        session.Who.CharacterGuid = 0;
+    }
+
+    REQUIRE(session.Detached.size() == 2);
+    CHECK(session.Events.empty());
+    CHECK(session.Detached[0].Response.wait_for(std::chrono::seconds::zero()) == std::future_status::timeout);
+
+    session.Answer(0, BanResponse{ .Target = BanTarget::Account, .AccountId = 7, .CharacterName = "Thrall", .UnbanAtUnix = 1796025600 });
+    session.Answer(1, Rejection{ .Code = RejectionCode::Conflict, .Detail = RejectionDetail::CharacterNotOnline });
+
+    AddonActionEvent const ban = session.Detached[0].Audit(session.Detached[0].Response.get());
+    CHECK(ban.BattlenetAccountId == 3);
+    CHECK(ban.GameAccountId == 5);
+    CHECK(ban.CharacterGuid == 9);
+    CHECK(ban.Action == "ban");
+    CHECK(ban.TargetGuid == 42);
+    CHECK(ban.TargetName == "Thrall");
+    CHECK(ban.Reason == "bot");
+    CHECK(ban.Result == "success");
+    CHECK(ban.MessageId == 1);
+    CHECK(ban.ParametersJson == R"({"banTarget":"account","durationSeconds":3600,"permanent":false,"accountId":7,"sessionsKicked":0})");
+
+    AddonActionEvent const kick = session.Detached[1].Audit(session.Detached[1].Response.get());
+    CHECK(kick.Action == "kick");
+    CHECK(kick.CharacterGuid == 9);
+    CHECK(kick.Result == "not_online");
+    CHECK(kick.MessageId == 2);
+
+    CHECK(session.Sent.empty());
+    CHECK(session.Events.empty());
 }
 
 TEST_CASE("Admin API refusals map to FCADM error codes", "[admin][addon]")
