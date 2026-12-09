@@ -1,0 +1,365 @@
+# Test vectors for the FCADM addon protocol, see addon-protocol.md.
+# Shared by the worldserver (Catch2) and the "ForeverCore Admin" addon (Lua).
+#
+# Blocks, one line each, ended by "end":
+#   encode <name>   id, op, then field/fieldhex lines in order, then the expected frames in order.
+#                   Encoding the fields must give exactly these frames; decoding the frames must give
+#                   back id, op and the fields in this order.
+#   decode <name>   frames in the order they arrive, then the expected id, op and fields.
+#   error <name>    frames in the order they arrive, then the error code the receiver reports.
+# "field k=v": v is the rest of the line, as raw UTF-8. "fieldhex k=h": the value as hex bytes.
+# "frame f": f is the rest of the line, byte for byte. Lines starting with "#" and empty lines are ignored.
+
+encode hello
+id 1
+op HELLO
+field addon=0.1.0
+field proto=1
+frame v1|1|1/1|HELLO|addon=0.1.0;proto=1
+end
+
+encode caps
+id 1
+op CAPS
+field api=1.17
+field proto=1
+field perms=1100,1101,1106,1117
+frame v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117
+end
+
+encode caps_no_admin_permissions
+id 2
+op CAPS
+field api=1.17
+field proto=1
+field perms=
+frame v1|2|1/1|CAPS|api=1.17;proto=1;perms=
+end
+
+encode error_reply
+id 3
+op ERR
+field code=unknown_op
+frame v1|3|1/1|ERR|code=unknown_op
+end
+
+encode empty_payload
+id 7
+op PING
+frame v1|7|1/1|PING|
+end
+
+encode server_push_id_zero
+id 0
+op PUSH
+field text=Bitte Ticket #12 uebernehmen
+frame v1|0|1/1|PUSH|text=Bitte Ticket #12 uebernehmen
+end
+
+encode highest_id
+id 65535
+op HELLO
+field addon=0.1.0
+field proto=1
+frame v1|65535|1/1|HELLO|addon=0.1.0;proto=1
+end
+
+encode empty_value
+id 4
+op NOTE
+field text=
+field by=Ana
+frame v1|4|1/1|NOTE|text=;by=Ana
+end
+
+encode escapes
+id 5
+op ECHO
+field text=a;b=c%d|e
+fieldhex tab=780979
+fieldhex nl=6c696e65310a6c696e6532
+fieldhex del=7f
+frame v1|5|1/1|ECHO|text=a%3Bb%3Dc%25d%7Ce;tab=x%09y;nl=line1%0Aline2;del=%7F
+end
+
+encode utf8_passes_raw
+id 6
+op ECHO
+field name=Grünwald
+field guild=Ritter der Schwarzen Klinge – Ä
+frame v1|6|1/1|ECHO|name=Grünwald;guild=Ritter der Schwarzen Klinge – Ä
+end
+
+encode digits_in_op_and_key
+id 8
+op GET_ITEM2
+field item_id=19019
+field count2=1
+frame v1|8|1/1|GET_ITEM2|item_id=19019;count2=1
+end
+
+encode exactly_255_bytes
+id 9
+op FILL
+field x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+frame v1|9|1/1|FILL|x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+end
+
+encode 256_bytes_splits_in_two
+id 10
+op FILL
+field x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+frame v1|10|1/2|FILL|x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+frame v1|10|2/2|FILL|aa
+end
+
+encode three_parts
+id 11
+op CHARINFO
+field name=Feuerfaust
+fieldhex text=3030302d6162636465666768696a203030312d6162636465666768696a203030322d6162636465666768696a203030332d6162636465666768696a203030342d6162636465666768696a203030352d6162636465666768696a203030362d6162636465666768696a203030372d6162636465666768696a203030382d6162636465666768696a203030392d6162636465666768696a203031302d6162636465666768696a203031312d6162636465666768696a203031322d6162636465666768696a203031332d6162636465666768696a203031342d6162636465666768696a203031352d6162636465666768696a203031362d6162636465666768696a203031372d6162636465666768696a203031382d6162636465666768696a203031392d6162636465666768696a203032302d6162636465666768696a203032312d6162636465666768696a203032322d6162636465666768696a203032332d6162636465666768696a203032342d6162636465666768696a203032352d6162636465666768696a203032362d6162636465666768696a203032372d6162636465666768696a203032382d6162636465666768696a203032392d6162636465666768696a203033302d6162636465666768696a203033312d6162636465666768696a203033322d6162636465666768696a203033332d6162636465666768696a203033342d6162636465666768696a203033352d6162636465666768696a203033362d6162636465666768696a203033372d6162636465666768696a203033382d6162636465666768696a203033392d6162636465666768696a20
+frame v1|11|1/3|CHARINFO|name=Feuerfaust;text=000-abcdefghij 001-abcdefghij 002-abcdefghij 003-abcdefghij 004-abcdefghij 005-abcdefghij 006-abcdefghij 007-abcdefghij 008-abcdefghij 009-abcdefghij 010-abcdefghij 011-abcdefghij 012-abcdefghij 013-abcdefghij 014-a
+frame v1|11|2/3|CHARINFO|bcdefghij 015-abcdefghij 016-abcdefghij 017-abcdefghij 018-abcdefghij 019-abcdefghij 020-abcdefghij 021-abcdefghij 022-abcdefghij 023-abcdefghij 024-abcdefghij 025-abcdefghij 026-abcdefghij 027-abcdefghij 028-abcdefghij 029-abcdefghij 0
+frame v1|11|3/3|CHARINFO|30-abcdefghij 031-abcdefghij 032-abcdefghij 033-abcdefghij 034-abcdefghij 035-abcdefghij 036-abcdefghij 037-abcdefghij 038-abcdefghij 039-abcdefghij 
+end
+
+encode split_never_inside_escape_1
+id 12
+op SPLIT
+field t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb;cccccccccccccccccccccccccccccccccccccccc
+frame v1|12|1/2|SPLIT|t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+frame v1|12|2/2|SPLIT|%3Bcccccccccccccccccccccccccccccccccccccccc
+end
+
+encode split_never_inside_escape_2
+id 13
+op SPLIT
+field t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb=cccccccccccccccccccccccccccccccccccccccc
+frame v1|13|1/2|SPLIT|t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+frame v1|13|2/2|SPLIT|%3Dcccccccccccccccccccccccccccccccccccccccc
+end
+
+encode split_never_inside_utf8_2byte
+id 14
+op SPLIT
+field t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbücccccccccccccccccccccccccccccccccccccccc
+frame v1|14|1/2|SPLIT|t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+frame v1|14|2/2|SPLIT|ücccccccccccccccccccccccccccccccccccccccc
+end
+
+encode split_never_inside_utf8_3byte
+id 15
+op SPLIT
+field t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb€cccccccccccccccccccccccccccccccccccccccc
+frame v1|15|1/2|SPLIT|t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+frame v1|15|2/2|SPLIT|€cccccccccccccccccccccccccccccccccccccccc
+end
+
+encode split_never_inside_utf8_4byte
+id 16
+op SPLIT
+field t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb𝄞cccccccccccccccccccccccccccccccccccccccc
+frame v1|16|1/2|SPLIT|t=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+frame v1|16|2/2|SPLIT|𝄞cccccccccccccccccccccccccccccccccccccccc
+end
+
+encode ten_parts_two_digit_total
+id 17
+op LIST
+field rows=1:Item 1,2:Item 2,3:Item 3,4:Item 4,5:Item 5,6:Item 6,7:Item 7,8:Item 8,9:Item 9,10:Item 10,11:Item 11,12:Item 12,13:Item 13,14:Item 14,15:Item 15,16:Item 16,17:Item 17,18:Item 18,19:Item 19,20:Item 20,21:Item 21,22:Item 22,23:Item 23,24:Item 24,25:Item 25,26:Item 26,27:Item 27,28:Item 28,29:Item 29,30:Item 30,31:Item 31,32:Item 32,33:Item 33,34:Item 34,35:Item 35,36:Item 36,37:Item 37,38:Item 38,39:Item 39,40:Item 40,41:Item 41,42:Item 42,43:Item 43,44:Item 44,45:Item 45,46:Item 46,47:Item 47,48:Item 48,49:Item 49,50:Item 50,51:Item 51,52:Item 52,53:Item 53,54:Item 54,55:Item 55,56:Item 56,57:Item 57,58:Item 58,59:Item 59,60:Item 60,61:Item 61,62:Item 62,63:Item 63,64:Item 64,65:Item 65,66:Item 66,67:Item 67,68:Item 68,69:Item 69,70:Item 70,71:Item 71,72:Item 72,73:Item 73,74:Item 74,75:Item 75,76:Item 76,77:Item 77,78:Item 78,79:Item 79,80:Item 80,81:Item 81,82:Item 82,83:Item 83,84:Item 84,85:Item 85,86:Item 86,87:Item 87,88:Item 88,89:Item 89,90:Item 90,91:Item 91,92:Item 92,93:Item 93,94:Item 94,95:Item 95,96:Item 96,97:Item 97,98:Item 98,99:Item 99,100:Item 100,101:Item 101,102:Item 102,103:Item 103,104:Item 104,105:Item 105,106:Item 106,107:Item 107,108:Item 108,109:Item 109,110:Item 110,111:Item 111,112:Item 112,113:Item 113,114:Item 114,115:Item 115,116:Item 116,117:Item 117,118:Item 118,119:Item 119,120:Item 120,121:Item 121,122:Item 122,123:Item 123,124:Item 124,125:Item 125,126:Item 126,127:Item 127,128:Item 128,129:Item 129,130:Item 130,131:Item 131,132:Item 132,133:Item 133,134:Item 134,135:Item 135,136:Item 136,137:Item 137,138:Item 138,139:Item 139,140:Item 140,141:Item 141,142:Item 142,143:Item 143,144:Item 144,145:Item 145,146:Item 146,147:Item 147,148:Item 148,149:Item 149,150:Item 150,151:Item 151,152:Item 152,153:Item 153,154:Item 154,155:Item 155,156:Item 156,157:Item 157,158:Item 158,159:Item 159,160:Item 160,161:Item 161,162:Item 162,163:Item 163,164:Item 164,165:Item 165,166:Item 166,167:Item 167,168:Item 168,169:Item 169,170:Item 170,171:Item 171,172:Item 172,173:Item 173,174:Item 174,175:Item 175,176:Item 176,177:Item 177,178:Item 178,179:Item 179,180:Item 180,181:Item 181,182:Item 182,183:Item 183,184:Item 184,185:Item 185,186:Item 186,187:Item 187,188:Item 188,189:Item 189,190:Item 190,191:Item 191,192:Item 192,193:Item 193,194:Item 194,195:Item 195,196:Item 196,197:Item 197,198:Item 198,199:Item 199,200:Item 200,201:Item 201,202:Item 202,203:Item 203,204:Item 204,205:Item 205,206:Item 206,207:Item 207,208:Item 208,209:Item 209,210:Item 210,211:Item 211,212:Item 212,213:Item 213,214:Item 214,215:Item 215,216:Item 216,217:Item 217,218:Item 218,219:Item 219,220:Item 220,221:Item 221,222:Item 222,223:Item 223,224:Item 224,225:Item 225,226:Item 226,227:Item 227,228:Item 228,229:Item 229,230:Item 230,231:Item 231,232:Item 232,233:Item 233,234:Item 234,235:Item 235,236:Item 236,237:Item 237,238:Item 238,239:Item 239,240:Item 240,241:Item 241,242:Item 242,243:Item 243,244:Item 244,245:Item 245,246:Item 246,247:Item 247,248:Item 248,249:Item 249,250:Item 250,251:Item 251,252:Item 252,253:Item 253,254:Item 254,255:Item 255,256:Item 256,257:Item 257,258:Item 258,259:Item 259
+frame v1|17|1/14|LIST|rows=1:Item 1,2:Item 2,3:Item 3,4:Item 4,5:Item 5,6:Item 6,7:Item 7,8:Item 8,9:Item 9,10:Item 10,11:Item 11,12:Item 12,13:Item 13,14:Item 14,15:Item 15,16:Item 16,17:Item 17,18:Item 18,19:Item 19,20:Item 20,21:Item 21,22:Item 22,23:Item 2
+frame v1|17|2/14|LIST|3,24:Item 24,25:Item 25,26:Item 26,27:Item 27,28:Item 28,29:Item 29,30:Item 30,31:Item 31,32:Item 32,33:Item 33,34:Item 34,35:Item 35,36:Item 36,37:Item 37,38:Item 38,39:Item 39,40:Item 40,41:Item 41,42:Item 42,43:Item 43,44:Item 44,45:It
+frame v1|17|3/14|LIST|em 45,46:Item 46,47:Item 47,48:Item 48,49:Item 49,50:Item 50,51:Item 51,52:Item 52,53:Item 53,54:Item 54,55:Item 55,56:Item 56,57:Item 57,58:Item 58,59:Item 59,60:Item 60,61:Item 61,62:Item 62,63:Item 63,64:Item 64,65:Item 65,66:Item 66,6
+frame v1|17|4/14|LIST|7:Item 67,68:Item 68,69:Item 69,70:Item 70,71:Item 71,72:Item 72,73:Item 73,74:Item 74,75:Item 75,76:Item 76,77:Item 77,78:Item 78,79:Item 79,80:Item 80,81:Item 81,82:Item 82,83:Item 83,84:Item 84,85:Item 85,86:Item 86,87:Item 87,88:Item 
+frame v1|17|5/14|LIST|88,89:Item 89,90:Item 90,91:Item 91,92:Item 92,93:Item 93,94:Item 94,95:Item 95,96:Item 96,97:Item 97,98:Item 98,99:Item 99,100:Item 100,101:Item 101,102:Item 102,103:Item 103,104:Item 104,105:Item 105,106:Item 106,107:Item 107,108:Item 1
+frame v1|17|6/14|LIST|08,109:Item 109,110:Item 110,111:Item 111,112:Item 112,113:Item 113,114:Item 114,115:Item 115,116:Item 116,117:Item 117,118:Item 118,119:Item 119,120:Item 120,121:Item 121,122:Item 122,123:Item 123,124:Item 124,125:Item 125,126:Item 126,1
+frame v1|17|7/14|LIST|27:Item 127,128:Item 128,129:Item 129,130:Item 130,131:Item 131,132:Item 132,133:Item 133,134:Item 134,135:Item 135,136:Item 136,137:Item 137,138:Item 138,139:Item 139,140:Item 140,141:Item 141,142:Item 142,143:Item 143,144:Item 144,145:I
+frame v1|17|8/14|LIST|tem 145,146:Item 146,147:Item 147,148:Item 148,149:Item 149,150:Item 150,151:Item 151,152:Item 152,153:Item 153,154:Item 154,155:Item 155,156:Item 156,157:Item 157,158:Item 158,159:Item 159,160:Item 160,161:Item 161,162:Item 162,163:Item 
+frame v1|17|9/14|LIST|163,164:Item 164,165:Item 165,166:Item 166,167:Item 167,168:Item 168,169:Item 169,170:Item 170,171:Item 171,172:Item 172,173:Item 173,174:Item 174,175:Item 175,176:Item 176,177:Item 177,178:Item 178,179:Item 179,180:Item 180,181:Item 181,
+frame v1|17|10/14|LIST|182:Item 182,183:Item 183,184:Item 184,185:Item 185,186:Item 186,187:Item 187,188:Item 188,189:Item 189,190:Item 190,191:Item 191,192:Item 192,193:Item 193,194:Item 194,195:Item 195,196:Item 196,197:Item 197,198:Item 198,199:Item 199,200:
+frame v1|17|11/14|LIST|Item 200,201:Item 201,202:Item 202,203:Item 203,204:Item 204,205:Item 205,206:Item 206,207:Item 207,208:Item 208,209:Item 209,210:Item 210,211:Item 211,212:Item 212,213:Item 213,214:Item 214,215:Item 215,216:Item 216,217:Item 217,218:Item
+frame v1|17|12/14|LIST| 218,219:Item 219,220:Item 220,221:Item 221,222:Item 222,223:Item 223,224:Item 224,225:Item 225,226:Item 226,227:Item 227,228:Item 228,229:Item 229,230:Item 230,231:Item 231,232:Item 232,233:Item 233,234:Item 234,235:Item 235,236:Item 236
+frame v1|17|13/14|LIST|,237:Item 237,238:Item 238,239:Item 239,240:Item 240,241:Item 241,242:Item 242,243:Item 243,244:Item 244,245:Item 245,246:Item 246,247:Item 247,248:Item 248,249:Item 249,250:Item 250,251:Item 251,252:Item 252,253:Item 253,254:Item 254,255
+frame v1|17|14/14|LIST|:Item 255,256:Item 256,257:Item 257,258:Item 258,259:Item 259
+end
+
+decode parts_out_of_order
+frame v1|11|3/3|CHARINFO|30-abcdefghij 031-abcdefghij 032-abcdefghij 033-abcdefghij 034-abcdefghij 035-abcdefghij 036-abcdefghij 037-abcdefghij 038-abcdefghij 039-abcdefghij 
+frame v1|11|1/3|CHARINFO|name=Feuerfaust;text=000-abcdefghij 001-abcdefghij 002-abcdefghij 003-abcdefghij 004-abcdefghij 005-abcdefghij 006-abcdefghij 007-abcdefghij 008-abcdefghij 009-abcdefghij 010-abcdefghij 011-abcdefghij 012-abcdefghij 013-abcdefghij 014-a
+frame v1|11|2/3|CHARINFO|bcdefghij 015-abcdefghij 016-abcdefghij 017-abcdefghij 018-abcdefghij 019-abcdefghij 020-abcdefghij 021-abcdefghij 022-abcdefghij 023-abcdefghij 024-abcdefghij 025-abcdefghij 026-abcdefghij 027-abcdefghij 028-abcdefghij 029-abcdefghij 0
+id 11
+op CHARINFO
+field name=Feuerfaust
+field text=000-abcdefghij 001-abcdefghij 002-abcdefghij 003-abcdefghij 004-abcdefghij 005-abcdefghij 006-abcdefghij 007-abcdefghij 008-abcdefghij 009-abcdefghij 010-abcdefghij 011-abcdefghij 012-abcdefghij 013-abcdefghij 014-abcdefghij 015-abcdefghij 016-abcdefghij 017-abcdefghij 018-abcdefghij 019-abcdefghij 020-abcdefghij 021-abcdefghij 022-abcdefghij 023-abcdefghij 024-abcdefghij 025-abcdefghij 026-abcdefghij 027-abcdefghij 028-abcdefghij 029-abcdefghij 030-abcdefghij 031-abcdefghij 032-abcdefghij 033-abcdefghij 034-abcdefghij 035-abcdefghij 036-abcdefghij 037-abcdefghij 038-abcdefghij 039-abcdefghij 
+end
+
+decode escaped_percent
+frame v1|20|1/1|ECHO|a=x;b=%25
+id 20
+op ECHO
+field a=x
+field b=%
+end
+
+error wrong_version
+frame v2|1|1/1|HELLO|addon=0.1.0
+code bad_frame
+end
+
+error missing_version
+frame 1|1/1|HELLO|addon=0.1.0
+code bad_frame
+end
+
+error too_few_separators
+frame v1|1|1/1|HELLO
+code bad_frame
+end
+
+error id_not_a_number
+frame v1|x|1/1|HELLO|
+code bad_frame
+end
+
+error id_leading_zero
+frame v1|01|1/1|HELLO|
+code bad_frame
+end
+
+error id_too_large
+frame v1|65536|1/1|HELLO|
+code bad_frame
+end
+
+error id_negative
+frame v1|-1|1/1|HELLO|
+code bad_frame
+end
+
+error seq_zero
+frame v1|1|0/1|HELLO|
+code bad_frame
+end
+
+error seq_above_total
+frame v1|1|2/1|HELLO|
+code bad_frame
+end
+
+error total_above_32
+frame v1|1|1/33|HELLO|
+code bad_frame
+end
+
+error seq_without_slash
+frame v1|1|1|HELLO|
+code bad_frame
+end
+
+error seq_leading_zero
+frame v1|1|01/2|HELLO|
+code bad_frame
+end
+
+error op_empty
+frame v1|1|1/1||
+code bad_frame
+end
+
+error op_lowercase
+frame v1|1|1/1|hello|
+code bad_frame
+end
+
+error op_starts_with_digit
+frame v1|1|1/1|1HELLO|
+code bad_frame
+end
+
+error op_17_chars
+frame v1|1|1/1|ABCDEFGHIJKLMNOPQ|
+code bad_frame
+end
+
+error pipe_in_data
+frame v1|1|1/1|HELLO|addon=0.1|0
+code bad_frame
+end
+
+error frame_256_bytes
+frame v1|1|1/1|FILL|x=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+code bad_frame
+end
+
+error parts_disagree_on_total
+frame v1|21|1/2|ECHO|a=1
+frame v1|21|2/3|ECHO|;b=2
+code bad_frame
+end
+
+error parts_disagree_on_op
+frame v1|22|1/2|ECHO|a=1
+frame v1|22|2/2|ECHA|;b=2
+code bad_frame
+end
+
+error duplicate_part
+frame v1|23|1/2|ECHO|a=1
+frame v1|23|1/2|ECHO|a=1
+code bad_frame
+end
+
+error field_without_equals
+frame v1|30|1/1|ECHO|a
+code bad_payload
+end
+
+error field_empty_key
+frame v1|31|1/1|ECHO|=1
+code bad_payload
+end
+
+error field_uppercase_key
+frame v1|32|1/1|ECHO|Addon=1
+code bad_payload
+end
+
+error field_key_33_chars
+frame v1|33|1/1|ECHO|kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk=1
+code bad_payload
+end
+
+error field_empty_between_separators
+frame v1|34|1/1|ECHO|a=1;;b=2
+code bad_payload
+end
+
+error field_trailing_separator
+frame v1|35|1/1|ECHO|a=1;
+code bad_payload
+end
+
+error duplicate_key
+frame v1|36|1/1|ECHO|a=1;a=2
+code bad_payload
+end
+
+error raw_equals_in_value
+frame v1|37|1/1|ECHO|a=1=2
+code bad_payload
+end
+
+error escape_truncated
+frame v1|38|1/1|ECHO|a=%4
+code bad_payload
+end
+
+error escape_lowercase_hex
+frame v1|39|1/1|ECHO|a=%3b
+code bad_payload
+end
+
+error escape_not_hex
+frame v1|40|1/1|ECHO|a=%G1
+code bad_payload
+end
