@@ -353,8 +353,12 @@ private:
     bool TakeSearchToken(Clock::time_point now);
     Optional<Message> RunNearby(Message const& request, Clock::time_point now);
     AdminRequest AdminRequestFor(Message const& request, Actor const& actor);
+    Optional<Message> OpenSpawner(Message const& request, std::string_view action, bool parsed);
+    Message RefuseSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
+    Message DenyPersistent(Message const& request, std::string_view action, std::string parameters, std::string_view reason);
     Optional<Message> RunSpawn(Message const& request);
-    Optional<Message> RunSpawnChange(Message const& request, bool move);
+    Optional<Message> RunMoveSpawn(Message const& request);
+    Optional<Message> RunDeleteSpawn(Message const& request);
     void AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
