@@ -51,6 +51,8 @@ constexpr std::size_t MaxItemQueryBytes = 64;
 constexpr std::size_t MaxItemSearchHits = 20;
 constexpr uint64 ItemSearchBurst = 8;
 constexpr uint64 ItemSearchPerSecond = 2;
+constexpr std::size_t MaxNearbySpawns = 20;
+constexpr uint32 MaxNearbyRadius = 250;
 
 enum class Route : uint8
 {
@@ -206,6 +208,17 @@ struct CreatureHit
     std::string Name;
 };
 
+struct Location
+{
+    uint32 MapId = 0;
+    uint32 InstanceId = 0;
+    float X = 0.0f;
+    float Y = 0.0f;
+    float Z = 0.0f;
+    float Orientation = 0.0f;
+    uint32 PhaseId = 0;
+};
+
 struct DetachedAction
 {
     std::future<AdminResponse> Response;
@@ -243,6 +256,8 @@ TC_GAME_API void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit);
 TC_GAME_API Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits);
 
 TC_GAME_API void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit);
+
+TC_GAME_API Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response);
 
 TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now);
 
@@ -286,6 +301,7 @@ public:
         virtual void Detach(DetachedAction action) = 0;
         virtual std::vector<ItemHit> FindItems(ItemQuery const& query) = 0;
         virtual std::vector<CreatureHit> FindCreatures(ItemQuery const& query) = 0;
+        virtual Optional<Location> Whereabouts() = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -311,6 +327,8 @@ private:
     Message RunItemSearch(Message const& request, Clock::time_point now);
     Message RunCreatureSearch(Message const& request, Clock::time_point now);
     bool TakeSearchToken(Clock::time_point now);
+    Optional<Message> RunNearby(Message const& request, Clock::time_point now);
+    AdminRequest AdminRequestFor(Message const& request, Actor const& actor);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
     void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
@@ -331,9 +349,17 @@ private:
         Optional<CharacterInfo> Info;
     };
 
+    struct Concluded
+    {
+        Message Answer;
+        Optional<AddonActionEvent> Event;
+    };
+
     struct InFlight
     {
         Message Request;
+        std::function<Concluded(AdminResponse const&)> Conclude;
+        bool Audited = false;
         TargetRequest Target;
         CharacterRef Character;
         Actor Operator;
@@ -378,6 +404,7 @@ public:
     void Detach(DetachedAction action) override;
     std::vector<ItemHit> FindItems(ItemQuery const& query) override;
     std::vector<CreatureHit> FindCreatures(ItemQuery const& query) override;
+    Optional<Location> Whereabouts() override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

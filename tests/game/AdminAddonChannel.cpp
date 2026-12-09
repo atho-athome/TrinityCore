@@ -114,6 +114,10 @@ struct FakeSession : Channel::Session
         return Creatures;
     }
 
+    Optional<Location> Here = Location{ .MapId = 0, .InstanceId = 0, .X = -9460.0f, .Y = 62.5f, .Z = 56.8f, .Orientation = 1.5f, .PhaseId = 0 };
+
+    Optional<Location> Whereabouts() override { return Here; }
+
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
     {
         Answers.at(index).set_value(AdminResponse{ .RequestId = Submitted.at(index).Context.RequestId, .Result = std::move(result) });
@@ -1688,4 +1692,132 @@ TEST_CASE("Security: ITEMSEARCH and NPCSEARCH share one search bucket of 8 and N
     REQUIRE(session.Sent.size() == 9);
     CHECK(session.Sent[7] == "v1|5|1/1|OK|count=0");
     CHECK(session.Sent[8] == "v1|5|1/1|ERR|code=rate_limited");
+}
+
+TEST_CASE("NEARBY needs ADMIN_WORLD_SPAWN and a radius of 1 to 250 yards as its only field", "[admin][addon]")
+{
+    FakeSession denied = Gm();
+    Channel deniedChannel(denied);
+    deniedChannel.Receive("v1|1|1/1|NEARBY|radius=30", Start);
+    REQUIRE(denied.Sent.size() == 1);
+    CHECK(denied.Sent[0] == "v1|1|1/1|ERR|code=permission_denied;perm=1110");
+
+    FakeSession session = Spawner();
+    Channel channel(session);
+    for (std::string_view payload : { "radius=0", "radius=251", "radius=-5", "radius=2.5", "radius=", "radius=30;entry=448", "" })
+        channel.Receive("v1|2|1/1|NEARBY|" + std::string(payload), Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 7);
+    for (std::string const& sent : session.Sent)
+        CHECK(sent == "v1|2|1/1|ERR|code=invalid");
+}
+
+TEST_CASE("NEARBY lists the creature spawns around the sender nearest first as spawnid, guid, entry, distance, state and name", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Spawner();
+    session.Audit = false;
+    session.Here = Location{ .MapId = 1, .InstanceId = 7, .X = 100.0f, .Y = 200.0f, .Z = 30.0f, .Orientation = 2.0f };
+    Channel channel(session);
+
+    channel.Receive("v1|55|1/1|NEARBY|radius=30", Start);
+    REQUIRE(session.Submitted.size() == 1);
+    ListSpawnsNearRequest const& list = session.Submitted[0].ListSpawnsNear;
+    CHECK(session.Submitted[0].Op == Operation::ListSpawnsNear);
+    CHECK(session.Submitted[0].Context.OperatorAccountId == 5);
+    CHECK(list.MapId == 1);
+    CHECK(list.InstanceId == 7);
+    CHECK(list.PositionX == 100.0f);
+    CHECK(list.PositionY == 200.0f);
+    CHECK(list.PositionZ == 30.0f);
+    CHECK(list.Radius == 30.0f);
+    CHECK(list.Kind == SpawnKind::Creature);
+    CHECK(list.Limit == 20);
+    CHECK(list.Entry == 0);
+
+    session.Answer(0, ListSpawnsNearResponse{ .Spawns = {
+        { .Kind = SpawnKind::Creature, .Entry = 448, .Name = "Hogger", .Persistent = true, .SpawnId = 3110567,
+            .Guid = "Creature-0-1-0-12-448-0000000017", .InWorld = true, .Distance = 4.2f, .State = LiveState::Alive },
+        { .Kind = SpawnKind::Creature, .Entry = 448, .Name = "Hogger", .Guid = "Creature-0-1-0-12-448-0000000042", .InWorld = true,
+            .Distance = 11.0f, .State = LiveState::Alive },
+        { .Kind = SpawnKind::Creature, .Entry = 46254, .Name = "Hogger, der Ausbrecher", .Persistent = true, .SpawnId = 80211,
+            .Distance = 27.94f, .State = LiveState::GridNotLoaded } }, .TotalFound = 3 });
+    channel.Update(Start);
+
+    CHECK(session.Events.empty());
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0] == "v1|55|1/1|OK|count=3;s1=3110567,Creature-0-1-0-12-448-0000000017,448,4.2,alive,Hogger;"
+        "s2=0,Creature-0-1-0-12-448-0000000042,448,11.0,alive,Hogger;s3=80211,,46254,27.9,grid_not_loaded,Hogger, der Ausbrecher");
+}
+
+TEST_CASE("NEARBY names every live state and sends more=1 when more than 20 spawns are in the radius", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Spawner();
+    Channel channel(session);
+    channel.Receive("v1|3|1/1|NEARBY|radius=250", Start);
+    REQUIRE(session.Submitted.size() == 1);
+
+    session.Answer(0, ListSpawnsNearResponse{ .Spawns = {
+        { .Entry = 1, .Name = "A", .Persistent = true, .SpawnId = 1, .Distance = 1.0f, .State = LiveState::Dead },
+        { .Entry = 2, .Name = "B", .Persistent = true, .SpawnId = 2, .Distance = 2.0f, .State = LiveState::Respawning },
+        { .Entry = 3, .Name = "C", .Persistent = true, .SpawnId = 3, .Distance = 3.0f, .State = LiveState::NotSpawned },
+        { .Entry = 4, .Name = "D", .Persistent = true, .SpawnId = 4, .Distance = 4.0f, .State = LiveState::Unspecified } },
+        .TotalFound = 21, .Truncated = true });
+    channel.Update(Start);
+
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0] == "v1|3|1/1|OK|count=4;more=1;s1=1,,1,1.0,dead,A;s2=2,,2,2.0,respawning,B;s3=3,,3,3.0,not_spawned,C;"
+        "s4=4,,4,4.0,not_spawned,D");
+}
+
+TEST_CASE("NEARBY fails when the sender is not in the world and is not run", "[admin][addon]")
+{
+    FakeSession session = Spawner();
+    session.Here.reset();
+    Channel channel(session);
+
+    channel.Receive("v1|4|1/1|NEARBY|radius=30", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0] == "v1|4|1/1|ERR|code=failed");
+}
+
+TEST_CASE("Security: NEARBY shares the search bucket with ITEMSEARCH and NPCSEARCH and its answers are not stored", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Spawner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|NEARBY|radius=30", Start);
+    session.Answer(0, ListSpawnsNearResponse{});
+    channel.Update(Start);
+    channel.Receive("v1|1|1/1|NEARBY|radius=30", Start);
+    CHECK(session.Submitted.size() == 2);
+
+    for (uint16 id = 2; id <= 7; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|NPCSEARCH|q=Hogger", Start);
+    channel.Receive("v1|8|1/1|NEARBY|radius=30", Start);
+
+    CHECK(session.Submitted.size() == 2);
+    REQUIRE(session.Sent.size() == 8);
+    CHECK(session.Sent[0] == "v1|1|1/1|OK|count=0");
+    CHECK(session.Sent[7] == "v1|8|1/1|ERR|code=rate_limited");
+}
+
+TEST_CASE("A NEARBY still running when the session ends is dropped, not audited later", "[admin][addon]")
+{
+    FakeSession session = Spawner();
+    {
+        Channel channel(session);
+        channel.Receive("v1|1|1/1|NEARBY|radius=30", Start);
+        REQUIRE(session.Submitted.size() == 1);
+    }
+
+    CHECK(session.Detached.empty());
 }

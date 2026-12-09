@@ -482,6 +482,42 @@ void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit)
     KeepLowestHit(hits, std::move(hit));
 }
 
+namespace
+{
+std::string_view LiveStateName(Trinity::Admin::LiveState state)
+{
+    switch (state)
+    {
+        case Trinity::Admin::LiveState::Alive:
+            return "alive";
+        case Trinity::Admin::LiveState::Dead:
+            return "dead";
+        case Trinity::Admin::LiveState::Respawning:
+            return "respawning";
+        case Trinity::Admin::LiveState::GridNotLoaded:
+            return "grid_not_loaded";
+        default:
+            return "not_spawned";
+    }
+}
+}
+
+Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response)
+{
+    std::size_t const count = std::min(response.Spawns.size(), MaxNearbySpawns);
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
+    if (response.Truncated || response.Spawns.size() > MaxNearbySpawns)
+        message.Payload.emplace_back("more", "1");
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        Trinity::Admin::SpawnInfo const& spawn = response.Spawns[i];
+        message.Payload.emplace_back("s" + std::to_string(i + 1), Trinity::StringFormat("{},{},{},{:.1f},{},{}",
+            spawn.Persistent ? spawn.SpawnId : 0, spawn.InWorld ? spawn.Guid : "", spawn.Entry, spawn.Distance, LiveStateName(spawn.State),
+            spawn.Name));
+    }
+    return message;
+}
+
 Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now)
 {
     Message message{ .Id = id, .Op = "OK" };
@@ -951,6 +987,9 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
     if (request.Op == "NPCSEARCH")
         return RunCreatureSearch(request, now);
 
+    if (request.Op == "NEARBY")
+        return RunNearby(request, now);
+
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
         if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CHAR_MODIFY))
@@ -1158,6 +1197,48 @@ bool Channel::TakeSearchToken(Clock::time_point now)
     return TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, ItemSearchBurst, ItemSearchPerSecond);
 }
 
+AdminRequest Channel::AdminRequestFor(Message const& request, Actor const& actor)
+{
+    return AdminRequest{ .Context = { .OperatorAccountId = actor.GameAccountId,
+        .RequestId = Trinity::StringFormat("addon:{}:{}:{}", actor.GameAccountId, request.Id, ++_submitted) } };
+}
+
+Optional<Message> Channel::RunNearby(Message const& request, Clock::time_point now)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+
+    if (request.Payload.size() != 1 || request.Payload[0].first != "radius")
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    Optional<uint32> radius = ReadNumber(request.Payload[0].second, MaxNearbyRadius);
+    if (!radius)
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    Optional<Location> here = _session.Whereabouts();
+    if (!here)
+        return ErrorMessage(ErrorCode::Failed, request.Id);
+
+    AdminRequest admin = AdminRequestFor(request, _session.Operator());
+    admin.Op = Trinity::Admin::Operation::ListSpawnsNear;
+    admin.ListSpawnsNear = { .MapId = here->MapId, .InstanceId = here->InstanceId, .PositionX = here->X, .PositionY = here->Y,
+        .PositionZ = here->Z, .Radius = float(*radius), .Limit = uint32(MaxNearbySpawns), .Kind = Trinity::Admin::SpawnKind::Creature };
+
+    _inFlight.push_back({ .Request = request, .Conclude = [id = request.Id](AdminResponse const& response) -> Concluded
+    {
+        if (ListSpawnsNearResponse const* list = std::get_if<ListSpawnsNearResponse>(&response.Result))
+            return { NearbyMessage(id, *list), {} };
+        if (Rejection const* rejection = std::get_if<Rejection>(&response.Result);
+            rejection && rejection->Code == Trinity::Admin::RejectionCode::PermissionDenied)
+            return { PermissionDenied(id, rejection->RequiredPermission ? rejection->RequiredPermission : rbac::RBAC_PERM_ADMIN_WORLD_SPAWN), {} };
+        return { ErrorMessage(ErrorCode::Failed, id), {} };
+    }, .Response = _session.Submit(admin) });
+    return {};
+}
+
 void Channel::Update(Clock::time_point now)
 {
     for (std::size_t i = 0; i < _inFlight.size();)
@@ -1192,7 +1273,15 @@ void Channel::Update(Clock::time_point now)
         {
             AdminResponse response = finished.Response.valid() ? finished.Response.get()
                 : AdminResponse{ .Result = Rejection{ .Code = Trinity::Admin::RejectionCode::Unavailable } };
-            answer = Finish(finished.Request, finished.Target, finished.Character, finished.Operator, response);
+            if (finished.Conclude)
+            {
+                Concluded concluded = finished.Conclude(response);
+                if (concluded.Event && _session.AuditAvailable())
+                    _session.Publish(std::move(*concluded.Event));
+                answer = std::move(concluded.Answer);
+            }
+            else
+                answer = Finish(finished.Request, finished.Target, finished.Character, finished.Operator, response);
         }
 
         Reply(finished.Request, std::move(answer), now);
@@ -1214,6 +1303,18 @@ Channel::~Channel()
     {
         if (running.Loaded || !running.Response.valid())
             continue;
+
+        if (running.Conclude)
+        {
+            if (!running.Audited)
+                continue;
+
+            _session.Detach({ .Response = std::move(running.Response), .Audit = [conclude = running.Conclude](AdminResponse const& response)
+            {
+                return conclude(response).Event.value_or(AddonActionEvent{});
+            } });
+            continue;
+        }
 
         _session.Detach({ .Response = std::move(running.Response), .Audit = [request = running.Request, target = running.Target,
             character = running.Character, actor = running.Operator](AdminResponse const& response)
@@ -1614,6 +1715,26 @@ std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
         if (ItemNameMatches(item.GetName(locale), query))
             KeepItemHit(hits, hit(item));
     return hits;
+}
+
+Optional<Location> WorldSessionChannel::Whereabouts()
+{
+    Player* player = _worldSession.GetPlayer();
+    if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+        return {};
+
+    uint32 phaseId = 0;
+    for (PhaseShift::PhaseRef const& phase : player->GetPhaseShift().GetPhases())
+    {
+        if (!phase.IsPersonal())
+        {
+            phaseId = phase.Id;
+            break;
+        }
+    }
+
+    return Location{ .MapId = player->GetMapId(), .InstanceId = player->GetInstanceId(), .X = player->GetPositionX(), .Y = player->GetPositionY(),
+        .Z = player->GetPositionZ(), .Orientation = player->GetOrientation(), .PhaseId = phaseId };
 }
 
 std::vector<CreatureHit> WorldSessionChannel::FindCreatures(ItemQuery const& query)
