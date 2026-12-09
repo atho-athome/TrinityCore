@@ -170,7 +170,7 @@ unknown character gets `ERR code=not_found`.
 | `CHARINFO` | 1106       | `name`                                      | reads the character card, see below                      | see below   |
 | `KICK`     | 1111       | `name`, `reason`                            | Admin-API `Kick`; the character must be in the world     | `name`      |
 | `MUTE`     | 1111       | `name`, `minutes`, `reason`                 | Admin-API `Mute` of the account, `minutes` `1`..`525600` | `name`, `minutes`, `online` (`1` when the mute started now, `0` when it starts at the next login) |
-| `BAN`      | 1111       | `name`, `target` (`account`, `character` or `ip`), `minutes`, `reason` | Admin-API `Ban`, `minutes` `1`..`71582788`; never permanent | `name`, `target`, `until` (unix seconds), `kicked` (sessions kicked), `ip` (banned IP, only with 1107) |
+| `BAN`      | 1111       | `name`, `target` (`account`, `character` or `ip`), `minutes`, `reason` | Admin-API `Ban`, `minutes` `1`..`71582788` and ending by unix second `4294967295` (2106-02-07), else `invalid`; never permanent | `name`, `target`, `until` (unix seconds), `kicked` (sessions kicked), `ip` (banned IP, only with 1107) |
 | `TPGOTO`   | 1108       | `name`, `reason`                            | teleports oneself to that character (Admin-API `TeleportToPlayer`) | `name` |
 | `TPSUMMON` | 1108       | `name`, `reason`                            | teleports that character to oneself (Admin-API `Summon`) | `name`      |
 
