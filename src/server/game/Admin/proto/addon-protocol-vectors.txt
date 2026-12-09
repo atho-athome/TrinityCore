@@ -158,6 +158,73 @@ field n3=1764700000,Ana,Erste Notiz
 frame v1|0|1/1|NOTES|guid=4711;total=4;n1=1764900000,Ana,Verwarnt wegen Spam%3B beobachten;n2=1764800000,Bodo,Fragt oft nach Gold;n3=1764700000,Ana,Erste Notiz
 end
 
+encode itemsearch_request
+id 42
+op ITEMSEARCH
+field q=Donnerzorn
+frame v1|42|1/1|ITEMSEARCH|q=Donnerzorn
+end
+
+encode itemsearch_answer
+id 42
+op OK
+field count=2
+field i1=19019,5,Thunderfury, Blessed Blade of the Windseeker
+field i2=17182,5,Sulfuras, Hand of Ragnaros
+frame v1|42|1/1|OK|count=2;i1=19019,5,Thunderfury, Blessed Blade of the Windseeker;i2=17182,5,Sulfuras, Hand of Ragnaros
+end
+
+encode itemsearch_answer_three_parts_more
+id 44
+op OK
+field count=20
+field more=1
+field i1=25,0,Abgenutztes Kurzschwert
+field i2=49,1,Schwert des Lehrlings
+field i3=727,2,Genietetes Breitschwert
+field i4=1219,3,Rostiges Schwert
+field i5=2027,4,Krummschwert
+field i6=2491,0,Großes Schwert
+field i7=2520,1,Breitschwert
+field i8=2521,2,Flamberg
+field i9=3191,3,Schwert der Wildnis
+field i10=4566,4,Schwert des Freibeuters
+field i11=6448,0,Schwert des Schwanzschlägers
+field i12=12583,1,Schwert, Blut und Ehre
+field i13=20000,2,Schwert 20000
+field i14=20001,2,Schwert 20001
+field i15=20002,2,Schwert 20002
+field i16=20003,2,Schwert 20003
+field i17=20004,2,Schwert 20004
+field i18=20005,2,Schwert 20005
+field i19=20006,2,Schwert 20006
+field i20=20007,2,Schwert 20007
+frame v1|44|1/3|OK|count=20;more=1;i1=25,0,Abgenutztes Kurzschwert;i2=49,1,Schwert des Lehrlings;i3=727,2,Genietetes Breitschwert;i4=1219,3,Rostiges Schwert;i5=2027,4,Krummschwert;i6=2491,0,Großes Schwert;i7=2520,1,Breitschwert;i8=2521,2,Flamberg;i9=3191,3,Sch
+frame v1|44|2/3|OK|wert der Wildnis;i10=4566,4,Schwert des Freibeuters;i11=6448,0,Schwert des Schwanzschlägers;i12=12583,1,Schwert, Blut und Ehre;i13=20000,2,Schwert 20000;i14=20001,2,Schwert 20001;i15=20002,2,Schwert 20002;i16=20003,2,Schwert 20003;i17=20004,
+frame v1|44|3/3|OK|2,Schwert 20004;i18=20005,2,Schwert 20005;i19=20006,2,Schwert 20006;i20=20007,2,Schwert 20007
+end
+
+encode giveitem_request
+id 43
+op GIVEITEM
+field name=Feuerfaust
+field item=19019
+field count=2
+field reason=Ersatz für Bug; Ticket #12
+frame v1|43|1/1|GIVEITEM|name=Feuerfaust;item=19019;count=2;reason=Ersatz für Bug%3B Ticket #12
+end
+
+encode giveitem_answer
+id 43
+op OK
+field name=Feuerfaust
+field item=19019
+field count=2
+field bags=1
+field mailed=1
+frame v1|43|1/1|OK|name=Feuerfaust;item=19019;count=2;bags=1;mailed=1
+end
+
 encode highest_id
 id 65535
 op HELLO

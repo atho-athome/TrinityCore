@@ -80,10 +80,16 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
 - Per session at most **20 frames per second** on average with bursts of up to **40** (token bucket, 40 tokens,
   20 per second). Frames over the limit are dropped. The first dropped frame of a burst is answered with
   `ERR code=rate_limited` (id of that frame); the next ones get no answer until the bucket has tokens again.
+- `ITEMSEARCH` searches the item templates on the game thread, so it has its own, stricter limit on top of that:
+  at most **2 searches per second** on average with bursts of up to **8** per session (token bucket, 8 tokens,
+  2 per second). A search over it is answered with `ERR code=rate_limited` (id of that request) every time and searches
+  nothing; a request refused with `permission_denied` or `invalid` takes no search token.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
   its id is among the stored ones (a different op or payload, or later than 30 seconds).
+- Answers to `ITEMSEARCH` are not stored and do not count towards the 16, so searching cannot push the answer to a
+  `GIVEITEM` or another action out before its retry; a repeated `ITEMSEARCH` is searched again.
 - An exact repeat (same id, op and payload) of a request whose answer is still pending (`CHARINFO` and the target
   actions below wait for the database or the Admin service) is dropped without an answer; the original request is
   answered once it finishes.
@@ -110,6 +116,7 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `failed`       | the operation could not run now (e.g. in flight, combat, instance or battleground rules, higher security, oneself as target) |
 | `already_banned` | `BAN`: the account, character or IP is already banned                         |
 | `ip_not_known` | `BAN target=ip`: the account has no last IP to ban                              |
+| `item_not_found` | `GIVEITEM`: no item has that entry                                            |
 | `unavailable`  | the worldserver cannot run or audit the action now (no audit stream, Admin service stopped or failing) |
 
 ## Operations
@@ -128,7 +135,7 @@ up to 3 tries).
 
 | Field   | Value                                                                                                     |
 |---------|-----------------------------------------------------------------------------------------------------------|
-| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.19`   |
+| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.20`   |
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 
@@ -222,7 +229,43 @@ fields that are empty are left out:
 
 Commas in `by` are replaced with spaces; the reason is the last item and may contain commas.
 
-### `OK` (worldserver -> addon, answer to a toolbar or target panel operation)
+### Item grant operations (addon -> worldserver)
+
+Both need `ADMIN_ADDON_USE` (1101) and `ADMIN_ITEM_GRANT` (1109); without 1109 the answer is
+`ERR code=permission_denied;perm=1109` and nothing runs. A request must carry exactly the fields listed, otherwise
+`ERR code=invalid`.
+
+| `op`         | Permission | Fields                              | Effect                                                     | `OK` fields |
+|--------------|------------|-------------------------------------|------------------------------------------------------------|-------------|
+| `ITEMSEARCH` | 1109       | `q`                                 | searches the item templates, see below                     | see below   |
+| `GIVEITEM`   | 1109       | `name`, `item`, `count`, `reason`   | Admin-API `GiveItem`: online into the bags and the rest by mail, offline by mail | `name` (as stored), `item`, `count`, `bags` (count put into the bags), `mailed` (count sent by mail) |
+
+- `q`: 1 to 64 bytes after trimming spaces, no control bytes. Digits only: the item with that entry, `1`..`4294967295`
+  (0 or 1 hit). Anything else needs at least 3 bytes and matches the item name in the session's locale (falling back
+  to enUS) as a case-insensitive substring. Otherwise `invalid`.
+- `ITEMSEARCH` is not audited and needs no audit stream.
+- `ITEMSEARCH` is limited to 2 searches per second with bursts of 8, see "Rate limit and repeats"; over it the answer
+  is `ERR code=rate_limited`.
+- `GIVEITEM`: `name` and `reason` as for the target panel operations; `item` and `count` are digits only, no sign,
+  `1`..`4294967295`. An unknown or deleted character gets `ERR code=not_found`, an unknown item
+  `ERR code=item_not_found`, a grant that would need more mails than one request may send `ERR code=invalid`, an
+  internal failure `ERR code=failed`.
+- `GIVEITEM` is audited like the target panel actions: the event `addon_action` (14) with the action `give_item`,
+  the target character, the reason and the result (`success` or the error code). Its parameters on success are
+  `{"itemId":N,"count":N,"delivery":"bags"|"mail"|"bagsAndMail","countInBags":N,"countMailed":N,"mailIds":[N,...]}`,
+  the same as the panel's audit of a grant; a request refused after its fields were read carries
+  `{"itemId":N,"count":N}`, and an `invalid` request `{}`. Without an audit stream it is not run and gets
+  `ERR code=unavailable`, which is only logged.
+
+### `OK` to `ITEMSEARCH`
+
+| Field              | Content                                                                                    |
+|--------------------|--------------------------------------------------------------------------------------------|
+| `count`            | number of hits sent, `0` when nothing matched                                              |
+| `more`             | `1`, only when more than 20 items matched                                                  |
+| `i1`..`i<count>`   | hits by entry ascending, at most 20: `entry,quality,name` with the quality as a number `0`..`7`; the name is the last item and may contain commas |
+
+### `OK` (worldserver -> addon, answer to a toolbar, target panel or item grant operation)
 
 Carries the id of the request and the fields of the tables above.
 

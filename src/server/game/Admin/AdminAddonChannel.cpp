@@ -64,7 +64,8 @@ constexpr std::pair<ToolbarOp, std::string_view> ToolbarOpNames[] = { { ToolbarO
     { ToolbarOp::Unstuck, "UNSTUCK" } };
 
 constexpr std::pair<TargetOp, std::string_view> TargetOpNames[] = { { TargetOp::CharInfo, "CHARINFO" }, { TargetOp::Kick, "KICK" },
-    { TargetOp::Mute, "MUTE" }, { TargetOp::Ban, "BAN" }, { TargetOp::Goto, "TPGOTO" }, { TargetOp::Summon, "TPSUMMON" } };
+    { TargetOp::Mute, "MUTE" }, { TargetOp::Ban, "BAN" }, { TargetOp::Goto, "TPGOTO" }, { TargetOp::Summon, "TPSUMMON" },
+    { TargetOp::GiveItem, "GIVEITEM" } };
 
 constexpr uint32 MaxMuteMinutes = 525600;
 
@@ -95,16 +96,16 @@ Optional<std::string> ReadReason(std::string_view raw)
     return reason;
 }
 
-Optional<uint32> ReadMinutes(std::string_view text, uint32 max)
+Optional<uint32> ReadNumber(std::string_view text, uint32 max)
 {
     if (text.empty() || text.size() > 10 || !std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
         return {};
 
-    Optional<uint64> minutes = Trinity::StringTo<uint64>(text);
-    if (!minutes || *minutes < 1 || *minutes > max)
+    Optional<uint64> number = Trinity::StringTo<uint64>(text);
+    if (!number || *number < 1 || *number > max)
         return {};
 
-    return uint32(*minutes);
+    return uint32(*number);
 }
 
 Optional<Trinity::Admin::BanTarget> ReadBanTarget(std::string_view text)
@@ -147,6 +148,8 @@ std::vector<std::string_view> TargetKeys(TargetOp op)
             return { "name", "minutes", "reason" };
         case TargetOp::Ban:
             return { "name", "target", "minutes", "reason" };
+        case TargetOp::GiveItem:
+            return { "name", "item", "count", "reason" };
     }
     return {};
 }
@@ -160,6 +163,8 @@ uint32 TargetPermission(TargetOp op)
         case TargetOp::Goto:
         case TargetOp::Summon:
             return rbac::RBAC_PERM_ADMIN_CHAR_MODIFY;
+        case TargetOp::GiveItem:
+            return rbac::RBAC_PERM_ADMIN_ITEM_GRANT;
         default:
             return rbac::RBAC_PERM_ADMIN_SANCTION;
     }
@@ -179,8 +184,25 @@ std::string_view ActionName(TargetOp op)
             return "goto";
         case TargetOp::Summon:
             return "summon";
+        case TargetOp::GiveItem:
+            return "give_item";
         default:
             return "charinfo";
+    }
+}
+
+std::string_view DeliveryName(Trinity::Admin::ItemDelivery delivery)
+{
+    switch (delivery)
+    {
+        case Trinity::Admin::ItemDelivery::Bags:
+            return "bags";
+        case Trinity::Admin::ItemDelivery::Mail:
+            return "mail";
+        case Trinity::Admin::ItemDelivery::BagsAndMail:
+            return "bagsAndMail";
+        default:
+            return "";
     }
 }
 
@@ -210,6 +232,14 @@ std::string ParametersJson(std::function<void(Trinity::Admin::JsonWriter&)> cons
     write(writer);
     writer.EndObject();
     return std::string(buffer.GetString(), buffer.GetSize());
+}
+
+void WriteItemGrant(Trinity::Admin::JsonWriter& writer, TargetRequest const& target)
+{
+    writer.Key("itemId");
+    writer.Uint(target.ItemId);
+    writer.Key("count");
+    writer.Uint(target.Count);
 }
 
 std::string AdminPermissionList(std::set<uint32> const& permissions)
@@ -331,7 +361,7 @@ Optional<TargetRequest> ParseTargetRequest(TargetOp op, Fields const& fields)
 
     if (op == TargetOp::Mute || op == TargetOp::Ban)
     {
-        Optional<uint32> minutes = ReadMinutes(*FindField(fields, "minutes"), op == TargetOp::Mute ? MaxMuteMinutes : MaxBanMinutes);
+        Optional<uint32> minutes = ReadNumber(*FindField(fields, "minutes"), op == TargetOp::Mute ? MaxMuteMinutes : MaxBanMinutes);
         if (!minutes)
             return {};
         request.Minutes = *minutes;
@@ -345,7 +375,81 @@ Optional<TargetRequest> ParseTargetRequest(TargetOp op, Fields const& fields)
         request.Ban = *target;
     }
 
+    if (op == TargetOp::GiveItem)
+    {
+        Optional<uint32> item = ReadNumber(*FindField(fields, "item"), std::numeric_limits<uint32>::max());
+        Optional<uint32> count = ReadNumber(*FindField(fields, "count"), std::numeric_limits<uint32>::max());
+        if (!item || !count)
+            return {};
+        request.ItemId = *item;
+        request.Count = *count;
+    }
+
     return request;
+}
+
+Optional<ItemQuery> ParseItemQuery(Fields const& fields)
+{
+    if (fields.size() != 1 || fields[0].first != "q")
+        return {};
+
+    std::string_view text = TrimSpaces(fields[0].second);
+    if (text.empty() || text.size() > MaxItemQueryBytes)
+        return {};
+
+    if (std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
+    {
+        Optional<uint32> entry = ReadNumber(text, std::numeric_limits<uint32>::max());
+        if (!entry)
+            return {};
+        return ItemQuery{ .Entry = *entry };
+    }
+
+    if (text.size() < MinItemQueryBytes || std::ranges::any_of(text, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }))
+        return {};
+
+    ItemQuery query{ .Text = std::string(text) };
+    if (!Utf8toWStr(query.Text, query.Needle) || query.Needle.empty())
+        return {};
+
+    wstrToLower(query.Needle);
+    return query;
+}
+
+bool ItemNameMatches(std::string_view name, ItemQuery const& query)
+{
+    return Utf8FitTo(name, query.Needle);
+}
+
+Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
+{
+    std::ranges::sort(hits, {}, &ItemHit::Entry);
+    std::size_t const count = std::min(hits.size(), MaxItemSearchHits);
+
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
+    if (hits.size() > MaxItemSearchHits)
+        message.Payload.emplace_back("more", "1");
+    for (std::size_t i = 0; i < count; ++i)
+        message.Payload.emplace_back("i" + std::to_string(i + 1), Trinity::StringFormat("{},{},{}", hits[i].Entry, hits[i].Quality, hits[i].Name));
+    return message;
+}
+
+void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
+{
+    auto byEntry = [](ItemHit const& left, ItemHit const& right) { return left.Entry < right.Entry; };
+    if (hits.size() <= MaxItemSearchHits)
+    {
+        hits.push_back(std::move(hit));
+        std::ranges::push_heap(hits, byEntry);
+        return;
+    }
+
+    if (hit.Entry >= hits.front().Entry)
+        return;
+
+    std::ranges::pop_heap(hits, byEntry);
+    hits.back() = std::move(hit);
+    std::ranges::push_heap(hits, byEntry);
 }
 
 Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now)
@@ -444,6 +548,8 @@ ErrorCode RejectionError(Rejection const& rejection)
             return ErrorCode::AlreadyBanned;
         case RejectionDetail::IpNotKnown:
             return ErrorCode::IpNotKnown;
+        case RejectionDetail::ItemNotFound:
+            return ErrorCode::ItemNotFound;
         default:
             break;
     }
@@ -538,6 +644,8 @@ Settled Settle(Message const& request, TargetRequest const& target, CharacterRef
     if (Rejection const* rejection = std::get_if<Rejection>(&response.Result))
     {
         ErrorCode code = RejectionError(*rejection);
+        if (target.Op == TargetOp::GiveItem && rejection->Code == RejectionCode::Internal)
+            code = ErrorCode::Failed;
         std::string parameters = "{}";
         if (target.Op == TargetOp::Mute)
             parameters = ParametersJson([&](JsonWriter& writer)
@@ -561,6 +669,8 @@ Settled Settle(Message const& request, TargetRequest const& target, CharacterRef
                 writer.Key("targetGuid");
                 writer.Uint64(character.Guid);
             });
+        else if (target.Op == TargetOp::GiveItem)
+            parameters = ParametersJson([&](JsonWriter& writer) { WriteItemGrant(writer, target); });
 
         TC_LOG_DEBUG("server.admin.addon", "FCADM: account {} could not run {} on {} ({}): {}", actor.GameAccountId,
             TargetOpName(target.Op), character.Name, character.Guid, rejection->Message);
@@ -646,6 +756,26 @@ Settled Settle(Message const& request, TargetRequest const& target, CharacterRef
             writer.Bool(teleport->Moved.Online);
             writer.Key("zoneId");
             writer.Uint(teleport->Moved.ZoneId);
+        });
+    }
+    else if (GiveItemResponse const* given = std::get_if<GiveItemResponse>(&response.Result))
+    {
+        ok.Payload = { { "name", name }, { "item", std::to_string(target.ItemId) }, { "count", std::to_string(target.Count) },
+            { "bags", std::to_string(given->CountInBags) }, { "mailed", std::to_string(given->CountMailed) } };
+        parameters = ParametersJson([&](JsonWriter& writer)
+        {
+            WriteItemGrant(writer, target);
+            writer.Key("delivery");
+            WriteString(writer, DeliveryName(given->Delivery));
+            writer.Key("countInBags");
+            writer.Uint(given->CountInBags);
+            writer.Key("countMailed");
+            writer.Uint(given->CountMailed);
+            writer.Key("mailIds");
+            writer.StartArray();
+            for (uint64 mailId : given->MailIds)
+                writer.Uint64(mailId);
+            writer.EndArray();
         });
     }
     else
@@ -739,26 +869,34 @@ bool Channel::Push(Message const& message)
     return true;
 }
 
-bool Channel::TakeToken(Clock::time_point now)
+namespace
 {
-    constexpr uint64 CapacityMicros = RateLimitBurst * MicrosPerToken;
+bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefill, Clock::time_point now, uint64 burst, uint64 perSecond)
+{
+    uint64 const capacityMicros = burst * MicrosPerToken;
 
-    if (_lastRefill && now > *_lastRefill)
+    if (lastRefill && now > *lastRefill)
     {
-        uint64 elapsed = uint64(std::chrono::duration_cast<std::chrono::microseconds>(now - *_lastRefill).count());
-        _tokenMicros = std::min(CapacityMicros, _tokenMicros + std::min(elapsed, CapacityMicros) * RateLimitPerSecond);
+        uint64 elapsed = uint64(std::chrono::duration_cast<std::chrono::microseconds>(now - *lastRefill).count());
+        tokenMicros = std::min(capacityMicros, tokenMicros + std::min(elapsed, capacityMicros) * perSecond);
     }
-    if (!_lastRefill || now > *_lastRefill)
-        _lastRefill = now;
+    if (!lastRefill || now > *lastRefill)
+        lastRefill = now;
 
-    if (_tokenMicros < MicrosPerToken)
+    if (tokenMicros < MicrosPerToken)
         return false;
 
-    _tokenMicros -= MicrosPerToken;
+    tokenMicros -= MicrosPerToken;
     return true;
 }
+}
 
-Optional<Message> Channel::Run(Message const& request)
+bool Channel::TakeToken(Clock::time_point now)
+{
+    return TakeBucketToken(_tokenMicros, _lastRefill, now, RateLimitBurst, RateLimitPerSecond);
+}
+
+Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
 {
     if (request.Op == "HELLO")
     {
@@ -776,6 +914,9 @@ Optional<Message> Channel::Run(Message const& request)
 
     if (Optional<TargetOp> op = TargetOpFromName(request.Op))
         return RunTarget(request, *op);
+
+    if (request.Op == "ITEMSEARCH")
+        return RunItemSearch(request, now);
 
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
@@ -824,7 +965,7 @@ Optional<Message> Channel::Run(Message const& request)
 
 bool Channel::Answer(Message const& request, Clock::time_point now)
 {
-    Optional<Message> answer = Run(request);
+    Optional<Message> answer = Run(request, now);
     if (!answer)
         return false;
 
@@ -841,9 +982,12 @@ bool Channel::Reply(Message const& request, Message answer, Clock::time_point no
     }
 
     bool caps = answer.Op == "CAPS";
-    if (_answers.size() >= RememberedAnswers)
-        _answers.pop_front();
-    _answers.push_back({ .Request = request, .Received = now, .Frames = *frames, .Caps = caps });
+    if (request.Op != "ITEMSEARCH")
+    {
+        if (_answers.size() >= RememberedAnswers)
+            _answers.pop_front();
+        _answers.push_back({ .Request = request, .Received = now, .Frames = *frames, .Caps = caps });
+    }
 
     Send(*frames);
     return caps;
@@ -878,7 +1022,9 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
     if (!character)
     {
         if (op != TargetOp::CharInfo)
-            Audit(request, op, target->Name, 0, "{}", target->Reason, ErrorCodeName(ErrorCode::NotFound));
+            Audit(request, op, target->Name, 0, op == TargetOp::GiveItem
+                ? ParametersJson([&](Trinity::Admin::JsonWriter& writer) { WriteItemGrant(writer, *target); }) : "{}",
+                target->Reason, ErrorCodeName(ErrorCode::NotFound));
         return ErrorMessage(ErrorCode::NotFound, request.Id);
     }
 
@@ -930,6 +1076,10 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
             admin.Op = Trinity::Admin::Operation::Summon;
             admin.Summon = { .CharacterGuid = character->Guid, .Reason = target->Reason };
             break;
+        case TargetOp::GiveItem:
+            admin.Op = Trinity::Admin::Operation::GiveItem;
+            admin.GiveItem = { .CharacterGuid = character->Guid, .ItemId = target->ItemId, .Count = target->Count, .Reason = target->Reason };
+            break;
         default:
             break;
     }
@@ -938,6 +1088,21 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
     _inFlight.push_back({ .Request = request, .Target = std::move(*target), .Character = std::move(*character), .Operator = actor,
         .Response = std::move(response) });
     return {};
+}
+
+Message Channel::RunItemSearch(Message const& request, Clock::time_point now)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_ITEM_GRANT))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_ITEM_GRANT);
+
+    Optional<ItemQuery> query = ParseItemQuery(request.Payload);
+    if (!query)
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, ItemSearchBurst, ItemSearchPerSecond))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    return ItemSearchMessage(request.Id, _session.FindItems(*query));
 }
 
 void Channel::Update(Clock::time_point now)
@@ -1374,6 +1539,28 @@ int64 WorldSessionChannel::Now()
 void WorldSessionChannel::Detach(DetachedAction action)
 {
     sAdminService.Detach(std::move(action));
+}
+
+std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
+{
+    LocaleConstant const locale = _worldSession.GetSessionDbcLocale();
+    auto hit = [locale](ItemTemplate const& item)
+    {
+        return ItemHit{ .Entry = item.GetId(), .Quality = item.GetQuality(), .Name = item.GetName(locale) };
+    };
+
+    std::vector<ItemHit> hits;
+    if (query.Entry)
+    {
+        if (ItemTemplate const* item = sObjectMgr->GetItemTemplate(query.Entry))
+            hits.push_back(hit(*item));
+        return hits;
+    }
+
+    for (auto const& [entry, item] : sObjectMgr->GetItemTemplateStore())
+        if (ItemNameMatches(item.GetName(locale), query))
+            KeepItemHit(hits, hit(item));
+    return hits;
 }
 
 void WorldSessionChannel::LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done)

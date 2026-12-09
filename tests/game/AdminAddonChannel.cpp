@@ -96,6 +96,15 @@ struct FakeSession : Channel::Session
 
     void Detach(DetachedAction action) override { Detached.push_back(std::move(action)); }
 
+    std::vector<ItemHit> Items;
+    std::vector<ItemQuery> Searches;
+
+    std::vector<ItemHit> FindItems(ItemQuery const& query) override
+    {
+        Searches.push_back(query);
+        return Items;
+    }
+
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
     {
         Answers.at(index).set_value(AdminResponse{ .RequestId = Submitted.at(index).Context.RequestId, .Result = std::move(result) });
@@ -123,6 +132,13 @@ FakeSession Sanctioner()
 {
     FakeSession session = Toolbar();
     session.Granted.insert(rbac::RBAC_PERM_ADMIN_SANCTION);
+    return session;
+}
+
+FakeSession Granter()
+{
+    FakeSession session = Gm();
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_ITEM_GRANT);
     return session;
 }
 
@@ -162,7 +178,7 @@ TEST_CASE("HELLO is answered with CAPS: API version, protocol 1 and the admin pe
 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 1", "[admin][addon]")
@@ -172,7 +188,7 @@ TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 
 
     channel.Receive("v1|2|1/1|HELLO|addon=0.2.0;proto=2", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO without fields or with a protocol below 1 is answered with bad_payload", "[admin][addon]")
@@ -212,7 +228,7 @@ TEST_CASE("A multi-part HELLO is answered once all parts are there", "[admin][ad
     CHECK(session.Sent.empty());
     channel.Receive("v1|10|1/2|HELLO|addon=0.1.0", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A repeated request id gets the stored answer again without running the request again", "[admin][addon]")
@@ -224,8 +240,8 @@ TEST_CASE("A repeated request id gets the stored answer again without running th
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
-        "v1|11|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117",
+        "v1|11|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A request with id 0 is answered with bad_frame: id 0 is reserved for the server", "[admin][addon]")
@@ -249,8 +265,8 @@ TEST_CASE("A request that reuses an id with another operation or payload is run,
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|1|1/1|HELLO|addon=0.2.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("A stored answer is sent again only within 30 seconds of the original request", "[admin][addon]")
@@ -263,8 +279,8 @@ TEST_CASE("A stored answer is sent again only within 30 seconds of the original 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::milliseconds(29999));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(30));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
@@ -280,8 +296,8 @@ TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
     channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.20;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Over 40 frames at once: the first dropped frame gets rate_limited, the next ones nothing", "[admin][addon]")
@@ -710,7 +726,7 @@ TEST_CASE("An invalid target panel action is audited with invalid, the given nam
 
 TEST_CASE("Every target panel operation name maps to its operation and back", "[admin][addon]")
 {
-    for (std::string_view name : { "CHARINFO", "KICK", "MUTE", "BAN", "TPGOTO", "TPSUMMON" })
+    for (std::string_view name : { "CHARINFO", "KICK", "MUTE", "BAN", "TPGOTO", "TPSUMMON", "GIVEITEM" })
     {
         INFO(name);
         Optional<TargetOp> op = TargetOpFromName(name);
@@ -966,6 +982,7 @@ TEST_CASE("Admin API refusals map to FCADM error codes", "[admin][addon]")
     CHECK(code(RejectionCode::Conflict, RejectionDetail::InstanceGroupMismatch) == "failed");
     CHECK(code(RejectionCode::Unavailable) == "unavailable");
     CHECK(code(RejectionCode::Internal) == "unavailable");
+    CHECK(code(RejectionCode::NotFound, RejectionDetail::ItemNotFound) == "item_not_found");
 }
 
 TEST_CASE("A refusal for a missing permission from the Admin API names the permission", "[admin][addon][security]")
@@ -1184,4 +1201,361 @@ TEST_CASE("NOTES is a server message with id 0: character guid, total and up to 
     Optional<std::vector<std::string>> frames = Encode(message);
     REQUIRE(frames.has_value());
     CHECK(*frames == std::vector<std::string>{ "v1|0|1/1|NOTES|guid=42;total=5;n1=1796022000,ana@example.org,Warned%3B twice;n2=1796000000,#12,ok" });
+}
+
+TEST_CASE("ITEMSEARCH without ADMIN_ITEM_GRANT is answered with permission_denied and perm 1109, searches nothing and is not audited", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+
+    CHECK(session.Searches.empty());
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=permission_denied;perm=1109" });
+}
+
+TEST_CASE("Security: ITEMSEARCH with a missing, extra, empty, too short, too long or out-of-range query or a control byte is answered with invalid and searches nothing", "[admin][addon][security]")
+{
+    std::vector<std::string> const requests = { "ITEMSEARCH|", "ITEMSEARCH|q=", "ITEMSEARCH|q=%20%20%20", "ITEMSEARCH|q=ab",
+        "ITEMSEARCH|q=%20ab%20", "ITEMSEARCH|q=0", "ITEMSEARCH|q=4294967296", "ITEMSEARCH|q=12345678901", "ITEMSEARCH|q=" + std::string(65, 'a'),
+        "ITEMSEARCH|q=abc%0Adef", "ITEMSEARCH|q=abc%7F", "ITEMSEARCH|q=%C3%28abc", "ITEMSEARCH|q=abc;name=x", "ITEMSEARCH|query=abc" };
+
+    for (std::string const& request : requests)
+    {
+        INFO(request);
+        FakeSession session = Granter();
+        Channel channel(session);
+
+        channel.Receive("v1|9|1/1|" + request, Start);
+
+        CHECK(session.Searches.empty());
+        CHECK(session.Events.empty());
+        CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=invalid" });
+    }
+}
+
+TEST_CASE("ITEMSEARCH looks up digits as an item entry and other text of 3 to 64 bytes, trimmed, as part of a name", "[admin][addon]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=19019", Start);
+    channel.Receive("v1|2|1/1|ITEMSEARCH|q=4294967295", Start);
+    channel.Receive("v1|3|1/1|ITEMSEARCH|q=%20Donnerzorn%09", Start);
+    channel.Receive("v1|4|1/1|ITEMSEARCH|q=" + std::string(64, 'a'), Start);
+    channel.Receive("v1|5|1/1|ITEMSEARCH|q=%C3%A4ra", Start);
+    channel.Receive("v1|6|1/1|ITEMSEARCH|q=12a", Start);
+
+    REQUIRE(session.Searches.size() == 6);
+    CHECK(session.Searches[0].Entry == 19019);
+    CHECK(session.Searches[1].Entry == 4294967295);
+    CHECK(session.Searches[2].Entry == 0);
+    CHECK(session.Searches[2].Text == "Donnerzorn");
+    CHECK(session.Searches[3].Text == std::string(64, 'a'));
+    CHECK(session.Searches[4].Text == "\xC3\xA4ra");
+    CHECK(session.Searches[5].Entry == 0);
+    CHECK(session.Searches[5].Text == "12a");
+}
+
+TEST_CASE("ITEMSEARCH answers the hits by entry ascending as entry, quality and name, at most 20 with more=1 beyond that, and needs no audit stream", "[admin][addon]")
+{
+    FakeSession session = Granter();
+    session.Audit = false;
+    Channel channel(session);
+
+    session.Items = { { .Entry = 19019, .Quality = 5, .Name = "Thunderfury, Blessed Blade of the Windseeker" },
+        { .Entry = 17182, .Quality = 5, .Name = "Sulfuras, Hand of Ragnaros" } };
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+
+    session.Items.clear();
+    channel.Receive("v1|2|1/1|ITEMSEARCH|q=Nichts", Start);
+
+    for (uint32 entry = 30; entry > 9; --entry)
+        session.Items.push_back({ .Entry = entry, .Quality = entry % 8, .Name = "Item " + std::to_string(entry) });
+    channel.Receive("v1|3|1/1|ITEMSEARCH|q=Item", Start);
+
+    session.Items.pop_back();
+    channel.Receive("v1|4|1/1|ITEMSEARCH|q=Item", Start);
+
+    CHECK(session.Events.empty());
+    REQUIRE(session.Sent.size() == 6);
+    CHECK(session.Sent[0] == "v1|1|1/1|OK|count=2;i1=17182,5,Sulfuras, Hand of Ragnaros;i2=19019,5,Thunderfury, Blessed Blade of the Windseeker");
+    CHECK(session.Sent[1] == "v1|2|1/1|OK|count=0");
+
+    Reassembler reassembler;
+    Optional<Message> more;
+    for (std::string const& frame : { session.Sent[2], session.Sent[3] })
+    {
+        Reassembler::Result result = reassembler.Add(frame, Start);
+        if (Message const* message = std::get_if<Message>(&result))
+            more = *message;
+    }
+    REQUIRE(more.has_value());
+    REQUIRE(more->Payload.size() == 22);
+    CHECK(more->Payload[0] == Trinity::Admin::Addon::Field{ "count", "20" });
+    CHECK(more->Payload[1] == Trinity::Admin::Addon::Field{ "more", "1" });
+    CHECK(more->Payload[2] == Trinity::Admin::Addon::Field{ "i1", "10,2,Item 10" });
+    CHECK(more->Payload[21] == Trinity::Admin::Addon::Field{ "i20", "29,5,Item 29" });
+
+    CHECK(session.Sent[4].starts_with("v1|4|1/2|OK|count=20;i1=11,3,Item 11;"));
+    CHECK(session.Sent[5].ends_with(";i20=30,6,Item 30"));
+}
+
+TEST_CASE("An item name matches a search text anywhere in it, in any case, umlauts included", "[admin][addon]")
+{
+    auto matches = [](std::string_view name, std::string_view text)
+    {
+        Optional<ItemQuery> query = ParseItemQuery({ { "q", std::string(text) } });
+        REQUIRE(query.has_value());
+        return ItemNameMatches(name, *query);
+    };
+
+    CHECK(matches("Donnerzorn, gesegnete Klinge des Windsuchers", "donnerZORN"));
+    CHECK(matches("Donnerzorn, gesegnete Klinge des Windsuchers", "klinge des"));
+    CHECK(matches("\xC3\x84ra der Schatten", "\xC3\xA4ra"));
+    CHECK_FALSE(matches("Sulfuras, Hand von Ragnaros", "Donnerzorn"));
+    CHECK_FALSE(matches("Sulfuras", "Sulfuras, Hand"));
+}
+
+TEST_CASE("GIVEITEM without ADMIN_ITEM_GRANT is answered with permission_denied and perm 1109, is not run and is audited", "[admin][addon][security]")
+{
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=x", Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=permission_denied;perm=1109" });
+    REQUIRE(session.Events.size() == 1);
+    CHECK(ActionEvent(session, 0).Action == "give_item");
+    CHECK(ActionEvent(session, 0).Result == "permission_denied");
+    CHECK(ActionEvent(session, 0).TargetName == "Thrall");
+    CHECK(ActionEvent(session, 0).TargetGuid == 42);
+    CHECK(ActionEvent(session, 0).ParametersJson == "{}");
+}
+
+TEST_CASE("Security: GIVEITEM with a missing, extra or out-of-range field, a signed count or a bad reason is answered with invalid, is not run and is audited with {}", "[admin][addon][security]")
+{
+    std::vector<std::string> const requests = { "GIVEITEM|name=Thrall;item=19019;count=1", "GIVEITEM|item=19019;count=1;reason=x",
+        "GIVEITEM|name=;item=19019;count=1;reason=x", "GIVEITEM|name=Thrall;count=1;reason=x", "GIVEITEM|name=Thrall;item=19019;reason=x",
+        "GIVEITEM|name=Thrall;item=0;count=1;reason=x", "GIVEITEM|name=Thrall;item=4294967296;count=1;reason=x",
+        "GIVEITEM|name=Thrall;item=abc;count=1;reason=x", "GIVEITEM|name=Thrall;item=19019;count=0;reason=x",
+        "GIVEITEM|name=Thrall;item=19019;count=+1;reason=x", "GIVEITEM|name=Thrall;item=19019;count=-1;reason=x",
+        "GIVEITEM|name=Thrall;item=19019;count=1.5;reason=x", "GIVEITEM|name=Thrall;item=19019;count=4294967296;reason=x",
+        "GIVEITEM|name=Thrall;item=19019;count=1;reason=%20", "GIVEITEM|name=Thrall;item=19019;count=1;reason=a%0Ab",
+        "GIVEITEM|name=Thrall;item=19019;count=1;reason=x;minutes=5" };
+
+    for (std::string const& request : requests)
+    {
+        INFO(request);
+        FakeSession session = Granter();
+        Channel channel(session);
+
+        channel.Receive("v1|9|1/1|" + request, Start);
+
+        CHECK(session.Submitted.empty());
+        CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=invalid" });
+        REQUIRE(session.Events.size() == 1);
+        CHECK(ActionEvent(session, 0).Action == "give_item");
+        CHECK(ActionEvent(session, 0).Result == "invalid");
+        CHECK(ActionEvent(session, 0).ParametersJson == "{}");
+    }
+}
+
+TEST_CASE("Security: without an audit stream GIVEITEM is answered with unavailable and not run", "[admin][addon][security]")
+{
+    FakeSession session = Granter();
+    session.Audit = false;
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=x", Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=unavailable" });
+}
+
+TEST_CASE("GIVEITEM runs the Admin API GiveItem as the operator's game account with the character, item, count and trimmed reason", "[admin][addon]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=4294967295;count=4294967295;reason=%20Ersatz f\xC3\xBCr Bug%3B Ticket #12 ", Start);
+
+    CHECK(session.Sent.empty());
+    REQUIRE(session.Submitted.size() == 1);
+    AdminRequest const& request = session.Submitted[0];
+    CHECK(request.Context.OperatorAccountId == 5);
+    CHECK(Trinity::Admin::IsValidRequestId(request.Context.RequestId));
+    CHECK(request.Op == Trinity::Admin::Operation::GiveItem);
+    CHECK(request.GiveItem.CharacterGuid == 42);
+    CHECK(request.GiveItem.ItemId == 4294967295);
+    CHECK(request.GiveItem.Count == 4294967295);
+    CHECK(request.GiveItem.Reason == "Ersatz f\xC3\xBCr Bug; Ticket #12");
+}
+
+TEST_CASE("GIVEITEM is answered with the name, item, count and the counts in the bags and by mail, and audited like the panel's item grant", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|43|1/1|GIVEITEM|name=Thrall;item=19019;count=2;reason=Ersatz", Start);
+    channel.Receive("v1|44|1/1|GIVEITEM|name=Thrall;item=2589;count=40;reason=Ersatz", Start);
+    channel.Receive("v1|45|1/1|GIVEITEM|name=Thrall;item=2589;count=3;reason=Ersatz", Start);
+    session.Answer(0, GiveItemResponse{ .Delivery = ItemDelivery::BagsAndMail, .Online = true, .CountInBags = 1, .CountMailed = 1,
+        .MailIds = { 77 } });
+    session.Answer(1, GiveItemResponse{ .Delivery = ItemDelivery::Mail, .Online = false, .CountInBags = 0, .CountMailed = 40,
+        .MailIds = { 78, 18446744073709551615ull } });
+    session.Answer(2, GiveItemResponse{ .Delivery = ItemDelivery::Bags, .Online = true, .CountInBags = 3, .CountMailed = 0 });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|43|1/1|OK|name=Thrall;item=19019;count=2;bags=1;mailed=1",
+        "v1|44|1/1|OK|name=Thrall;item=2589;count=40;bags=0;mailed=40", "v1|45|1/1|OK|name=Thrall;item=2589;count=3;bags=3;mailed=0" });
+    REQUIRE(session.Events.size() == 3);
+    AddonActionEvent const& given = ActionEvent(session, 0);
+    CHECK(given.BattlenetAccountId == 3);
+    CHECK(given.GameAccountId == 5);
+    CHECK(given.CharacterGuid == 9);
+    CHECK(given.Action == "give_item");
+    CHECK(given.TargetGuid == 42);
+    CHECK(given.TargetName == "Thrall");
+    CHECK(given.Reason == "Ersatz");
+    CHECK(given.Result == "success");
+    CHECK(given.MessageId == 43);
+    CHECK(given.ParametersJson == R"({"itemId":19019,"count":2,"delivery":"bagsAndMail","countInBags":1,"countMailed":1,"mailIds":[77]})");
+    CHECK(ActionEvent(session, 1).ParametersJson
+        == R"({"itemId":2589,"count":40,"delivery":"mail","countInBags":0,"countMailed":40,"mailIds":[78,18446744073709551615]})");
+    CHECK(ActionEvent(session, 2).ParametersJson == R"({"itemId":2589,"count":3,"delivery":"bags","countInBags":3,"countMailed":0,"mailIds":[]})");
+}
+
+TEST_CASE("Security: ITEMSEARCH answers are not stored, so a retried GIVEITEM after 16 searches gets its stored answer and is not run twice", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start);
+    session.Answer(0, GiveItemResponse{ .Delivery = ItemDelivery::Bags, .Online = true, .CountInBags = 1, .CountMailed = 0 });
+    channel.Update(Start);
+    REQUIRE(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+
+    for (uint16 id = 2; id < 2 + RememberedAnswers; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::seconds(id));
+    CHECK(session.Searches.size() == RememberedAnswers);
+
+    session.Sent.clear();
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start + std::chrono::seconds(25));
+
+    CHECK(session.Submitted.size() == 1);
+    CHECK(session.Events.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+}
+
+TEST_CASE("A repeated ITEMSEARCH is searched again", "[admin][addon]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+    session.Items = { { .Entry = 19019, .Quality = 5, .Name = "Donnerzorn" } };
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::seconds(1));
+
+    CHECK(session.Searches.size() == 2);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|count=0", "v1|1|1/1|OK|count=1;i1=19019,5,Donnerzorn" });
+}
+
+TEST_CASE("Security: ITEMSEARCH allows bursts of 8 and 2 searches per second, answers more with rate_limited and searches nothing for them", "[admin][addon][security]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 10; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+    CHECK(session.Searches.size() == ItemSearchBurst);
+    REQUIRE(session.Sent.size() == 10);
+    CHECK(session.Sent[7] == "v1|8|1/1|OK|count=0");
+    CHECK(session.Sent[8] == "v1|9|1/1|ERR|code=rate_limited");
+    CHECK(session.Sent[9] == "v1|10|1/1|ERR|code=rate_limited");
+
+    channel.Receive("v1|11|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::milliseconds(499));
+    CHECK(session.Sent.back() == "v1|11|1/1|ERR|code=rate_limited");
+    channel.Receive("v1|12|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::milliseconds(500));
+    CHECK(session.Sent.back() == "v1|12|1/1|OK|count=0");
+    CHECK(session.Searches.size() == ItemSearchBurst + 1);
+}
+
+TEST_CASE("Security: ITEMSEARCH requests refused with permission_denied or invalid take no search token", "[admin][addon][security]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 20; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=ab", Start);
+    channel.Receive("v1|21|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+
+    CHECK(session.Searches.size() == 1);
+    CHECK(session.Sent.back() == "v1|21|1/1|OK|count=0");
+}
+
+TEST_CASE("Security: an item search keeps only the 21 lowest entries however many items match", "[admin][addon][security]")
+{
+    std::vector<ItemHit> hits;
+    for (uint32 entry = 100000; entry > 0; --entry)
+        KeepItemHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
+    for (uint32 entry = 200000; entry > 100000; --entry)
+        KeepItemHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
+
+    REQUIRE(hits.size() == MaxItemSearchHits + 1);
+    std::vector<uint32> entries;
+    for (ItemHit const& hit : hits)
+        entries.push_back(hit.Entry);
+    std::ranges::sort(entries);
+    for (uint32 i = 0; i < entries.size(); ++i)
+        CHECK(entries[i] == i + 1);
+
+    Message message = ItemSearchMessage(1, hits);
+    CHECK(FindField(message.Payload, "count") == "20");
+    CHECK(FindField(message.Payload, "more") == "1");
+    CHECK(FindField(message.Payload, "i20") == "20,1,Item");
+}
+
+TEST_CASE("A refused GIVEITEM is answered with not_found, item_not_found, invalid, failed or unavailable and audited with the item and count", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Nobody;item=19019;count=2;reason=x", Start);
+    channel.Receive("v1|2|1/1|GIVEITEM|name=Thrall;item=999999;count=2;reason=x", Start);
+    channel.Receive("v1|3|1/1|GIVEITEM|name=Thrall;item=2589;count=4294967295;reason=x", Start);
+    channel.Receive("v1|4|1/1|GIVEITEM|name=Thrall;item=19019;count=2;reason=x", Start);
+    channel.Receive("v1|5|1/1|GIVEITEM|name=Thrall;item=19019;count=3;reason=x", Start);
+    channel.Receive("v1|6|1/1|GIVEITEM|name=Thrall;item=19019;count=4;reason=x", Start);
+    REQUIRE(session.Submitted.size() == 5);
+    session.Answer(0, Rejection{ .Code = RejectionCode::NotFound, .Detail = RejectionDetail::ItemNotFound });
+    session.Answer(1, Rejection{ .Code = RejectionCode::InvalidRequest });
+    session.Answer(2, Rejection{ .Code = RejectionCode::Internal });
+    session.Answer(3, Rejection{ .Code = RejectionCode::Unavailable });
+    session.Answer(4, Rejection{ .Code = RejectionCode::NotFound, .Detail = RejectionDetail::CharacterNotFound });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found", "v1|2|1/1|ERR|code=item_not_found",
+        "v1|3|1/1|ERR|code=invalid", "v1|4|1/1|ERR|code=failed", "v1|5|1/1|ERR|code=unavailable", "v1|6|1/1|ERR|code=not_found" });
+    REQUIRE(session.Events.size() == 6);
+    CHECK(ActionEvent(session, 0).Result == "not_found");
+    CHECK(ActionEvent(session, 0).TargetName == "Nobody");
+    CHECK(ActionEvent(session, 0).TargetGuid == 0);
+    CHECK(ActionEvent(session, 0).ParametersJson == R"({"itemId":19019,"count":2})");
+    CHECK(ActionEvent(session, 1).Action == "give_item");
+    CHECK(ActionEvent(session, 1).Result == "item_not_found");
+    CHECK(ActionEvent(session, 1).TargetGuid == 42);
+    CHECK(ActionEvent(session, 1).ParametersJson == R"({"itemId":999999,"count":2})");
+    CHECK(ActionEvent(session, 2).Result == "invalid");
+    CHECK(ActionEvent(session, 2).ParametersJson == R"({"itemId":2589,"count":4294967295})");
+    CHECK(ActionEvent(session, 3).Result == "failed");
+    CHECK(ActionEvent(session, 4).Result == "unavailable");
+    CHECK(ActionEvent(session, 5).Result == "not_found");
+    CHECK(ActionEvent(session, 5).ParametersJson == R"({"itemId":19019,"count":4})");
 }
