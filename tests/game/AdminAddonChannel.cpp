@@ -362,7 +362,7 @@ TEST_CASE("A toolbar request with a missing, unknown, extra or out-of-range fiel
 {
     std::vector<std::string> const requests = { "GM|", "GM|on=2", "GM|on=", "GM|on=1;x=1", "GM|off=1", "INVIS|", "INVIS|on=yes",
         "FLY|on=-1", "SPEED|", "SPEED|rate=0.09", "SPEED|rate=50.01", "SPEED|rate=0", "SPEED|rate=1.2.3", "SPEED|rate=-1", "SPEED|rate=1e1",
-        "SPEED|rate=.", "SPEED|rate=", "SPEED|rate= 2", "SPEED|rate=2;on=1", "APPEAR|", "APPEAR|name=", "APPEAR|name=Ana;on=1", "SUMMON|",
+        "SPEED|rate=.", "SPEED|rate=.5", "SPEED|rate=1.", "SPEED|rate=50.1", "SPEED|rate=0.05", "SPEED|rate=", "SPEED|rate= 2", "SPEED|rate=2;on=1", "APPEAR|", "APPEAR|name=", "APPEAR|name=Ana;on=1", "SUMMON|",
         "SUMMON|name=", "SUMMON|who=Ana", "UNSTUCK|name=", "UNSTUCK|on=1" };
 
     for (std::string const& request : requests)
@@ -388,23 +388,25 @@ TEST_CASE("Toolbar requests reach the session with their parsed fields", "[admin
     channel.Receive("v1|3|1/1|FLY|on=1", Start);
     channel.Receive("v1|4|1/1|SPEED|rate=0.1", Start);
     channel.Receive("v1|5|1/1|SPEED|rate=50", Start);
-    channel.Receive("v1|6|1/1|SPEED|rate=2.", Start);
+    channel.Receive("v1|6|1/1|SPEED|rate=2.5", Start);
     channel.Receive("v1|7|1/1|APPEAR|name=Ana", Start);
     channel.Receive("v1|8|1/1|SUMMON|name=Bo", Start);
     channel.Receive("v1|9|1/1|UNSTUCK|name=Cy", Start);
     channel.Receive("v1|10|1/1|UNSTUCK|", Start);
+    channel.Receive("v1|11|1/1|SPEED|rate=1", Start);
 
-    REQUIRE(session.Toolbar.size() == 10);
+    REQUIRE(session.Toolbar.size() == 11);
     CHECK((session.Toolbar[0].Op == ToolbarOp::Gm && session.Toolbar[0].On));
     CHECK((session.Toolbar[1].Op == ToolbarOp::Invis && !session.Toolbar[1].On));
     CHECK((session.Toolbar[2].Op == ToolbarOp::Fly && session.Toolbar[2].On));
     CHECK((session.Toolbar[3].Op == ToolbarOp::Speed && session.Toolbar[3].Rate == Catch::Approx(0.1f) && session.Toolbar[3].RateText == "0.1"));
     CHECK((session.Toolbar[4].Rate == Catch::Approx(50.0f) && session.Toolbar[4].RateText == "50"));
-    CHECK((session.Toolbar[5].Rate == Catch::Approx(2.0f) && session.Toolbar[5].RateText == "2."));
+    CHECK((session.Toolbar[5].Rate == Catch::Approx(2.5f) && session.Toolbar[5].RateText == "2.5"));
     CHECK((session.Toolbar[6].Op == ToolbarOp::Appear && session.Toolbar[6].Name == "Ana"));
     CHECK((session.Toolbar[7].Op == ToolbarOp::Summon && session.Toolbar[7].Name == "Bo"));
     CHECK((session.Toolbar[8].Op == ToolbarOp::Unstuck && session.Toolbar[8].Name == "Cy"));
     CHECK((session.Toolbar[9].Op == ToolbarOp::Unstuck && session.Toolbar[9].Name.empty()));
+    CHECK((session.Toolbar[10].Rate == Catch::Approx(1.0f) && session.Toolbar[10].RateText == "1"));
 }
 
 TEST_CASE("A toolbar operation that ran is answered with OK and its fields", "[admin][addon]")

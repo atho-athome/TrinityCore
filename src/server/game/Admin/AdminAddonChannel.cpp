@@ -100,9 +100,11 @@ Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields)
             if (fields.size() != 1 || fields[0].first != "rate")
                 return {};
             std::string const& text = fields[0].second;
-            bool digit = std::ranges::any_of(text, [](char c) { return c >= '0' && c <= '9'; });
-            bool allowed = std::ranges::all_of(text, [](char c) { return (c >= '0' && c <= '9') || c == '.'; });
-            if (!digit || !allowed || std::ranges::count(text, '.') > 1)
+            auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
+            std::string_view whole = std::string_view(text).substr(0, text.find('.'));
+            std::string_view fraction = whole.size() < text.size() ? std::string_view(text).substr(whole.size() + 1) : std::string_view();
+            if (whole.empty() || !std::ranges::all_of(whole, isDigit) || (whole.size() < text.size() && fraction.empty())
+                || !std::ranges::all_of(fraction, isDigit))
                 return {};
             Optional<float> rate = Trinity::StringTo<float>(text);
             if (!rate || *rate < 0.1f || *rate > 50.0f)
