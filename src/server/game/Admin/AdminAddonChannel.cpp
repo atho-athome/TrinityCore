@@ -956,9 +956,12 @@ bool Channel::Reply(Message const& request, Message answer, Clock::time_point no
     }
 
     bool caps = answer.Op == "CAPS";
-    if (_answers.size() >= RememberedAnswers)
-        _answers.pop_front();
-    _answers.push_back({ .Request = request, .Received = now, .Frames = *frames, .Caps = caps });
+    if (request.Op != "ITEMSEARCH")
+    {
+        if (_answers.size() >= RememberedAnswers)
+            _answers.pop_front();
+        _answers.push_back({ .Request = request, .Received = now, .Frames = *frames, .Caps = caps });
+    }
 
     Send(*frames);
     return caps;

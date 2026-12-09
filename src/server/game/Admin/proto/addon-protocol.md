@@ -84,6 +84,8 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
   its id is among the stored ones (a different op or payload, or later than 30 seconds).
+- Answers to `ITEMSEARCH` are not stored and do not count towards the 16, so searching cannot push the answer to a
+  `GIVEITEM` or another action out before its retry; a repeated `ITEMSEARCH` is searched again.
 - An exact repeat (same id, op and payload) of a request whose answer is still pending (`CHARINFO` and the target
   actions below wait for the database or the Admin service) is dropped without an answer; the original request is
   answered once it finishes.

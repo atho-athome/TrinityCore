@@ -1430,6 +1430,42 @@ TEST_CASE("GIVEITEM is answered with the name, item, count and the counts in the
     CHECK(ActionEvent(session, 2).ParametersJson == R"({"itemId":2589,"count":3,"delivery":"bags","countInBags":3,"countMailed":0,"mailIds":[]})");
 }
 
+TEST_CASE("Security: ITEMSEARCH answers are not stored, so a retried GIVEITEM after 16 searches gets its stored answer and is not run twice", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start);
+    session.Answer(0, GiveItemResponse{ .Delivery = ItemDelivery::Bags, .Online = true, .CountInBags = 1, .CountMailed = 0 });
+    channel.Update(Start);
+    REQUIRE(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+
+    for (uint16 id = 2; id < 2 + RememberedAnswers; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::seconds(id));
+    CHECK(session.Searches.size() == RememberedAnswers);
+
+    session.Sent.clear();
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start + std::chrono::seconds(25));
+
+    CHECK(session.Submitted.size() == 1);
+    CHECK(session.Events.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+}
+
+TEST_CASE("A repeated ITEMSEARCH is searched again", "[admin][addon]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+    session.Items = { { .Entry = 19019, .Quality = 5, .Name = "Donnerzorn" } };
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::seconds(1));
+
+    CHECK(session.Searches.size() == 2);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|count=0", "v1|1|1/1|OK|count=1;i1=19019,5,Donnerzorn" });
+}
+
 TEST_CASE("A refused GIVEITEM is answered with not_found, item_not_found, invalid, failed or unavailable and audited with the item and count", "[admin][addon]")
 {
     using namespace Trinity::Admin;
