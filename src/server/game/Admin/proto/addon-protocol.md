@@ -291,14 +291,14 @@ otherwise `ERR code=invalid`. Only creatures; game objects stay in the web panel
   at most 20 hits by entry ascending. It shares the search limit of `ITEMSEARCH` (2 per second, bursts of 8,
   one bucket for `ITEMSEARCH`, `NPCSEARCH` and `NEARBY`), is not audited, needs no audit stream, and its answers
   are not stored for repeats.
-- `SPAWN` position, always on the sender's map and phase unless clicked on the world map:
+- `SPAWN` position, always on the sender's map and phase unless clicked on the world map on another map:
   - no position field: the sender's position and orientation;
   - `front`, `right`: that many yards in front of and to the right of the sender (negative: behind, to the left),
     each an optional `-`, digits and optionally `.` and digits, `-100` to `100`, not both `0`; orientation the
     sender's; `z` is the map height at that point, searched from the sender's height;
   - `map`, `x`, `y` (world map click, `C_Map.GetWorldPosFromMapPos`): `map` digits, `x` and `y` an optional `-`,
-    digits and optionally `.` and digits; on the sender's map in the sender's instance, otherwise the map must be a
-    world map (no instance, battleground or arena) and the spawn goes into its base map; `z` is the highest ground
+    digits and optionally `.` and digits; on the sender's map in the sender's instance and phase, otherwise the map
+    must be a world map (no instance, battleground or arena) and the spawn goes into its base map in phase `0`; `z` is the highest ground
     at that point from the map height (terrain and buildings), orientation `0`.
   - No ground at the point (or outside the map): `ERR code=no_ground`. A temporary spawn into a grid that is not
     loaded: `ERR code=grid_not_loaded` (a persistent spawn there is written to the database and appears at grid

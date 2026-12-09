@@ -1965,6 +1965,29 @@ TEST_CASE("An offset spawn lies that many yards in front of and to the right of 
     CHECK(left.second == Catch::Approx(205.0f));
 }
 
+TEST_CASE("A world map click on the sender's map spawns in the sender's instance and phase, on another map in its base map without phase", "[admin][addon]")
+{
+    Location const here{ .MapId = 0, .InstanceId = 3, .X = -9460.0f, .Y = 62.5f, .Z = 56.8f, .Orientation = 1.5f, .PhaseId = 169 };
+
+    Location const own = ClickedSpot(here, SpawnPlace{ .Position = SpawnPosition::Map, .MapId = 0, .X = -9400.0f, .Y = 40.0f }, 60.25f);
+    CHECK(own.MapId == 0);
+    CHECK(own.InstanceId == 3);
+    CHECK(own.PhaseId == 169);
+    CHECK(own.X == -9400.0f);
+    CHECK(own.Y == 40.0f);
+    CHECK(own.Z == 60.25f);
+    CHECK(own.Orientation == 0.0f);
+
+    Location const other = ClickedSpot(here, SpawnPlace{ .Position = SpawnPosition::Map, .MapId = 1, .X = 1600.0f, .Y = -4400.0f }, 10.5f);
+    CHECK(other.MapId == 1);
+    CHECK(other.InstanceId == 0);
+    CHECK(other.PhaseId == 0);
+    CHECK(other.X == 1600.0f);
+    CHECK(other.Y == -4400.0f);
+    CHECK(other.Z == 10.5f);
+    CHECK(other.Orientation == 0.0f);
+}
+
 TEST_CASE("SPAWN persistent=1 needs ADMIN_WORLD_SPAWN_PERSISTENT and audits the known parameters", "[admin][addon][audit]")
 {
     FakeSession session = Spawner();

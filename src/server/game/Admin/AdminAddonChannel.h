@@ -279,6 +279,8 @@ TC_GAME_API Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& respo
 
 TC_GAME_API std::pair<float, float> OffsetPoint(Location const& from, float front, float right);
 
+TC_GAME_API Location ClickedSpot(Location const& here, SpawnPlace const& place, float z);
+
 TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now);
 
 TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);

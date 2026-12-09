@@ -511,6 +511,13 @@ std::pair<float, float> OffsetPoint(Location const& from, float front, float rig
     return { from.X + front * cosine + right * sine, from.Y + front * sine - right * cosine };
 }
 
+Location ClickedSpot(Location const& here, SpawnPlace const& place, float z)
+{
+    if (place.MapId == here.MapId)
+        return Location{ .MapId = here.MapId, .InstanceId = here.InstanceId, .X = place.X, .Y = place.Y, .Z = z, .PhaseId = here.PhaseId };
+    return Location{ .MapId = place.MapId, .InstanceId = 0, .X = place.X, .Y = place.Y, .Z = z };
+}
+
 Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response)
 {
     std::size_t const count = std::min(response.Spawns.size(), MaxNearbySpawns);
@@ -2291,7 +2298,7 @@ std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace cons
                 if (z <= INVALID_HEIGHT)
                     return ErrorCode::NoGround;
 
-                return Location{ .MapId = here->MapId, .InstanceId = here->InstanceId, .X = place.X, .Y = place.Y, .Z = z };
+                return ClickedSpot(*here, place, z);
             }
 
             MapEntry const* map = sMapStore.LookupEntry(place.MapId);
@@ -2307,7 +2314,7 @@ std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace cons
             if (z <= INVALID_HEIGHT)
                 return ErrorCode::NoGround;
 
-            return Location{ .MapId = place.MapId, .InstanceId = 0, .X = place.X, .Y = place.Y, .Z = z };
+            return ClickedSpot(*here, place, z);
         }
     }
 
