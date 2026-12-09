@@ -73,7 +73,8 @@ constexpr OperationField OperationFields[] =
     { "reloadTable", "reload_table", Operation::ReloadTable },
     { "getTemplate", "get_template", Operation::GetTemplate },
     { "getSpellInfo", "get_spell_info", Operation::GetSpellInfo },
-    { "getLiveObject", "get_live_object", Operation::GetLiveObject }
+    { "getLiveObject", "get_live_object", Operation::GetLiveObject },
+    { "getQuestHolders", "get_quest_holders", Operation::GetQuestHolders }
 };
 
 struct ReloadableTable
@@ -306,6 +307,28 @@ std::string_view LiveStateNameOf(LiveState state)
         if (entry.State == state)
             return entry.Name;
     return LiveStateNames[0].Name;
+}
+
+struct QuestHolderStatusName
+{
+    std::string_view Name;
+    QuestHolderStatus Status;
+};
+
+constexpr QuestHolderStatusName QuestHolderStatusNames[] =
+{
+    { "QUEST_HOLDER_STATUS_UNSPECIFIED", QuestHolderStatus::Unspecified },
+    { "QUEST_HOLDER_STATUS_INCOMPLETE", QuestHolderStatus::Incomplete },
+    { "QUEST_HOLDER_STATUS_COMPLETE", QuestHolderStatus::Complete },
+    { "QUEST_HOLDER_STATUS_FAILED", QuestHolderStatus::Failed }
+};
+
+std::string_view QuestHolderStatusNameOf(QuestHolderStatus status)
+{
+    for (QuestHolderStatusName const& entry : QuestHolderStatusNames)
+        if (entry.Status == status)
+            return entry.Name;
+    return QuestHolderStatusNames[0].Name;
 }
 
 Optional<SpawnKind> ReadSpawnKind(rapidjson::Value const* value)
@@ -763,6 +786,53 @@ void WriteBody(JsonWriter& writer, GetLiveObjectResponse const& live)
     writer.Key("loadedPositionZ"); writer.Double(live.LoadedPositionZ);
     writer.Key("loadedOrientation"); writer.Double(live.LoadedOrientation);
     writer.Key("loadedPhaseId"); writer.Uint(live.LoadedPhaseId);
+    writer.EndObject();
+}
+
+void WriteQuestHolder(JsonWriter& writer, QuestHolder const& holder)
+{
+    writer.StartObject();
+    writer.Key("guid"); WriteUInt64(writer, holder.Guid);
+    writer.Key("name"); WriteString(writer, holder.Name);
+    writer.Key("accountId"); writer.Uint(holder.AccountId);
+    writer.Key("level"); writer.Uint(holder.Level);
+    writer.Key("race"); writer.Uint(holder.Race);
+    writer.Key("classId"); writer.Uint(holder.ClassId);
+    writer.Key("mapId"); writer.Uint(holder.MapId);
+    writer.Key("zoneId"); writer.Uint(holder.ZoneId);
+    writer.Key("status"); WriteString(writer, QuestHolderStatusNameOf(holder.Status));
+    writer.Key("timerEndsAtUnix"); WriteInt64(writer, holder.TimerEndsAtUnix);
+    writer.Key("objectives");
+    writer.StartArray();
+    for (QuestObjectiveProgress const& objective : holder.Objectives)
+    {
+        writer.StartObject();
+        writer.Key("objectiveId"); writer.Uint(objective.ObjectiveId);
+        writer.Key("storageIndex"); writer.Int(objective.StorageIndex);
+        writer.Key("type"); writer.Uint(objective.Type);
+        writer.Key("objectId"); writer.Int(objective.ObjectId);
+        writer.Key("amount"); writer.Int(objective.Amount);
+        writer.Key("count"); writer.Int(objective.Count);
+        writer.Key("complete"); writer.Bool(objective.Complete);
+        writer.Key("description"); WriteString(writer, objective.Description);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetQuestHoldersResponse const& holders)
+{
+    writer.Key("getQuestHolders");
+    writer.StartObject();
+    writer.Key("questId"); writer.Uint(holders.QuestId);
+    writer.Key("found"); writer.Bool(holders.Found);
+    writer.Key("title"); WriteString(writer, holders.Title);
+    writer.Key("holders");
+    writer.StartArray();
+    for (QuestHolder const& holder : holders.Holders)
+        WriteQuestHolder(writer, holder);
+    writer.EndArray();
     writer.EndObject();
 }
 
@@ -1750,6 +1820,16 @@ Optional<std::string> ReadGetSpellInfo(rapidjson::Value const& body, GetSpellInf
     return {};
 }
 
+Optional<std::string> ReadGetQuestHolders(rapidjson::Value const& body, GetQuestHoldersRequest& request)
+{
+    Optional<uint32> questId = ReadUInt32(FindField(body, "questId", "quest_id"));
+    if (!questId || *questId == 0)
+        return std::string("getQuestHolders.questId must be a positive unsigned 32-bit id");
+
+    request.QuestId = *questId;
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -1806,6 +1886,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadGetSpellInfo(body, request.GetSpellInfo);
         case Operation::GetLiveObject:
             return ReadGetLiveObject(body, request.GetLiveObject);
+        case Operation::GetQuestHolders:
+            return ReadGetQuestHolders(body, request.GetQuestHolders);
         default:
             return {};
     }
@@ -2129,6 +2211,7 @@ uint32 RequiredPermission(Operation op)
         case Operation::GetTemplate:
         case Operation::GetSpellInfo:
         case Operation::GetLiveObject:
+        case Operation::GetQuestHolders:
             return rbac::RBAC_PERM_ADMIN_CONTENT_VIEW;
     }
 
@@ -2164,7 +2247,12 @@ Optional<Rejection> CheckPermission(Operation op, std::set<uint32> const& grante
 {
     uint32 required = RequiredPermission(op);
     if (required && grantedPermissions.contains(required))
+    {
+        if (op == Operation::GetQuestHolders && !grantedPermissions.contains(rbac::RBAC_PERM_ADMIN_CHAR_VIEW))
+            return PermissionDenied(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
+
         return {};
+    }
 
     if (op == Operation::ListSpawnsNear && grantedPermissions.contains(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
         return {};

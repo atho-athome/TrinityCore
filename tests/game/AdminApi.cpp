@@ -19,6 +19,7 @@
 
 #include "AdminApi.h"
 #include "AdminCommandHandler.h"
+#include "AdminQuests.h"
 #include "AdminTemplates.h"
 #include "CreatureData.h"
 #include "Errors.h"
@@ -1287,11 +1288,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.15, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.16, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":15},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":16},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1523,6 +1524,12 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     CHECK(JsonKeys(document["getLiveObject"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetLiveObjectResponse")));
     CHECK(JsonKeys(document["getLiveObject"]["spawn"]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpawnInfo")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r",
+        .Result = GetQuestHoldersResponse{ .Holders = { QuestHolder{ .Objectives = { QuestObjectiveProgress{} } } } } }).c_str());
+    CHECK(JsonKeys(document["getQuestHolders"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetQuestHoldersResponse")));
+    CHECK(JsonKeys(document["getQuestHolders"]["holders"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "QuestHolder")));
+    CHECK(JsonKeys(document["getQuestHolders"]["holders"][0]["objectives"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "QuestObjectiveProgress")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1713,6 +1720,7 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetTemplateRequest")) == std::vector<std::string>{ "kind", "id" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetSpellInfoRequest")) == std::vector<std::string>{ "spellId", "difficulty" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetLiveObjectRequest")) == std::vector<std::string>{ "spawn" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetQuestHoldersRequest")) == std::vector<std::string>{ "questId" });
 }
 
 TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
@@ -2940,4 +2948,109 @@ TEST_CASE("A loaded gameobject template lists every data field signed and its ad
     CHECK(FieldValue(fields, "addon.faction") == "94");
     CHECK(FieldValue(fields, "addon.maxGold") == "500");
     CHECK(FieldValue(fields, "scriptName") == "go_vein");
+}
+
+TEST_CASE("Reading who holds a quest needs the content view and the character view permission, content view named first", "[admin]")
+{
+    std::set<uint32> both = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_VIEW };
+    std::set<uint32> contentOnly = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+    std::set<uint32> charOnly = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CHAR_VIEW };
+    std::set<uint32> neither = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_RUN };
+
+    CHECK(RequiredPermission(Operation::GetQuestHolders) == 1117);
+    CHECK_FALSE(CheckPermission(Operation::GetQuestHolders, both).has_value());
+    CHECK_FALSE(CheckPermission(RequestOf("getQuestHolders", R"({"questId":783})"), both).has_value());
+
+    for (auto [granted, missing] : { std::pair{ contentOnly, 1106u }, std::pair{ charOnly, 1117u }, std::pair{ neither, 1117u } })
+    {
+        Optional<Rejection> denied = CheckPermission(RequestOf("getQuestHolders", R"({"questId":783})"), granted);
+        REQUIRE(denied.has_value());
+        CHECK(denied->Code == RejectionCode::PermissionDenied);
+        CHECK(denied->RequiredPermission == missing);
+    }
+
+    CHECK(OperationName(Operation::GetQuestHolders) == "getQuestHolders");
+}
+
+TEST_CASE("Templates, spells and live objects still need only the content view permission", "[admin]")
+{
+    std::set<uint32> contentOnly = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+
+    for (Operation op : { Operation::GetTemplate, Operation::GetSpellInfo, Operation::GetLiveObject })
+        CHECK_FALSE(CheckPermission(op, contentOnly).has_value());
+}
+
+TEST_CASE("A GetQuestHolders request names the quest by its id", "[admin]")
+{
+    AdminRequest camel = RequestOf("getQuestHolders", R"({"questId":783})");
+    CHECK(camel.Op == Operation::GetQuestHolders);
+    CHECK(camel.GetQuestHolders.QuestId == 783);
+
+    AdminRequest proto = RequestOf("get_quest_holders", R"({"quest_id":"26232"})");
+    CHECK(proto.Op == Operation::GetQuestHolders);
+    CHECK(proto.GetQuestHolders.QuestId == 26232);
+}
+
+TEST_CASE("A GetQuestHolders request without a positive quest id is invalid", "[admin]")
+{
+    for (std::string body : { R"({})", R"({"questId":0})", R"({"questId":-1})", R"({"questId":"x"})", R"({"questId":4294967296})" })
+    {
+        Rejection rejection = RejectionOf(OperationJson("getQuestHolders", body));
+        CHECK(rejection.Code == RejectionCode::InvalidRequest);
+        CHECK(rejection.Message == "getQuestHolders.questId must be a positive unsigned 32-bit id");
+    }
+}
+
+TEST_CASE("A GetQuestHolders response lists each holder with where they are, the quest status, its timer and every objective", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetQuestHoldersResponse{ .QuestId = 26232, .Found = true,
+        .Title = "Lou's Parting Thoughts", .Holders = {
+            { .Guid = 21, .Name = "Aelric", .AccountId = 5, .Level = 12, .Race = 1, .ClassId = 2, .MapId = 0, .ZoneId = 40,
+                .Status = QuestHolderStatus::Incomplete, .TimerEndsAtUnix = 1796000000, .Objectives = {
+                    { .ObjectiveId = 264394, .StorageIndex = 0, .Type = 0, .ObjectId = 42387, .Amount = 1, .Count = 0, .Complete = false,
+                        .Description = "Thug slain" } } },
+            { .Guid = 4294967298, .Name = "Brynja", .AccountId = 6, .Level = 13, .Race = 3, .ClassId = 1, .MapId = 0, .ZoneId = 40,
+                .Status = QuestHolderStatus::Complete, .Objectives = {
+                    { .ObjectiveId = 264394, .StorageIndex = 0, .Type = 0, .ObjectId = 42387, .Amount = 1, .Count = 1, .Complete = true,
+                        .Description = "Thug slain" } } } } } });
+
+    CHECK(json == R"({"requestId":"r","getQuestHolders":{"questId":26232,"found":true,"title":"Lou's Parting Thoughts","holders":[)"
+        R"({"guid":"21","name":"Aelric","accountId":5,"level":12,"race":1,"classId":2,"mapId":0,"zoneId":40,)"
+        R"("status":"QUEST_HOLDER_STATUS_INCOMPLETE","timerEndsAtUnix":"1796000000","objectives":[{"objectiveId":264394,"storageIndex":0,)"
+        R"("type":0,"objectId":42387,"amount":1,"count":0,"complete":false,"description":"Thug slain"}]},)"
+        R"({"guid":"4294967298","name":"Brynja","accountId":6,"level":13,"race":3,"classId":1,"mapId":0,"zoneId":40,)"
+        R"("status":"QUEST_HOLDER_STATUS_COMPLETE","timerEndsAtUnix":"0","objectives":[{"objectiveId":264394,"storageIndex":0,)"
+        R"("type":0,"objectId":42387,"amount":1,"count":1,"complete":true,"description":"Thug slain"}]}]}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = GetQuestHoldersResponse{} }) == 200);
+}
+
+TEST_CASE("A GetQuestHolders response for an unknown quest is not found and has no holders", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetQuestHoldersResponse{ .QuestId = 99999999 } });
+
+    CHECK(json == R"({"requestId":"r","getQuestHolders":{"questId":99999999,"found":false,"title":"","holders":[]}})");
+}
+
+TEST_CASE("Quest holder statuses are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "QuestHolderStatus");
+
+    for (QuestHolderStatus status : { QuestHolderStatus::Unspecified, QuestHolderStatus::Incomplete, QuestHolderStatus::Complete,
+        QuestHolderStatus::Failed })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetQuestHoldersResponse{ .Holders = { { .Status = status } } } }).c_str());
+        std::string name = document["getQuestHolders"]["holders"][0]["status"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(status)) + ";"));
+    }
+}
+
+TEST_CASE("A character holds a quest while it is in their log: incomplete, complete but not rewarded, or failed", "[admin]")
+{
+    CHECK(QuestHolderStatusOf(QUEST_STATUS_INCOMPLETE).value_or(QuestHolderStatus::Unspecified) == QuestHolderStatus::Incomplete);
+    CHECK(QuestHolderStatusOf(QUEST_STATUS_COMPLETE).value_or(QuestHolderStatus::Unspecified) == QuestHolderStatus::Complete);
+    CHECK(QuestHolderStatusOf(QUEST_STATUS_FAILED).value_or(QuestHolderStatus::Unspecified) == QuestHolderStatus::Failed);
+    CHECK_FALSE(QuestHolderStatusOf(QUEST_STATUS_NONE).has_value());
+    CHECK_FALSE(QuestHolderStatusOf(QUEST_STATUS_REWARDED).has_value());
 }
