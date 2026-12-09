@@ -177,7 +177,7 @@ Reassembler::Result Complete(uint16 id, std::string_view op, std::string_view pa
 
 bool IsChannelPrefix(std::string_view prefix)
 {
-    return StringEqualI(prefix, Prefix);
+    return StringEqualI(prefix.substr(0, prefix.find('\0')), Prefix);
 }
 
 std::string_view ErrorCodeName(ErrorCode code)

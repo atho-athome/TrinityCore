@@ -291,3 +291,16 @@ TEST_CASE("Security: every addon message with the FCADM prefix, in any spelling,
     CHECK_FALSE(IsChannelPrefix("FBOTS"));
     CHECK_FALSE(IsChannelPrefix(""));
 }
+
+TEST_CASE("Security: an FCADM prefix followed by a NUL byte still belongs to the admin channel", "[admin][addon][security]")
+{
+    using namespace std::string_view_literals;
+    std::string_view const forever = Trinity::Rules::ForeverRulesetName;
+
+    CHECK(IsChannelPrefix("FCADM\0"sv));
+    CHECK(IsChannelPrefix("fcadm\0x"sv));
+    CHECK_FALSE(IsChannelPrefix("\0FCADM"sv));
+    CHECK(RouteAddonMessage(forever, "FCADM\0"sv, true, false) == Route::Drop);
+    CHECK(RouteAddonMessage(forever, "FCADM\0PARTY"sv, false, false) == Route::Drop);
+    CHECK(RouteAddonMessage(Trinity::Rules::RetailRulesetName, "FCADM\0"sv, true, false) == Route::PassThrough);
+}
