@@ -19,6 +19,8 @@
 #define TRINITYCORE_ADMIN_ADDON_CHANNEL_H
 
 #include "AdminAddonProtocol.h"
+#include "ObjectGuid.h"
+#include "SharedDefines.h"
 #include <deque>
 #include <set>
 
@@ -28,19 +30,31 @@ namespace Trinity::Admin::Addon
 {
 constexpr uint64 RateLimitBurst = 40;
 constexpr uint64 RateLimitPerSecond = 20;
+constexpr uint64 MicrosPerToken = 1000000;
 constexpr std::size_t RememberedAnswers = 16;
+constexpr std::chrono::seconds RepeatWindow{ 30 };
 
-struct Delivery
+enum class Route : uint8
 {
-    bool Enabled = false;
-    bool WhisperToSelf = false;
+    PassThrough,
+    Drop,
+    Channel
 };
+
+struct Sender
+{
+    ObjectGuid Guid;
+    std::string_view Name;
+    std::string_view Realm;
+};
+
+TC_GAME_API bool IsWhisperToSelf(ChatMsg type, std::string const& target, Optional<ObjectGuid> const& targetGuid, Sender const& sender);
+
+TC_GAME_API Route RouteAddonMessage(std::string_view ruleset, std::string_view prefix, bool channelEnabled, bool whisperToSelf);
 
 class TC_GAME_API Channel
 {
 public:
-    using Clock = std::chrono::steady_clock;
-
     class Session
     {
     public:
@@ -52,19 +66,26 @@ public:
 
     explicit Channel(Session& session) : _session(session) { }
 
-    void Receive(Delivery delivery, std::string_view frame, Clock::time_point now);
+    void Receive(std::string_view frame, Clock::time_point now);
 
 private:
     bool TakeToken(Clock::time_point now);
-    void Answer(Message const& request);
+    void Answer(Message const& request, Clock::time_point now);
     void SendError(ErrorCode code, uint16 id);
     void Send(std::vector<std::string> const& frames);
     Message Run(Message const& request);
 
+    struct RememberedAnswer
+    {
+        Message Request;
+        Clock::time_point Received;
+        std::vector<std::string> Frames;
+    };
+
     Session& _session;
     Reassembler _reassembler;
-    std::deque<std::pair<uint16, std::vector<std::string>>> _answers;
-    uint64 _tokenMicros = RateLimitBurst * 1000000;
+    std::deque<RememberedAnswer> _answers;
+    uint64 _tokenMicros = RateLimitBurst * MicrosPerToken;
     Optional<Clock::time_point> _lastRefill;
     bool _rateLimitAnswered = false;
 };
@@ -74,7 +95,7 @@ class TC_GAME_API WorldSessionChannel final : public Channel::Session
 public:
     explicit WorldSessionChannel(WorldSession& session) : _worldSession(session), _channel(*this) { }
 
-    void Receive(Delivery delivery, std::string_view frame) { _channel.Receive(delivery, frame, Channel::Clock::now()); }
+    void Receive(std::string_view frame) { _channel.Receive(frame, Clock::now()); }
 
     bool HasPermission(uint32 permission) override;
     std::set<uint32> Permissions() override;

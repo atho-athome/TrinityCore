@@ -19,6 +19,7 @@
 
 #include "AdminAddonChannel.h"
 #include "RBAC.h"
+#include "Ruleset.h"
 #include "StringFormat.h"
 
 using namespace Trinity::Admin::Addon;
@@ -42,8 +43,7 @@ struct FakeSession : Channel::Session
     void Send(std::string const& frame) override { Sent.push_back(frame); }
 };
 
-constexpr Delivery ToSelf{ .Enabled = true, .WhisperToSelf = true };
-Channel::Clock::time_point const Start{};
+Clock::time_point const Start{};
 
 FakeSession Gm()
 {
@@ -65,7 +65,7 @@ TEST_CASE("HELLO is answered with CAPS: API version, protocol 1 and the admin pe
     FakeSession session = Gm();
     Channel channel(session);
 
-    channel.Receive(ToSelf, "v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117" });
 }
@@ -75,7 +75,7 @@ TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 
     FakeSession session = Gm();
     Channel channel(session);
 
-    channel.Receive(ToSelf, "v1|2|1/1|HELLO|addon=0.2.0;proto=2", Start);
+    channel.Receive("v1|2|1/1|HELLO|addon=0.2.0;proto=2", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117" });
 }
@@ -85,10 +85,10 @@ TEST_CASE("HELLO without fields or with a protocol below 1 is answered with bad_
     FakeSession session = Gm();
     Channel channel(session);
 
-    channel.Receive(ToSelf, "v1|3|1/1|HELLO|addon=0.1.0", Start);
-    channel.Receive(ToSelf, "v1|4|1/1|HELLO|proto=1", Start);
-    channel.Receive(ToSelf, "v1|5|1/1|HELLO|addon=0.1.0;proto=0", Start);
-    channel.Receive(ToSelf, "v1|6|1/1|HELLO|addon=0.1.0;proto=x", Start);
+    channel.Receive("v1|3|1/1|HELLO|addon=0.1.0", Start);
+    channel.Receive("v1|4|1/1|HELLO|proto=1", Start);
+    channel.Receive("v1|5|1/1|HELLO|addon=0.1.0;proto=0", Start);
+    channel.Receive("v1|6|1/1|HELLO|addon=0.1.0;proto=x", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|3|1/1|ERR|code=bad_payload", "v1|4|1/1|ERR|code=bad_payload",
         "v1|5|1/1|ERR|code=bad_payload", "v1|6|1/1|ERR|code=bad_payload" });
@@ -99,10 +99,10 @@ TEST_CASE("Frame and payload errors and unknown operations are answered with the
     FakeSession session = Gm();
     Channel channel(session);
 
-    channel.Receive(ToSelf, "v1|7|1/1|NOPE|", Start);
-    channel.Receive(ToSelf, "v1|8|1/33|HELLO|", Start);
-    channel.Receive(ToSelf, "nonsense", Start);
-    channel.Receive(ToSelf, "v1|9|1/1|HELLO|a=1;", Start);
+    channel.Receive("v1|7|1/1|NOPE|", Start);
+    channel.Receive("v1|8|1/33|HELLO|", Start);
+    channel.Receive("nonsense", Start);
+    channel.Receive("v1|9|1/1|HELLO|a=1;", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|7|1/1|ERR|code=unknown_op", "v1|8|1/1|ERR|code=bad_frame",
         "v1|0|1/1|ERR|code=bad_frame", "v1|9|1/1|ERR|code=bad_payload" });
@@ -113,9 +113,9 @@ TEST_CASE("A multi-part HELLO is answered once all parts are there", "[admin][ad
     FakeSession session = Gm();
     Channel channel(session);
 
-    channel.Receive(ToSelf, "v1|10|2/2|HELLO|;proto=1", Start);
+    channel.Receive("v1|10|2/2|HELLO|;proto=1", Start);
     CHECK(session.Sent.empty());
-    channel.Receive(ToSelf, "v1|10|1/2|HELLO|addon=0.1.0", Start);
+    channel.Receive("v1|10|1/2|HELLO|addon=0.1.0", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117" });
 }
@@ -125,12 +125,51 @@ TEST_CASE("A repeated request id gets the stored answer again without running th
     FakeSession session = Gm();
     Channel channel(session);
 
-    channel.Receive(ToSelf, "v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    channel.Receive("v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
-    channel.Receive(ToSelf, "v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    channel.Receive("v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117",
         "v1|11|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117" });
+}
+
+TEST_CASE("A request with id 0 is answered with bad_frame: id 0 is reserved for the server", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|0|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    channel.Receive("v1|0|1/2|HELLO|addon=0.1.0", Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|0|1/1|ERR|code=bad_frame", "v1|0|1/1|ERR|code=bad_frame" });
+}
+
+TEST_CASE("A request that reuses an id with another operation or payload is run, not answered from the store", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    channel.Receive("v1|1|1/1|NOPE|", Start);
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.2.0;proto=1", Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1117" });
+}
+
+TEST_CASE("A stored answer is sent again only within 30 seconds of the original request", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::milliseconds(29999));
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(30));
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
@@ -139,12 +178,12 @@ TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
     Channel channel(session);
 
     for (uint32 id = 1; id <= 17; ++id)
-        channel.Receive(ToSelf, Trinity::StringFormat("v1|{}|1/1|HELLO|addon=0.1.0;proto=1", id), Start + std::chrono::seconds(id));
+        channel.Receive(Trinity::StringFormat("v1|{}|1/1|HELLO|addon=0.1.0;proto=1", id), Start + std::chrono::seconds(id));
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     session.Sent.clear();
 
-    channel.Receive(ToSelf, "v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
-    channel.Receive(ToSelf, "v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
+    channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117",
         "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1117" });
@@ -156,7 +195,7 @@ TEST_CASE("Over 40 frames at once: the first dropped frame gets rate_limited, th
     Channel channel(session);
 
     for (uint32 id = 1; id <= 45; ++id)
-        channel.Receive(ToSelf, Trinity::StringFormat("v1|{}|1/1|NOPE|", id), Start);
+        channel.Receive(Trinity::StringFormat("v1|{}|1/1|NOPE|", id), Start);
 
     REQUIRE(session.Sent.size() == 41);
     CHECK(session.Sent[39] == "v1|40|1/1|ERR|code=unknown_op");
@@ -169,13 +208,13 @@ TEST_CASE("The rate limit refills 20 frames per second", "[admin][addon]")
     Channel channel(session);
 
     for (uint32 id = 1; id <= 41; ++id)
-        channel.Receive(ToSelf, Trinity::StringFormat("v1|{}|1/1|NOPE|", id), Start);
+        channel.Receive(Trinity::StringFormat("v1|{}|1/1|NOPE|", id), Start);
     session.Sent.clear();
 
-    channel.Receive(ToSelf, "v1|100|1/1|NOPE|", Start + std::chrono::milliseconds(40));
-    channel.Receive(ToSelf, "v1|101|1/1|NOPE|", Start + std::chrono::milliseconds(50));
-    channel.Receive(ToSelf, "v1|102|1/1|NOPE|", Start + std::chrono::milliseconds(60));
-    channel.Receive(ToSelf, "v1|103|1/1|NOPE|", Start + std::chrono::milliseconds(70));
+    channel.Receive("v1|100|1/1|NOPE|", Start + std::chrono::milliseconds(40));
+    channel.Receive("v1|101|1/1|NOPE|", Start + std::chrono::milliseconds(50));
+    channel.Receive("v1|102|1/1|NOPE|", Start + std::chrono::milliseconds(60));
+    channel.Receive("v1|103|1/1|NOPE|", Start + std::chrono::milliseconds(70));
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|101|1/1|ERR|code=unknown_op", "v1|102|1/1|ERR|code=rate_limited" });
 }
@@ -187,46 +226,59 @@ TEST_CASE("Security: a session without ADMIN_ADDON_USE gets no answer to forged 
     Channel channel(session);
 
     for (std::string const& frame : Garbage())
-        channel.Receive(ToSelf, frame, Start);
+        channel.Receive(frame, Start);
     for (uint32 i = 0; i < 1000; ++i)
-        channel.Receive(ToSelf, Trinity::StringFormat("v1|{}|1/1|HELLO|addon=0.1.0;proto=1", i % 65536), Start);
+        channel.Receive(Trinity::StringFormat("v1|{}|1/1|HELLO|addon=0.1.0;proto=1", i % 65536), Start);
 
     CHECK(session.Sent.empty());
 }
 
-TEST_CASE("Security: with Admin.Addon.Enable off nothing is processed, even for a GM", "[admin][addon][security]")
+TEST_CASE("Security: on the Forever ruleset every FCADM message is consumed; only a whisper to oneself with Admin.Addon.Enable on reaches the channel", "[admin][addon][security]")
 {
-    FakeSession session = Gm();
-    Channel channel(session);
+    std::string_view const forever = Trinity::Rules::ForeverRulesetName;
 
-    for (std::string const& frame : Garbage())
-        channel.Receive(Delivery{ .Enabled = false, .WhisperToSelf = true }, frame, Start);
-
-    CHECK(session.Sent.empty());
-    CHECK(session.PermissionChecks == 0);
+    CHECK(RouteAddonMessage(forever, "FCADM", true, true) == Route::Channel);
+    CHECK(RouteAddonMessage(forever, "fcadm", true, true) == Route::Channel);
+    CHECK(RouteAddonMessage(forever, "FCADM", true, false) == Route::Drop);
+    CHECK(RouteAddonMessage(forever, "FCADM", false, true) == Route::Drop);
+    CHECK(RouteAddonMessage(forever, "FCADM", false, false) == Route::Drop);
+    CHECK(RouteAddonMessage(forever, "FBOTS", true, true) == Route::PassThrough);
+    CHECK(RouteAddonMessage(forever, "FCADM2", true, true) == Route::PassThrough);
 }
 
-TEST_CASE("Security: FCADM frames that are not a whisper to oneself are dropped without an answer", "[admin][addon][security]")
+TEST_CASE("On the retail ruleset FCADM is an ordinary addon message", "[admin][addon]")
 {
-    FakeSession session = Gm();
-    Channel channel(session);
+    std::string_view const retail = Trinity::Rules::RetailRulesetName;
 
-    for (std::string const& frame : Garbage())
-        channel.Receive(Delivery{ .Enabled = true, .WhisperToSelf = false }, frame, Start);
-
-    CHECK(session.Sent.empty());
+    CHECK(RouteAddonMessage(retail, "FCADM", true, true) == Route::PassThrough);
+    CHECK(RouteAddonMessage(retail, "FCADM", true, false) == Route::PassThrough);
+    CHECK(RouteAddonMessage(retail, "FCADM", false, false) == Route::PassThrough);
 }
 
-TEST_CASE("Security: dropped frames do not use up the rate limit of a GM", "[admin][addon][security]")
+TEST_CASE("Security: only a whisper addressed to the sender on their own realm is a whisper to oneself", "[admin][addon][security]")
 {
-    FakeSession session = Gm();
-    Channel channel(session);
+    ObjectGuid const self = ObjectGuid::Create<HighGuid::Player>(7);
+    ObjectGuid const other = ObjectGuid::Create<HighGuid::Player>(8);
+    Sender const sender{ .Guid = self, .Name = "Gm", .Realm = "ForeverCore" };
 
-    for (uint32 i = 0; i < 100; ++i)
-        channel.Receive(Delivery{ .Enabled = true, .WhisperToSelf = false }, "v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
-    channel.Receive(ToSelf, "v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    CHECK(IsWhisperToSelf(CHAT_MSG_WHISPER, "Gm", {}, sender));
+    CHECK(IsWhisperToSelf(CHAT_MSG_WHISPER, "gM", {}, sender));
+    CHECK(IsWhisperToSelf(CHAT_MSG_WHISPER, "Gm-ForeverCore", {}, sender));
+    CHECK(IsWhisperToSelf(CHAT_MSG_WHISPER, "", self, sender));
+    CHECK(IsWhisperToSelf(CHAT_MSG_WHISPER, "Other", self, sender));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.17;proto=1;perms=1100,1101,1106,1117" });
+    CHECK_FALSE(IsWhisperToSelf(CHAT_MSG_WHISPER, "Gm-OtherRealm", {}, sender));
+    CHECK_FALSE(IsWhisperToSelf(CHAT_MSG_WHISPER, "Gm-forevercore", {}, sender));
+    CHECK_FALSE(IsWhisperToSelf(CHAT_MSG_WHISPER, "Other", {}, sender));
+    CHECK_FALSE(IsWhisperToSelf(CHAT_MSG_WHISPER, "Other-ForeverCore", {}, sender));
+    CHECK_FALSE(IsWhisperToSelf(CHAT_MSG_WHISPER, "", {}, sender));
+    CHECK_FALSE(IsWhisperToSelf(CHAT_MSG_WHISPER, "Gm", other, sender));
+
+    for (ChatMsg type : { CHAT_MSG_PARTY, CHAT_MSG_RAID, CHAT_MSG_GUILD, CHAT_MSG_OFFICER, CHAT_MSG_CHANNEL, CHAT_MSG_INSTANCE_CHAT })
+    {
+        CHECK_FALSE(IsWhisperToSelf(type, "Gm", {}, sender));
+        CHECK_FALSE(IsWhisperToSelf(type, "Gm", self, sender));
+    }
 }
 
 TEST_CASE("Security: every addon message with the FCADM prefix, in any spelling, belongs to the admin channel", "[admin][addon][security]")

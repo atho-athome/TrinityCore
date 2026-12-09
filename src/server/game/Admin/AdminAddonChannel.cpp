@@ -19,8 +19,10 @@
 #include "AdminApi.h"
 #include "ChatPackets.h"
 #include "Log.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "RBAC.h"
+#include "Ruleset.h"
 #include "StringConvert.h"
 #include "StringFormat.h"
 #include "WorldSession.h"
@@ -51,20 +53,34 @@ std::string AdminPermissionList(std::set<uint32> const& permissions)
 }
 }
 
-void Channel::Receive(Delivery delivery, std::string_view frame, Clock::time_point now)
+bool IsWhisperToSelf(ChatMsg type, std::string const& target, Optional<ObjectGuid> const& targetGuid, Sender const& sender)
 {
-    if (!delivery.Enabled)
-    {
-        TC_LOG_TRACE("server.admin.addon", "FCADM frame dropped: Admin.Addon.Enable is off");
-        return;
-    }
+    if (type != CHAT_MSG_WHISPER)
+        return false;
 
-    if (!delivery.WhisperToSelf)
-    {
-        TC_LOG_DEBUG("server.admin.addon", "FCADM frame dropped: not a whisper to the sender");
-        return;
-    }
+    if (targetGuid && !targetGuid->IsEmpty())
+        return *targetGuid == sender.Guid;
 
+    ExtendedPlayerName name = ExtractExtendedPlayerName(target);
+    if (!normalizePlayerName(name.Name) || name.Name != sender.Name)
+        return false;
+
+    return name.Realm.empty() || name.Realm == sender.Realm;
+}
+
+Route RouteAddonMessage(std::string_view ruleset, std::string_view prefix, bool channelEnabled, bool whisperToSelf)
+{
+    if (ruleset != Trinity::Rules::ForeverRulesetName || !IsChannelPrefix(prefix))
+        return Route::PassThrough;
+
+    if (!channelEnabled || !whisperToSelf)
+        return Route::Drop;
+
+    return Route::Channel;
+}
+
+void Channel::Receive(std::string_view frame, Clock::time_point now)
+{
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_ADDON_USE))
     {
         TC_LOG_DEBUG("server.admin.addon", "FCADM frame dropped: the session lacks ADMIN_ADDON_USE");
@@ -83,36 +99,39 @@ void Channel::Receive(Delivery delivery, std::string_view frame, Clock::time_poi
 
     _rateLimitAnswered = false;
 
+    if (ReadableId(frame) == 0)
+    {
+        SendError(ErrorCode::BadFrame, 0);
+        return;
+    }
+
     Reassembler::Result result = _reassembler.Add(frame, now);
     if (Error const* error = std::get_if<Error>(&result))
     {
-        if (error->Code == ErrorCode::BadPayload)
-        {
-            Answer(ErrorMessage(error->Code, error->Id));
-            return;
-        }
-
         SendError(error->Code, error->Id);
         return;
     }
 
     if (Message const* request = std::get_if<Message>(&result))
     {
-        auto remembered = std::ranges::find(_answers, request->Id, &decltype(_answers)::value_type::first);
+        auto remembered = std::ranges::find_if(_answers, [&](RememberedAnswer const& answer)
+        {
+            return answer.Request.Id == request->Id && answer.Request.Op == request->Op && answer.Request.Payload == request->Payload
+                && now - answer.Received < RepeatWindow;
+        });
         if (remembered != _answers.end())
         {
-            Send(remembered->second);
+            Send(remembered->Frames);
             return;
         }
 
-        Answer(Run(*request));
+        Answer(*request, now);
     }
 }
 
 bool Channel::TakeToken(Clock::time_point now)
 {
-    constexpr uint64 TokenMicros = 1000000;
-    constexpr uint64 CapacityMicros = RateLimitBurst * TokenMicros;
+    constexpr uint64 CapacityMicros = RateLimitBurst * MicrosPerToken;
 
     if (_lastRefill && now > *_lastRefill)
     {
@@ -122,10 +141,10 @@ bool Channel::TakeToken(Clock::time_point now)
     if (!_lastRefill || now > *_lastRefill)
         _lastRefill = now;
 
-    if (_tokenMicros < TokenMicros)
+    if (_tokenMicros < MicrosPerToken)
         return false;
 
-    _tokenMicros -= TokenMicros;
+    _tokenMicros -= MicrosPerToken;
     return true;
 }
 
@@ -147,15 +166,15 @@ Message Channel::Run(Message const& request)
     return ErrorMessage(ErrorCode::UnknownOp, request.Id);
 }
 
-void Channel::Answer(Message const& answer)
+void Channel::Answer(Message const& request, Clock::time_point now)
 {
-    Optional<std::vector<std::string>> frames = Encode(answer);
+    Optional<std::vector<std::string>> frames = Encode(Run(request));
     if (!frames)
-        frames = Encode(ErrorMessage(ErrorCode::TooLarge, answer.Id));
+        frames = Encode(ErrorMessage(ErrorCode::TooLarge, request.Id));
 
     if (_answers.size() >= RememberedAnswers)
         _answers.pop_front();
-    _answers.emplace_back(answer.Id, *frames);
+    _answers.push_back({ .Request = request, .Received = now, .Frames = *frames });
 
     Send(*frames);
 }

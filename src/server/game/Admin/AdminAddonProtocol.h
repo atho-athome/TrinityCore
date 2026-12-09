@@ -37,6 +37,8 @@ constexpr uint32 MaxParts = 32;
 constexpr std::size_t MaxIncompleteMessages = 4;
 constexpr std::chrono::seconds IncompleteMessageLifetime{ 10 };
 
+using Clock = std::chrono::steady_clock;
+
 enum class ErrorCode : uint8
 {
     BadFrame,
@@ -78,7 +80,6 @@ TC_GAME_API Optional<std::string_view> FindField(Fields const& fields, std::stri
 class TC_GAME_API Reassembler
 {
 public:
-    using Clock = std::chrono::steady_clock;
     struct Pending { };
     using Result = std::variant<Pending, Message, Error>;
 

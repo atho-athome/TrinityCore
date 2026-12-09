@@ -2,6 +2,8 @@
 
 The GM addon "ForeverCore Admin" talks to the worldserver over addon messages with the prefix `FCADM`, sent as an
 addon whisper to the player themselves. The worldserver intercepts them in `WorldSession::HandleChatAddonMessage`.
+The channel exists only on the Forever ruleset (`Game.Ruleset = forever`); the GM addon is a Classic client addon and
+the retail ruleset is out of scope. On the retail ruleset `FCADM` is an ordinary addon message, handled as before.
 Test vectors for both sides: [`addon-protocol-vectors.txt`](addon-protocol-vectors.txt).
 
 Protocol version: **1** (frame marker `v1`).
@@ -10,12 +12,13 @@ Protocol version: **1** (frame marker `v1`).
 
 - Prefix `FCADM`, chat type `WHISPER`, target: the sending player. The addon registers the prefix with
   `C_ChatInfo.RegisterAddonMessagePrefix` and sends with `C_ChatInfo.SendAddonMessage(prefix, frame, "WHISPER", <own name>)`.
-- The worldserver **never delivers an `FCADM` message to anyone**, whatever the chat type (whisper to someone else,
+- On the Forever ruleset the worldserver **never delivers an `FCADM` message to anyone**, whatever the chat type (whisper to someone else,
   party, raid, guild, officer, channel, instance) and whatever `Admin.Addon.Enable` says. Every `FCADM` message is
   consumed by the server; only the server itself answers.
 - A frame is processed only when all of these hold; otherwise it is dropped without an answer:
   1. `Admin.Addon.Enable = 1` in `worldserver.conf` (default `0`);
-  2. chat type `WHISPER` and the target is the sender;
+  2. chat type `WHISPER` and the target is the sender: the target GUID is the sender's, or the target name is the
+     sender's name, alone or as `Name-<realm>` with the normalized name of this realm;
   3. the session has the RBAC permission `ADMIN_ADDON_USE` (1101) on this realm;
   4. the session is within the rate limit (below).
 - Answers go back the same way: an addon whisper with prefix `FCADM` from the player to the player, sent by the server.
@@ -77,8 +80,12 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
 - Per session at most **20 frames per second** on average with bursts of up to **40** (token bucket, 40 tokens,
   20 per second). Frames over the limit are dropped. The first dropped frame of a burst is answered with
   `ERR code=rate_limited` (id of that frame); the next ones get no answer until the bucket has tokens again.
-- The worldserver keeps the answers to the last 16 complete requests of a session. A request whose id is among them
-  is not run again; the stored answer is sent once more. Addon retries therefore reuse the id of the request.
+- The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
+  (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
+  once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
+  its id is among the stored ones (a different op or payload, or later than 30 seconds).
+- A request with id `0` is answered with `ERR code=bad_frame` (id `0`): that id is reserved for messages the server
+  sends on its own. The addon starts its ids at a random value per load, so a `/reload` does not reuse recent ids.
 - Per session at most 4 incomplete messages at a time; a further new id discards the oldest.
 
 ## Errors

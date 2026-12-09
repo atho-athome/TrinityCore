@@ -38,6 +38,7 @@
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
+#include "RealmList.h"
 #include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
@@ -579,39 +580,43 @@ void WorldSession::HandleChatAddonMessageTargetedOpcode(WorldPackets::Chat::Chat
     }
 }
 
-void WorldSession::HandleAdminAddonMessage(ChatMsg type, std::string_view text, std::string const& target, Optional<ObjectGuid> const& targetGuid)
+bool WorldSession::HandleAdminAddonMessage(ChatMsg type, std::string_view prefix, std::string_view text, std::string const& target, Optional<ObjectGuid> const& targetGuid)
 {
-    if (!sWorld->getBoolConfig(CONFIG_ADMIN_ADDON_ENABLE))
-        return;
+    using namespace Trinity::Admin::Addon;
 
-    Player* sender = GetPlayer();
     bool whisperToSelf = false;
-    if (type == CHAT_MSG_WHISPER)
+    if (IsChannelPrefix(prefix))
     {
-        if (targetGuid && !targetGuid->IsEmpty())
-            whisperToSelf = *targetGuid == sender->GetGUID();
-        else
-        {
-            ExtendedPlayerName name = ExtractExtendedPlayerName(target);
-            whisperToSelf = normalizePlayerName(name.Name) && name.Name == sender->GetName();
-        }
+        std::shared_ptr<Realm const> realm = sRealmList->GetCurrentRealm();
+        Player* sender = GetPlayer();
+        whisperToSelf = IsWhisperToSelf(type, target, targetGuid,
+            { .Guid = sender->GetGUID(), .Name = sender->GetName(), .Realm = realm ? std::string_view(realm->NormalizedName) : std::string_view() });
+    }
+
+    switch (RouteAddonMessage(sRuleset.GetName(), prefix, sWorld->getBoolConfig(CONFIG_ADMIN_ADDON_ENABLE), whisperToSelf))
+    {
+        case Route::PassThrough:
+            return false;
+        case Route::Drop:
+            TC_LOG_DEBUG("server.admin.addon", "{}: FCADM message dropped (Admin.Addon.Enable off or not a whisper to the sender)", GetPlayerInfo());
+            return true;
+        case Route::Channel:
+            break;
     }
 
     if (!_adminAddonChannel)
-        _adminAddonChannel = std::make_unique<Trinity::Admin::Addon::WorldSessionChannel>(*this);
+        _adminAddonChannel = std::make_unique<WorldSessionChannel>(*this);
 
-    _adminAddonChannel->Receive({ .Enabled = true, .WhisperToSelf = whisperToSelf }, text);
+    _adminAddonChannel->Receive(text);
+    return true;
 }
 
 void WorldSession::HandleChatAddonMessage(ChatMsg type, std::string prefix, std::string text, bool isLogged, std::string target /*= ""*/, Optional<ObjectGuid> targetGuid /*= {}*/)
 {
     Player* sender = GetPlayer();
 
-    if (Trinity::Admin::Addon::IsChannelPrefix(prefix))
-    {
-        HandleAdminAddonMessage(type, text, target, targetGuid);
+    if (HandleAdminAddonMessage(type, prefix, text, target, targetGuid))
         return;
-    }
 
     if (prefix.empty() || prefix.length() > 16)
         return;

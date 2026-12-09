@@ -1732,7 +1732,7 @@ class TC_GAME_API WorldSession
         void HandleChatAddonMessageOpcode(WorldPackets::Chat::ChatAddonMessage& chatAddonMessage);
         void HandleChatAddonMessageTargetedOpcode(WorldPackets::Chat::ChatAddonMessageTargeted& chatAddonMessageTargeted);
         void HandleChatAddonMessage(ChatMsg type, std::string prefix, std::string text, bool isLogged, std::string target = "", Optional<ObjectGuid> targetGuid = {});
-        void HandleAdminAddonMessage(ChatMsg type, std::string_view text, std::string const& target, Optional<ObjectGuid> const& targetGuid);
+        bool HandleAdminAddonMessage(ChatMsg type, std::string_view prefix, std::string_view text, std::string const& target, Optional<ObjectGuid> const& targetGuid);
         void HandleChatMessageAFKOpcode(WorldPackets::Chat::ChatMessageAFK& chatMessageAFK);
         void HandleChatMessageDNDOpcode(WorldPackets::Chat::ChatMessageDND& chatMessageDND);
         void HandleChatMessageEmoteOpcode(WorldPackets::Chat::ChatMessageEmote& chatMessageEmote);

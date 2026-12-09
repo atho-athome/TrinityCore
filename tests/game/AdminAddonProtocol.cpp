@@ -127,7 +127,7 @@ namespace
 Reassembler::Result Receive(std::vector<std::string> const& frames)
 {
     Reassembler reassembler;
-    Reassembler::Clock::time_point const now{};
+    Clock::time_point const now{};
     Reassembler::Result result = Reassembler::Pending{};
     for (std::size_t i = 0; i < frames.size(); ++i)
     {
@@ -181,7 +181,7 @@ TEST_CASE("Every error vector is reported with its error code", "[admin][addon]"
 TEST_CASE("An incomplete message is discarded after 10 seconds", "[admin][addon]")
 {
     Reassembler reassembler;
-    Reassembler::Clock::time_point const start{};
+    Clock::time_point const start{};
 
     CHECK(std::holds_alternative<Reassembler::Pending>(reassembler.Add("v1|50|1/2|ECHO|a=1", start)));
     CHECK(std::holds_alternative<Reassembler::Pending>(reassembler.Add("v1|50|2/2|ECHO|", start + std::chrono::seconds(10))));
@@ -197,7 +197,7 @@ TEST_CASE("An incomplete message is discarded after 10 seconds", "[admin][addon]
 TEST_CASE("A fifth incomplete message discards the oldest one", "[admin][addon]")
 {
     Reassembler reassembler;
-    Reassembler::Clock::time_point const start{};
+    Clock::time_point const start{};
 
     for (uint32 id = 60; id < 65; ++id)
         CHECK(std::holds_alternative<Reassembler::Pending>(reassembler.Add(Trinity::StringFormat("v1|{}|1/2|ECHO|a=1", id), start + std::chrono::milliseconds(id))));
