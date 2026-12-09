@@ -1290,6 +1290,13 @@ bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefil
     tokenMicros -= MicrosPerToken;
     return true;
 }
+
+constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY" };
+
+bool IsUnstoredSearch(std::string_view op)
+{
+    return std::ranges::find(UnstoredSearchOps, op) != std::ranges::end(UnstoredSearchOps);
+}
 }
 
 bool Channel::TakeToken(Clock::time_point now)
@@ -1395,7 +1402,7 @@ bool Channel::Reply(Message const& request, Message answer, Clock::time_point no
     }
 
     bool caps = answer.Op == "CAPS";
-    if (request.Op != "ITEMSEARCH" && request.Op != "NPCSEARCH" && request.Op != "NEARBY")
+    if (!IsUnstoredSearch(request.Op))
     {
         if (_answers.size() >= RememberedAnswers)
             _answers.pop_front();
