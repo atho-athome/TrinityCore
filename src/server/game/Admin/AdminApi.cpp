@@ -74,7 +74,9 @@ constexpr OperationField OperationFields[] =
     { "getTemplate", "get_template", Operation::GetTemplate },
     { "getSpellInfo", "get_spell_info", Operation::GetSpellInfo },
     { "getLiveObject", "get_live_object", Operation::GetLiveObject },
-    { "getQuestHolders", "get_quest_holders", Operation::GetQuestHolders }
+    { "getQuestHolders", "get_quest_holders", Operation::GetQuestHolders },
+    { "getAuras", "get_auras", Operation::GetAuras },
+    { "getCooldowns", "get_cooldowns", Operation::GetCooldowns }
 };
 
 struct ReloadableTable
@@ -832,6 +834,99 @@ void WriteBody(JsonWriter& writer, GetQuestHoldersResponse const& holders)
     writer.StartArray();
     for (QuestHolder const& holder : holders.Holders)
         WriteQuestHolder(writer, holder);
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteLiveUnit(JsonWriter& writer, LiveUnit const& unit)
+{
+    writer.StartObject();
+    writer.Key("guid"); WriteString(writer, unit.Guid);
+    writer.Key("name"); WriteString(writer, unit.Name);
+    writer.Key("entry"); writer.Uint(unit.Entry);
+    writer.Key("characterGuid"); WriteUInt64(writer, unit.CharacterGuid);
+    writer.Key("mapId"); writer.Uint(unit.MapId);
+    writer.Key("instanceId"); writer.Uint(unit.InstanceId);
+    writer.Key("inWorld"); writer.Bool(unit.InWorld);
+    writer.EndObject();
+}
+
+void WriteActiveAura(JsonWriter& writer, ActiveAura const& aura)
+{
+    writer.StartObject();
+    writer.Key("spellId"); writer.Uint(aura.SpellId);
+    writer.Key("spellName"); WriteString(writer, aura.SpellName);
+    writer.Key("casterGuid"); WriteString(writer, aura.CasterGuid);
+    writer.Key("casterName"); WriteString(writer, aura.CasterName);
+    writer.Key("durationMs"); writer.Int(aura.DurationMs);
+    writer.Key("maxDurationMs"); writer.Int(aura.MaxDurationMs);
+    writer.Key("stacks"); writer.Uint(aura.Stacks);
+    writer.Key("charges"); writer.Uint(aura.Charges);
+    writer.Key("passive"); writer.Bool(aura.Passive);
+    writer.Key("positive"); writer.Bool(aura.Positive);
+    writer.Key("slot"); writer.Uint(aura.Slot);
+    writer.Key("effects");
+    writer.StartArray();
+    for (ActiveAuraEffect const& effect : aura.Effects)
+    {
+        writer.StartObject();
+        writer.Key("effectIndex"); writer.Uint(effect.EffectIndex);
+        writer.Key("auraType"); writer.Uint(effect.AuraType);
+        writer.Key("amount"); writer.Int(effect.Amount);
+        writer.Key("baseAmount"); writer.Int(effect.BaseAmount);
+        writer.Key("miscValue"); writer.Int(effect.MiscValue);
+        writer.Key("periodicTimerMs"); writer.Uint(effect.PeriodicTimerMs);
+        writer.Key("tickNumber"); writer.Uint(effect.TickNumber);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetAurasResponse const& auras)
+{
+    writer.Key("getAuras");
+    writer.StartObject();
+    writer.Key("unit"); WriteLiveUnit(writer, auras.Unit);
+    writer.Key("auras");
+    writer.StartArray();
+    for (ActiveAura const& aura : auras.Auras)
+        WriteActiveAura(writer, aura);
+    writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, GetCooldownsResponse const& cooldowns)
+{
+    writer.Key("getCooldowns");
+    writer.StartObject();
+    writer.Key("unit"); WriteLiveUnit(writer, cooldowns.Unit);
+    writer.Key("cooldowns");
+    writer.StartArray();
+    for (SpellCooldown const& cooldown : cooldowns.Cooldowns)
+    {
+        writer.StartObject();
+        writer.Key("spellId"); writer.Uint(cooldown.SpellId);
+        writer.Key("spellName"); WriteString(writer, cooldown.SpellName);
+        writer.Key("itemId"); writer.Uint(cooldown.ItemId);
+        writer.Key("categoryId"); writer.Uint(cooldown.CategoryId);
+        writer.Key("remainingMs"); WriteInt64(writer, cooldown.RemainingMs);
+        writer.Key("categoryRemainingMs"); WriteInt64(writer, cooldown.CategoryRemainingMs);
+        writer.Key("onHold"); writer.Bool(cooldown.OnHold);
+        writer.EndObject();
+    }
+    writer.EndArray();
+    writer.Key("charges");
+    writer.StartArray();
+    for (SpellChargeCooldown const& charge : cooldowns.Charges)
+    {
+        writer.StartObject();
+        writer.Key("categoryId"); writer.Uint(charge.CategoryId);
+        writer.Key("consumedCharges"); writer.Uint(charge.ConsumedCharges);
+        writer.Key("maxCharges"); writer.Uint(charge.MaxCharges);
+        writer.Key("nextChargeMs"); WriteInt64(writer, charge.NextChargeMs);
+        writer.EndObject();
+    }
     writer.EndArray();
     writer.EndObject();
 }
@@ -1629,10 +1724,8 @@ Optional<std::string> ReadSpawn(rapidjson::Value const& body, std::string_view o
     return {};
 }
 
-Optional<std::string> ReadSpawnRef(rapidjson::Value const& body, std::string_view operation, SpawnRef& ref)
+Optional<std::string> ReadSpawnRefValue(rapidjson::Value const* value, std::string const& field, SpawnRef& ref)
 {
-    std::string const field = std::string(operation) + ".spawn";
-    rapidjson::Value const* value = FindField(body, "spawn", "spawn");
     if (!value || !value->IsObject())
         return field + " must name a spawn";
 
@@ -1678,6 +1771,47 @@ Optional<std::string> ReadSpawnRef(rapidjson::Value const& body, std::string_vie
         return field + " must name a spawnId or a guid";
 
     ref = std::move(spawn);
+    return {};
+}
+
+Optional<std::string> ReadSpawnRef(rapidjson::Value const& body, std::string_view operation, SpawnRef& ref)
+{
+    return ReadSpawnRefValue(FindField(body, "spawn", "spawn"), std::string(operation) + ".spawn", ref);
+}
+
+Optional<std::string> ReadUnitRef(rapidjson::Value const& body, std::string_view operation, UnitRef& ref)
+{
+    std::string const field = std::string(operation) + ".unit";
+    rapidjson::Value const* value = FindField(body, "unit", "unit");
+    if (!value || !value->IsObject())
+        return field + " must name a characterGuid or a creature";
+
+    rapidjson::Value const* characterGuid = FindField(*value, "characterGuid", "character_guid");
+    rapidjson::Value const* creature = FindField(*value, "creature", "creature");
+    if (characterGuid && creature)
+        return field + " must name either a characterGuid or a creature";
+
+    UnitRef unit;
+    if (characterGuid)
+    {
+        Optional<uint64> guid = ReadUInt64(characterGuid);
+        if (!guid || !*guid)
+            return field + ".characterGuid must be a positive character guid";
+
+        unit.CharacterGuid = *guid;
+    }
+    else if (creature)
+    {
+        if (Optional<std::string> invalid = ReadSpawnRefValue(creature, field + ".creature", unit.Creature))
+            return invalid;
+
+        if (unit.Creature.Kind != SpawnKind::Creature)
+            return field + ".creature.kind must be SPAWN_KIND_CREATURE";
+    }
+    else
+        return field + " must name a characterGuid or a creature";
+
+    ref = std::move(unit);
     return {};
 }
 
@@ -1888,6 +2022,10 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadGetLiveObject(body, request.GetLiveObject);
         case Operation::GetQuestHolders:
             return ReadGetQuestHolders(body, request.GetQuestHolders);
+        case Operation::GetAuras:
+            return ReadUnitRef(body, "getAuras", request.GetAuras.Unit);
+        case Operation::GetCooldowns:
+            return ReadUnitRef(body, "getCooldowns", request.GetCooldowns.Unit);
         default:
             return {};
     }
@@ -2212,6 +2350,8 @@ uint32 RequiredPermission(Operation op)
         case Operation::GetSpellInfo:
         case Operation::GetLiveObject:
         case Operation::GetQuestHolders:
+        case Operation::GetAuras:
+        case Operation::GetCooldowns:
             return rbac::RBAC_PERM_ADMIN_CONTENT_VIEW;
     }
 
@@ -2284,6 +2424,11 @@ Optional<Rejection> CheckPermission(AdminRequest const& request, std::set<uint32
 
     if (persistent && !grantedPermissions.contains(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
         return PermissionDenied(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT);
+
+    bool character = (request.Op == Operation::GetAuras && request.GetAuras.Unit.IsCharacter())
+        || (request.Op == Operation::GetCooldowns && request.GetCooldowns.Unit.IsCharacter());
+    if (character && !grantedPermissions.contains(rbac::RBAC_PERM_ADMIN_CHAR_VIEW))
+        return PermissionDenied(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
 
     return {};
 }

@@ -1026,4 +1026,47 @@ AdminResponse HandleGetLiveObject(AdminRequest const& request)
     DescribeLiveObject(*object, response);
     return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
 }
+
+std::variant<LiveCreature, AdminResponse> FindLiveCreature(AdminRequest const& request, std::string_view field, SpawnRef const& ref)
+{
+    if (ref.IsPersistent())
+    {
+        CreatureData const* data = sObjectMgr->GetCreatureData(ref.SpawnId);
+        if (!data)
+            return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::SpawnNotFound,
+                Trinity::StringFormat("{}.spawnId {} is not a creature spawn", field, ref.SpawnId));
+
+        Map* map = sMapMgr->FindMap(data->mapId, ref.InstanceId);
+        if (!map && ref.InstanceId)
+            return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::InstanceNotFound,
+                Trinity::StringFormat("{}: map {} has no running instance {}", field, data->mapId, ref.InstanceId));
+
+        Creature* live = map ? map->GetCreatureBySpawnId(ref.SpawnId) : nullptr;
+        if (!map)
+            sMapMgr->DoForAllMapsWithMapId(data->mapId, [&](Map* instance)
+            {
+                if (live)
+                    return;
+                if (Creature* copy = instance->GetCreatureBySpawnId(ref.SpawnId))
+                {
+                    map = instance;
+                    live = copy;
+                }
+            });
+
+        return LiveCreature{ .Live = live, .Entry = data->id, .MapId = data->mapId, .InstanceId = map ? map->GetInstanceId() : ref.InstanceId };
+    }
+
+    Map* map = sMapMgr->FindMap(ref.MapId, ref.InstanceId);
+    if (!map && ref.InstanceId)
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::InstanceNotFound,
+            Trinity::StringFormat("{}: map {} has no running instance {}", field, ref.MapId, ref.InstanceId));
+
+    Creature* creature = map ? map->GetCreature(ref.Guid) : nullptr;
+    if (!creature || !creature->IsInWorld())
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::SpawnNotFound,
+            Trinity::StringFormat("{}.guid {} is not on map {} instance {}", field, ref.Guid.ToString(), ref.MapId, ref.InstanceId));
+
+    return LiveCreature{ .Live = creature, .Entry = creature->GetEntry(), .MapId = creature->GetMapId(), .InstanceId = creature->GetInstanceId() };
+}
 }

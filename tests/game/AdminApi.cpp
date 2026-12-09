@@ -21,10 +21,12 @@
 #include "AdminCommandHandler.h"
 #include "AdminQuests.h"
 #include "AdminTemplates.h"
+#include "AdminUnits.h"
 #include "CreatureData.h"
 #include "Errors.h"
 #include "GameObjectData.h"
 #include "RBAC.h"
+#include "SpellAuraDefines.h"
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -1288,11 +1290,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.16, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.17, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":16},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":17},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -3053,4 +3055,230 @@ TEST_CASE("A character holds a quest while it is in their log: incomplete, compl
     CHECK(QuestHolderStatusOf(QUEST_STATUS_FAILED).value_or(QuestHolderStatus::Unspecified) == QuestHolderStatus::Failed);
     CHECK_FALSE(QuestHolderStatusOf(QUEST_STATUS_NONE).has_value());
     CHECK_FALSE(QuestHolderStatusOf(QUEST_STATUS_REWARDED).has_value());
+}
+
+TEST_CASE("A GetAuras or GetCooldowns request names the unit by character guid or by creature spawn", "[admin]")
+{
+    AdminRequest character = RequestOf("getAuras", R"({"unit":{"characterGuid":"42"}})");
+    CHECK(character.Op == Operation::GetAuras);
+    CHECK(character.GetAuras.Unit.CharacterGuid == 42);
+    CHECK(character.GetAuras.Unit.IsCharacter());
+
+    AdminRequest creature = RequestOf("get_cooldowns", R"({"unit":{"creature":{"kind":"SPAWN_KIND_CREATURE","spawn_id":"79911"}}})");
+    CHECK(creature.Op == Operation::GetCooldowns);
+    CHECK_FALSE(creature.GetCooldowns.Unit.IsCharacter());
+    CHECK(creature.GetCooldowns.Unit.Creature.Kind == SpawnKind::Creature);
+    CHECK(creature.GetCooldowns.Unit.Creature.SpawnId == 79911);
+
+    AdminRequest temporary = RequestOf("getAuras", R"({"unit":{"creature":{"kind":1,"guid":"Creature-0-1-0-0-68-000000002A"}}})");
+    CHECK(temporary.GetAuras.Unit.Creature.Guid.ToString() == "Creature-0-1-0-0-68-000000002A");
+    CHECK_FALSE(temporary.GetAuras.Unit.Creature.IsPersistent());
+
+    CHECK(OperationName(Operation::GetAuras) == "getAuras");
+    CHECK(OperationName(Operation::GetCooldowns) == "getCooldowns");
+}
+
+TEST_CASE("A GetAuras or GetCooldowns request without a character guid or a creature spawn is invalid", "[admin]")
+{
+    for (std::string operation : { "getAuras", "getCooldowns" })
+    {
+        for (auto [body, message] : {
+            std::pair{ R"({})", ".unit must name a characterGuid or a creature" },
+            std::pair{ R"({"unit":{}})", ".unit must name a characterGuid or a creature" },
+            std::pair{ R"({"unit":{"characterGuid":0}})", ".unit.characterGuid must be a positive character guid" },
+            std::pair{ R"({"unit":{"characterGuid":"x"}})", ".unit.characterGuid must be a positive character guid" },
+            std::pair{ R"({"unit":{"characterGuid":"42","creature":{"kind":1,"spawnId":5}}})", ".unit must name either a characterGuid or a creature" },
+            std::pair{ R"({"unit":{"creature":{"kind":1}}})", ".unit.creature must name a spawnId or a guid" },
+            std::pair{ R"({"unit":{"creature":{"kind":"SPAWN_KIND_GAME_OBJECT","spawnId":5}}})", ".unit.creature.kind must be SPAWN_KIND_CREATURE" } })
+        {
+            Rejection rejection = RejectionOf(OperationJson(operation, body));
+            CHECK(rejection.Code == RejectionCode::InvalidRequest);
+            CHECK(rejection.Message == operation + message);
+        }
+    }
+}
+
+TEST_CASE("Reading a creature's auras or cooldowns needs the content view permission, a character's also the character view permission", "[admin]")
+{
+    std::set<uint32> both = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_VIEW };
+    std::set<uint32> contentOnly = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+    std::set<uint32> charOnly = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CHAR_VIEW };
+    std::set<uint32> neither = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_RUN };
+
+    for (std::string operation : { "getAuras", "getCooldowns" })
+    {
+        AdminRequest character = RequestOf(operation, R"({"unit":{"characterGuid":"42"}})");
+        AdminRequest creature = RequestOf(operation, R"({"unit":{"creature":{"kind":1,"spawnId":5}}})");
+
+        CHECK(RequiredPermission(character.Op) == 1117);
+        CHECK_FALSE(CheckPermission(character, both).has_value());
+        CHECK_FALSE(CheckPermission(creature, both).has_value());
+        CHECK_FALSE(CheckPermission(creature, contentOnly).has_value());
+
+        for (auto [request, granted, missing] : { std::tuple{ character, contentOnly, 1106u }, std::tuple{ character, charOnly, 1117u },
+            std::tuple{ character, neither, 1117u }, std::tuple{ creature, charOnly, 1117u }, std::tuple{ creature, neither, 1117u } })
+        {
+            Optional<Rejection> denied = CheckPermission(request, granted);
+            REQUIRE(denied.has_value());
+            CHECK(denied->Code == RejectionCode::PermissionDenied);
+            CHECK(denied->RequiredPermission == missing);
+        }
+    }
+}
+
+TEST_CASE("The GetAuras and GetCooldowns requests use the field names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetAurasRequest")) == std::vector<std::string>{ "unit" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetCooldownsRequest")) == std::vector<std::string>{ "unit" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "UnitRef")) == std::vector<std::string>{ "characterGuid", "creature" });
+}
+
+TEST_CASE("A GetAuras response names the unit and each aura with its time, stacks, caster and effects", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetAurasResponse{
+        .Unit = { .Guid = "Player-1-0000002A", .Name = "Aelric", .CharacterGuid = 42, .MapId = 0, .InstanceId = 0, .InWorld = true },
+        .Auras = {
+            { .SpellId = 139, .SpellName = "Renew", .CasterGuid = "Player-1-0000002B", .CasterName = "Brynja", .DurationMs = 11500,
+                .MaxDurationMs = 15000, .Stacks = 1, .Charges = 0, .Passive = false, .Positive = true, .Slot = 3,
+                .Effects = { { .EffectIndex = 0, .AuraType = 8, .Amount = 45, .BaseAmount = 40, .MiscValue = 0, .PeriodicTimerMs = 3000,
+                    .TickNumber = 1 } } },
+            { .SpellId = 20599, .SpellName = "Diplomacy", .DurationMs = -1, .MaxDurationMs = -1, .Passive = true, .Positive = true,
+                .Slot = 255 } } } });
+
+    CHECK(json == R"({"requestId":"r","getAuras":{"unit":{"guid":"Player-1-0000002A","name":"Aelric","entry":0,"characterGuid":"42",)"
+        R"("mapId":0,"instanceId":0,"inWorld":true},"auras":[{"spellId":139,"spellName":"Renew","casterGuid":"Player-1-0000002B",)"
+        R"("casterName":"Brynja","durationMs":11500,"maxDurationMs":15000,"stacks":1,"charges":0,"passive":false,"positive":true,"slot":3,)"
+        R"("effects":[{"effectIndex":0,"auraType":8,"amount":45,"baseAmount":40,"miscValue":0,"periodicTimerMs":3000,"tickNumber":1}]},)"
+        R"({"spellId":20599,"spellName":"Diplomacy","casterGuid":"","casterName":"","durationMs":-1,"maxDurationMs":-1,"stacks":0,)"
+        R"("charges":0,"passive":true,"positive":true,"slot":255,"effects":[]}]}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = GetAurasResponse{} }) == 200);
+}
+
+TEST_CASE("A GetCooldowns response names the unit, each spell cooldown and each charge category", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetCooldownsResponse{
+        .Unit = { .Guid = "Creature-0-1-0-0-68-000000002A", .Name = "Stormwind City Guard", .Entry = 68, .MapId = 0, .InWorld = true },
+        .Cooldowns = {
+            { .SpellId = 642, .SpellName = "Divine Shield", .ItemId = 0, .CategoryId = 0, .RemainingMs = 290000 },
+            { .SpellId = 6262, .SpellName = "Healthstone", .ItemId = 5512, .CategoryId = 4, .RemainingMs = 0, .CategoryRemainingMs = 60000,
+                .OnHold = true } },
+        .Charges = { { .CategoryId = 1176, .ConsumedCharges = 1, .MaxCharges = 2, .NextChargeMs = 8000 } } } });
+
+    CHECK(json == R"({"requestId":"r","getCooldowns":{"unit":{"guid":"Creature-0-1-0-0-68-000000002A","name":"Stormwind City Guard",)"
+        R"("entry":68,"characterGuid":"0","mapId":0,"instanceId":0,"inWorld":true},"cooldowns":[{"spellId":642,"spellName":"Divine Shield",)"
+        R"("itemId":0,"categoryId":0,"remainingMs":"290000","categoryRemainingMs":"0","onHold":false},{"spellId":6262,)"
+        R"("spellName":"Healthstone","itemId":5512,"categoryId":4,"remainingMs":"0","categoryRemainingMs":"60000","onHold":true}],)"
+        R"("charges":[{"categoryId":1176,"consumedCharges":1,"maxCharges":2,"nextChargeMs":"8000"}]}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = GetCooldownsResponse{} }) == 200);
+}
+
+TEST_CASE("The GetAuras and GetCooldowns responses use the field names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    rapidjson::Document document;
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetAurasResponse{ .Auras = { ActiveAura{ .Effects = { ActiveAuraEffect{} } } } } }).c_str());
+    CHECK(JsonKeys(document["getAuras"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetAurasResponse")));
+    CHECK(JsonKeys(document["getAuras"]["unit"]) == ProtoJsonNames(ProtoBlock(proto, "message", "LiveUnit")));
+    CHECK(JsonKeys(document["getAuras"]["auras"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "ActiveAura")));
+    CHECK(JsonKeys(document["getAuras"]["auras"][0]["effects"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "AuraEffect")));
+
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetCooldownsResponse{ .Cooldowns = { SpellCooldown{} },
+        .Charges = { SpellChargeCooldown{} } } }).c_str());
+    CHECK(JsonKeys(document["getCooldowns"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetCooldownsResponse")));
+    CHECK(JsonKeys(document["getCooldowns"]["unit"]) == ProtoJsonNames(ProtoBlock(proto, "message", "LiveUnit")));
+    CHECK(JsonKeys(document["getCooldowns"]["cooldowns"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellCooldown")));
+    CHECK(JsonKeys(document["getCooldowns"]["charges"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellChargeCooldown")));
+}
+
+namespace
+{
+SpellHistory::TimePoint AtMs(int64 ms)
+{
+    return SpellHistory::TimePoint(SpellHistory::Duration(1796000000000 + ms));
+}
+}
+
+TEST_CASE("A running spell cooldown reports what is left of it and of its category, an expired one is left out", "[admin]")
+{
+    SpellHistory::CooldownEntry entry{ .SpellId = 6262, .CooldownEnd = AtMs(120000), .ItemId = 5512, .CategoryId = 4, .CategoryEnd = AtMs(60000) };
+
+    Optional<SpellCooldown> running = DescribeCooldown(entry, AtMs(0));
+    REQUIRE(running.has_value());
+    CHECK(running->SpellId == 6262);
+    CHECK(running->ItemId == 5512);
+    CHECK(running->CategoryId == 4);
+    CHECK(running->RemainingMs == 120000);
+    CHECK(running->CategoryRemainingMs == 60000);
+    CHECK_FALSE(running->OnHold);
+
+    Optional<SpellCooldown> categoryOver = DescribeCooldown(entry, AtMs(90000));
+    REQUIRE(categoryOver.has_value());
+    CHECK(categoryOver->RemainingMs == 30000);
+    CHECK(categoryOver->CategoryRemainingMs == 0);
+
+    CHECK_FALSE(DescribeCooldown(entry, AtMs(120000)).has_value());
+}
+
+TEST_CASE("A spell cooldown with only its category running reports 0 for the spell itself", "[admin]")
+{
+    SpellHistory::CooldownEntry entry{ .SpellId = 6262, .CooldownEnd = AtMs(-1000), .CategoryId = 4, .CategoryEnd = AtMs(60000) };
+
+    Optional<SpellCooldown> cooldown = DescribeCooldown(entry, AtMs(0));
+    REQUIRE(cooldown.has_value());
+    CHECK(cooldown->RemainingMs == 0);
+    CHECK(cooldown->CategoryRemainingMs == 60000);
+}
+
+TEST_CASE("A spell cooldown on hold waits for an event and is kept without a time", "[admin]")
+{
+    SpellHistory::CooldownEntry entry{ .SpellId = 5384, .CooldownEnd = AtMs(-5000), .OnHold = true };
+
+    Optional<SpellCooldown> held = DescribeCooldown(entry, AtMs(0));
+    REQUIRE(held.has_value());
+    CHECK(held->OnHold);
+    CHECK(held->RemainingMs == 0);
+    CHECK(held->CategoryRemainingMs == 0);
+}
+
+TEST_CASE("A charge category reports its consumed charges, its maximum and when the next charge comes back", "[admin]")
+{
+    SpellHistory::ChargeEntryCollection consumed = { { AtMs(-4000), AtMs(8000) }, { AtMs(8000), AtMs(20000) } };
+
+    Optional<SpellChargeCooldown> charges = DescribeCharges(1176, consumed, 3, AtMs(0));
+    REQUIRE(charges.has_value());
+    CHECK(charges->CategoryId == 1176);
+    CHECK(charges->ConsumedCharges == 2);
+    CHECK(charges->MaxCharges == 3);
+    CHECK(charges->NextChargeMs == 8000);
+
+    CHECK_FALSE(DescribeCharges(1176, {}, 3, AtMs(0)).has_value());
+    CHECK_FALSE(DescribeCharges(1176, consumed, 3, AtMs(8000)).has_value());
+}
+
+TEST_CASE("Auras are listed by spell id, then by caster guid", "[admin]")
+{
+    std::vector<ActiveAura> auras = { { .SpellId = 139, .CasterGuid = "Player-1-0000002B" }, { .SpellId = 17, .CasterGuid = "Player-1-0000002A" },
+        { .SpellId = 139, .CasterGuid = "Player-1-0000002A" }, { .SpellId = 17, .CasterGuid = "" } };
+
+    SortAuras(auras);
+
+    std::vector<std::pair<uint32, std::string>> order;
+    for (ActiveAura const& aura : auras)
+        order.emplace_back(aura.SpellId, aura.CasterGuid);
+    CHECK(order == std::vector<std::pair<uint32, std::string>>{ { 17, "" }, { 17, "Player-1-0000002A" }, { 139, "Player-1-0000002A" },
+        { 139, "Player-1-0000002B" } });
+}
+
+TEST_CASE("An aura without a slot reports slot 255, effect amounts are rounded into 32 bits", "[admin]")
+{
+    CHECK(ReportedAuraSlot(0) == 0);
+    CHECK(ReportedAuraSlot(42) == 42);
+    CHECK(ReportedAuraSlot(MAX_AURAS) == 255);
+
+    CHECK(ReportedAuraAmount(45.4) == 45);
+    CHECK(ReportedAuraAmount(-12.6) == -13);
+    CHECK(ReportedAuraAmount(1e12) == std::numeric_limits<int32>::max());
+    CHECK(ReportedAuraAmount(-1e12) == std::numeric_limits<int32>::min());
 }

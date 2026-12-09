@@ -22,6 +22,7 @@
 #include "AdminSpawns.h"
 #include "AdminSpells.h"
 #include "AdminTemplates.h"
+#include "AdminUnits.h"
 #include "AdminTls.h"
 #include "CharacterCache.h"
 #include "Chat.h"
@@ -693,6 +694,10 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return HandleGetLiveObject(request);
         case Operation::GetQuestHolders:
             return HandleGetQuestHolders(request);
+        case Operation::GetAuras:
+            return HandleGetAuras(request);
+        case Operation::GetCooldowns:
+            return HandleGetCooldowns(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:
