@@ -112,6 +112,10 @@ void LoginDatabaseConnection::DoPrepareStatements()
     PrepareStatement(LOGIN_DEL_RBAC_ACCOUNT_PERMISSION_ON_REALM, "DELETE FROM rbac_account_permissions WHERE accountId = ? AND permissionId = ? AND realmId = ?", CONNECTION_ASYNC);
     PrepareStatement(LOGIN_SEL_ACCOUNT_SANCTION_INFO, "SELECT a.username AS target_username, a.last_ip, EXISTS (SELECT 1 FROM account_banned ab WHERE ab.id = a.id AND ab.active = 1 AND (ab.unbandate = ab.bandate OR ab.unbandate > UNIX_TIMESTAMP())) AS banned, o.username AS operator_username FROM account a LEFT JOIN account o ON o.id = ? WHERE a.id = ?", CONNECTION_ASYNC);
 
+    PrepareStatement(LOGIN_SEL_ADMIN_ADDON_ACCOUNT, "SELECT a.username, COALESCE(NULLIF(a.email, ''), ba.email, ''), a.last_ip, COALESCE(UNIX_TIMESTAMP(a.last_login), 0), a.mutetime, a.mutereason, a.muteby, COALESCE(ba.battle_tag, ''), (SELECT COUNT(*) FROM account_banned ab WHERE ab.id = a.id), (SELECT COUNT(*) FROM account_muted am WHERE am.guid = a.id), (SELECT ib.banreason FROM ip_banned ib WHERE ib.ip = a.last_ip AND (ib.unbandate = ib.bandate OR ib.unbandate > UNIX_TIMESTAMP()) ORDER BY ib.bandate DESC LIMIT 1) FROM account a LEFT JOIN battlenet_accounts ba ON ba.id = a.battlenet_account WHERE a.id = ?", CONNECTION_ASYNC);
+    PrepareStatement(LOGIN_SEL_ADMIN_ADDON_ACCOUNT_BANS, "SELECT bandate, unbandate, active = 1 AND (unbandate = bandate OR unbandate > UNIX_TIMESTAMP()), bannedby, banreason FROM account_banned WHERE id = ? ORDER BY bandate DESC LIMIT 5", CONNECTION_ASYNC);
+    PrepareStatement(LOGIN_SEL_ADMIN_ADDON_ACCOUNT_MUTES, "SELECT mutedate, mutetime, mutedby, mutereason FROM account_muted WHERE guid = ? ORDER BY mutedate DESC LIMIT 3", CONNECTION_ASYNC);
+
     PrepareStatement(LOGIN_INS_ACCOUNT_MUTE, "INSERT INTO account_muted VALUES (?, UNIX_TIMESTAMP(), ?, ?, ?)", CONNECTION_ASYNC);
     PrepareStatement(LOGIN_SEL_ACCOUNT_MUTE_INFO, "SELECT mutedate, mutetime, mutereason, mutedby FROM account_muted WHERE guid = ? ORDER BY mutedate ASC", CONNECTION_SYNCH);
     PrepareStatement(LOGIN_DEL_ACCOUNT_MUTED, "DELETE FROM account_muted WHERE guid = ?", CONNECTION_ASYNC);

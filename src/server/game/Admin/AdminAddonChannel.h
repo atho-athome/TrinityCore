@@ -19,18 +19,20 @@
 #define TRINITYCORE_ADMIN_ADDON_CHANNEL_H
 
 #include "AdminAddonProtocol.h"
+#include "AdminApi.h"
+#include "AsyncCallbackProcessor.h"
 #include "ObjectGuid.h"
+#include "QueryCallback.h"
 #include "SharedDefines.h"
 #include <deque>
+#include <functional>
+#include <future>
+#include <limits>
+#include <memory>
 #include <set>
 
 class Player;
 class WorldSession;
-
-namespace Trinity::Admin
-{
-enum class AddonPushKind : uint32;
-}
 
 namespace Trinity::Admin::Addon
 {
@@ -39,6 +41,11 @@ constexpr uint64 RateLimitPerSecond = 20;
 constexpr uint64 MicrosPerToken = 1000000;
 constexpr std::size_t RememberedAnswers = 16;
 constexpr std::chrono::seconds RepeatWindow{ 30 };
+constexpr std::size_t MaxReasonBytes = 255;
+constexpr std::size_t MaxListedReasonBytes = 80;
+constexpr std::size_t ListedBans = 5;
+constexpr std::size_t ListedMutes = 3;
+constexpr uint32 MaxBanMinutes = std::numeric_limits<uint32>::max() / 60;
 
 enum class Route : uint8
 {
@@ -88,6 +95,93 @@ struct ToolbarResult
     std::string Name;
 };
 
+enum class TargetOp : uint8
+{
+    CharInfo,
+    Kick,
+    Mute,
+    Ban,
+    Goto,
+    Summon
+};
+
+struct TargetRequest
+{
+    TargetOp Op = TargetOp::CharInfo;
+    std::string Name;
+    std::string Reason;
+    uint32 Minutes = 0;
+    BanTarget Ban = BanTarget::Unspecified;
+};
+
+struct CharacterRef
+{
+    uint64 Guid = 0;
+    std::string Name;
+    uint32 AccountId = 0;
+};
+
+struct Actor
+{
+    uint32 GameAccountId = 0;
+    uint32 BattlenetAccountId = 0;
+    uint64 CharacterGuid = 0;
+};
+
+struct BanEntry
+{
+    bool Account = false;
+    int64 Start = 0;
+    int64 End = 0;
+    bool Active = false;
+    std::string By;
+    std::string Reason;
+};
+
+struct MuteEntry
+{
+    int64 Start = 0;
+    uint32 Minutes = 0;
+    std::string By;
+    std::string Reason;
+};
+
+struct CharacterInfo
+{
+    std::string Name;
+    uint64 Guid = 0;
+    uint32 Level = 0;
+    uint32 Race = 0;
+    uint32 Class = 0;
+    bool Online = false;
+    uint32 AccountId = 0;
+    std::string AccountName;
+    std::string BattleTag;
+    uint32 Played = 0;
+    uint32 LevelPlayed = 0;
+    uint64 Money = 0;
+    std::string Guild;
+    uint32 Zone = 0;
+    int64 MuteTime = 0;
+    std::string MuteReason;
+    std::string MuteBy;
+    uint32 BanCount = 0;
+    std::vector<BanEntry> Bans;
+    uint32 MuteCount = 0;
+    std::vector<MuteEntry> Mutes;
+    std::string Email;
+    std::string LastIp;
+    int64 LastLogin = 0;
+    bool IpBanned = false;
+    std::string IpBanReason;
+};
+
+struct DetachedAction
+{
+    std::future<AdminResponse> Response;
+    std::function<AddonActionEvent(AdminResponse const&)> Audit;
+};
+
 struct RestartNotice
 {
     uint32 InSeconds = 0;
@@ -101,6 +195,18 @@ TC_GAME_API Optional<ToolbarOp> ToolbarOpFromName(std::string_view op);
 TC_GAME_API std::string_view ToolbarOpName(ToolbarOp op);
 
 TC_GAME_API Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields);
+
+TC_GAME_API Optional<TargetOp> TargetOpFromName(std::string_view op);
+
+TC_GAME_API std::string_view TargetOpName(TargetOp op);
+
+TC_GAME_API Optional<TargetRequest> ParseTargetRequest(TargetOp op, Fields const& fields);
+
+TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now);
+
+TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);
+
+TC_GAME_API ErrorCode RejectionError(Rejection const& rejection);
 
 TC_GAME_API std::string_view PushKindName(AddonPushKind kind);
 
@@ -128,11 +234,24 @@ public:
         virtual void Send(std::string const& frame) = 0;
         virtual ToolbarResult RunToolbar(ToolbarRequest const& request) = 0;
         virtual Optional<RestartNotice> PendingRestart() = 0;
+        virtual Actor Operator() = 0;
+        virtual Optional<CharacterRef> FindCharacter(std::string const& name) = 0;
+        virtual bool AuditAvailable() = 0;
+        virtual std::future<AdminResponse> Submit(AdminRequest const& request) = 0;
+        virtual void LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done) = 0;
+        virtual void Publish(EventKind const& event) = 0;
+        virtual int64 Now() = 0;
+        virtual void Detach(DetachedAction action) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
+    ~Channel();
+
+    Channel(Channel const&) = delete;
+    Channel& operator=(Channel const&) = delete;
 
     void Receive(std::string_view frame, Clock::time_point now);
+    void Update(Clock::time_point now);
 
     bool CanPush();
     bool Push(Message const& message);
@@ -142,7 +261,14 @@ private:
     bool Answer(Message const& request, Clock::time_point now);
     void SendError(ErrorCode code, uint16 id);
     void Send(std::vector<std::string> const& frames);
-    Message Run(Message const& request);
+    Optional<Message> Run(Message const& request);
+    bool Reply(Message const& request, Message answer, Clock::time_point now);
+    Optional<Message> RunTarget(Message const& request, TargetOp op);
+    Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
+        AdminResponse const& response);
+    void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
+        std::string_view reason, std::string_view result);
+    void AuditRefusal(Message const& request, TargetOp op, ErrorCode code);
 
     struct RememberedAnswer
     {
@@ -152,9 +278,27 @@ private:
         bool Caps = false;
     };
 
+    struct LoadedInfo
+    {
+        bool Done = false;
+        Optional<CharacterInfo> Info;
+    };
+
+    struct InFlight
+    {
+        Message Request;
+        TargetRequest Target;
+        CharacterRef Character;
+        Actor Operator;
+        std::future<AdminResponse> Response;
+        std::shared_ptr<LoadedInfo> Loaded;
+    };
+
     Session& _session;
     Reassembler _reassembler;
     std::deque<RememberedAnswer> _answers;
+    std::vector<InFlight> _inFlight;
+    uint32 _submitted = 0;
     uint64 _tokenMicros = RateLimitBurst * MicrosPerToken;
     Optional<Clock::time_point> _lastRefill;
     bool _rateLimitAnswered = false;
@@ -167,6 +311,7 @@ public:
     explicit WorldSessionChannel(WorldSession& session) : _worldSession(session), _channel(*this) { }
 
     void Receive(std::string_view frame) { _channel.Receive(frame, Clock::now()); }
+    void Update();
     bool Push(Message const& message) { return _channel.Push(message); }
 
     bool HasPermission(uint32 permission) override;
@@ -174,11 +319,20 @@ public:
     void Send(std::string const& frame) override;
     ToolbarResult RunToolbar(ToolbarRequest const& request) override;
     Optional<RestartNotice> PendingRestart() override;
+    Actor Operator() override;
+    Optional<CharacterRef> FindCharacter(std::string const& name) override;
+    bool AuditAvailable() override;
+    std::future<AdminResponse> Submit(AdminRequest const& request) override;
+    void LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done) override;
+    void Publish(EventKind const& event) override;
+    int64 Now() override;
+    void Detach(DetachedAction action) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);
 
     WorldSession& _worldSession;
+    QueryCallbackProcessor _queries;
     Channel _channel;
 };
 }

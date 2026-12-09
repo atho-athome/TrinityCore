@@ -18,6 +18,7 @@
 #ifndef TRINITYCORE_ADMIN_SERVICE_H
 #define TRINITYCORE_ADMIN_SERVICE_H
 
+#include "AdminAddonChannel.h"
 #include "AdminApi.h"
 #include "AdminEventBus.h"
 #include "AdminOperationQueue.h"
@@ -34,6 +35,7 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -101,6 +103,10 @@ public:
 
     EventBus& GetEvents() { return _events; }
 
+    std::future<AdminResponse> Submit(AdminRequest request, uint8 securityLevel, std::set<uint32> permissions);
+    void Publish(EventKind const& event);
+    void Detach(Addon::DetachedAction action);
+
     void PlayerLoggedIn(uint64 characterGuid, std::string_view characterName, uint32 accountId);
     void PlayerLoggedOut(uint64 characterGuid, std::string_view characterName, uint32 accountId);
     void ShutdownScheduled(uint32 secondsLeft, bool restart, std::string_view reason);
@@ -115,6 +121,7 @@ private:
         AdminRequest Request;
         uint8 SecurityLevel = 0;
         PreparedQueryResult Permissions;
+        Optional<std::set<uint32>> Granted;
         std::promise<AdminResponse> Response;
     };
 
@@ -127,6 +134,7 @@ private:
     RequestHandlerResult HandleEvents(std::shared_ptr<AdminHttpSocket> session, HttpRequestContext& context);
 
     void Enqueue(std::shared_ptr<PendingOperation> operation);
+    void AuditDetachedActions();
     void Execute(std::shared_ptr<PendingOperation> operation);
     AdminResponse Run(AdminRequest const& request);
     AdminResponse ListConsoleCommands(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions) const;
@@ -164,6 +172,7 @@ private:
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     AdminResponse AddonPush(AdminRequest const& request);
+    AdminResponse AddonNotes(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
     ListOnlinePlayersResponse ListOnlinePlayers() const;
     GetCharacterResponse GetCharacter(GetCharacterRequest const& request) const;
@@ -177,6 +186,8 @@ private:
     uint32 _realmId;
 
     OperationQueue<std::shared_ptr<PendingOperation>> _queue;
+    std::mutex _detachedLock;
+    std::vector<Addon::DetachedAction> _detached;
 
     EventBus _events;
     std::string _shutdownReason;

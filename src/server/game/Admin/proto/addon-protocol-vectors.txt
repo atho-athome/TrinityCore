@@ -106,6 +106,58 @@ field cancel=1
 frame v1|0|1/1|RESTART|in=0;restart=0;reason=;cancel=1
 end
 
+encode charinfo_answer_two_parts
+id 21
+op OK
+field name=Feuerfaust
+field guid=4711
+field level=80
+field race=1
+field class=1
+field online=1
+field acc=12
+field accname=12#1
+field btag=Feuer#2241
+field played=864000
+field lplayed=36000
+field gold=12345678
+field guild=Die Waechter
+field zone=4395
+field mute=0
+field bans=2
+field ban1=c,1764000000,1764086400,0,Ana,Beleidigung im Handelschat; zweite Verwarnung
+field ban2=a,1761000000,1761604800,0,Bodo,Goldverkauf ueber Whisper
+field mutes=1
+field mute1=1763000000,30,Ana,Spam im Allgemein-Chat
+field email=feuer@example.org
+field lastip=203.0.113.7
+field lastlogin=1764900000
+field ipban=0
+frame v1|21|1/2|OK|name=Feuerfaust;guid=4711;level=80;race=1;class=1;online=1;acc=12;accname=12#1;btag=Feuer#2241;played=864000;lplayed=36000;gold=12345678;guild=Die Waechter;zone=4395;mute=0;bans=2;ban1=c,1764000000,1764086400,0,Ana,Beleidigung im Handelschat
+frame v1|21|2/2|OK|%3B zweite Verwarnung;ban2=a,1761000000,1761604800,0,Bodo,Goldverkauf ueber Whisper;mutes=1;mute1=1763000000,30,Ana,Spam im Allgemein-Chat;email=feuer@example.org;lastip=203.0.113.7;lastlogin=1764900000;ipban=0
+end
+
+encode ban_request
+id 22
+op BAN
+field name=Feuerfaust
+field target=account
+field minutes=10080
+field reason=Goldverkauf; Ticket #12
+frame v1|22|1/1|BAN|name=Feuerfaust;target=account;minutes=10080;reason=Goldverkauf%3B Ticket #12
+end
+
+encode notes_push
+id 0
+op NOTES
+field guid=4711
+field total=4
+field n1=1764900000,Ana,Verwarnt wegen Spam; beobachten
+field n2=1764800000,Bodo,Fragt oft nach Gold
+field n3=1764700000,Ana,Erste Notiz
+frame v1|0|1/1|NOTES|guid=4711;total=4;n1=1764900000,Ana,Verwarnt wegen Spam%3B beobachten;n2=1764800000,Bodo,Fragt oft nach Gold;n3=1764700000,Ana,Erste Notiz
+end
+
 encode highest_id
 id 65535
 op HELLO

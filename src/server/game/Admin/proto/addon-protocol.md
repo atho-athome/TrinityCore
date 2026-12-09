@@ -84,6 +84,9 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
   its id is among the stored ones (a different op or payload, or later than 30 seconds).
+- An exact repeat (same id, op and payload) of a request whose answer is still pending (`CHARINFO` and the target
+  actions below wait for the database or the Admin service) is dropped without an answer; the original request is
+  answered once it finishes.
 - A request with id `0` is answered with `ERR code=bad_frame` (id `0`): that id is reserved for messages the server
   sends on its own. The addon starts its ids at a random value per load, so a `/reload` does not reuse recent ids.
 - Per session at most 4 incomplete messages at a time; a further new id discards the oldest.
@@ -103,8 +106,11 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `permission_denied` | the session lacks the permission named in the extra field `perm` (e.g. `perm=1108`) |
 | `invalid`      | a field is missing, unknown, given in addition or out of range, or a name is empty |
 | `not_found`    | no character has that name                                                      |
-| `not_online`   | the character exists but is not in the world (`APPEAR`, `SUMMON`)               |
+| `not_online`   | the character exists but is not in the world (`APPEAR`, `SUMMON`, `KICK`, `TPGOTO`, `TPSUMMON`) |
 | `failed`       | the operation could not run now (e.g. in flight, combat, instance or battleground rules, higher security, oneself as target) |
+| `already_banned` | `BAN`: the account, character or IP is already banned                         |
+| `ip_not_known` | `BAN target=ip`: the account has no last IP to ban                              |
+| `unavailable`  | the worldserver cannot run or audit the action now (no audit stream, Admin service stopped or failing) |
 
 ## Operations
 
@@ -122,7 +128,7 @@ up to 3 tries).
 
 | Field   | Value                                                                                                     |
 |---------|-----------------------------------------------------------------------------------------------------------|
-| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.18`   |
+| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.19`   |
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 
@@ -152,9 +158,84 @@ every request. Every operation that ran is logged (`server.admin`) with account,
 account has a higher security level on this realm than the sender's get `ERR code=failed`, for `UNSTUCK` also when that
 character is offline.
 
-### `OK` (worldserver -> addon, answer to a toolbar operation)
+### Target panel operations (addon -> worldserver)
 
-Carries the id of the request and the fields of the table above.
+Each needs `ADMIN_ADDON_USE` (1101) and the permission of the table; without it the answer is
+`ERR code=permission_denied;perm=<permission>` and nothing runs. A request must carry exactly the fields listed,
+otherwise `ERR code=invalid`. `name` is a character name (any case, normalized like the game does); a deleted or
+unknown character gets `ERR code=not_found`.
+
+| `op`       | Permission | Fields                                      | Effect                                                   | `OK` fields |
+|------------|------------|---------------------------------------------|----------------------------------------------------------|-------------|
+| `CHARINFO` | 1106       | `name`                                      | reads the character card, see below                      | see below   |
+| `KICK`     | 1111       | `name`, `reason`                            | Admin-API `Kick`; the character must be in the world     | `name`      |
+| `MUTE`     | 1111       | `name`, `minutes`, `reason`                 | Admin-API `Mute` of the account, `minutes` `1`..`525600` | `name`, `minutes`, `online` (`1` when the mute started now, `0` when it starts at the next login) |
+| `BAN`      | 1111       | `name`, `target` (`account`, `character` or `ip`), `minutes`, `reason` | Admin-API `Ban`, `minutes` `1`..`71582788` and ending by unix second `4294967295` (2106-02-07), else `invalid`; never permanent | `name`, `target`, `until` (unix seconds), `kicked` (sessions kicked), `ip` (banned IP, only with 1107) |
+| `TPGOTO`   | 1108       | `name`, `reason`                            | teleports oneself to that character (Admin-API `TeleportToPlayer`) | `name` |
+| `TPSUMMON` | 1108       | `name`, `reason`                            | teleports that character to oneself (Admin-API `Summon`) | `name`      |
+
+- `reason`: 1 to 255 bytes of UTF-8 after trimming spaces, no control bytes. It is mandatory for every action.
+- `minutes`: digits only, no sign, no leading `+`.
+- There is no permanent ban through the addon: `minutes=0` is `invalid`.
+- An action on oneself (`TPGOTO`, `TPSUMMON`) gets `ERR code=failed`. Errors of the Admin service map to
+  `not_online`, `already_banned`, `ip_not_known`, `permission_denied` (with `perm`), `not_found`, `invalid`,
+  `failed` and `unavailable`.
+- Every action that reaches the permission check is audited: the Admin-API event `addon_action` (14) with account,
+  character, operation, target, parameters as JSON, reason and result (`success` or the error code), and a
+  `server.admin` log line on success. Requests answered with `invalid` are audited too, with the given `name`
+  (and its guid when it resolves), the trimmed `reason` as sent and parameters `{}`. `TPGOTO` and `TPSUMMON`
+  parameters carry `online` and `zoneId` of the moved character like the panel. When no audit stream is
+  connected (no subscriber to the Admin-API events), the actions are not run and get `ERR code=unavailable`, which
+  is only logged; the addon can try again later.
+- `CHARINFO` publishes the event `addon_character_viewed` (15) and needs no audit stream.
+
+### `OK` to `CHARINFO`
+
+The answer is usually longer than one frame and is split into parts like any message. Fields in this order; text
+fields that are empty are left out:
+
+| Field         | Value                                                                                      |
+|---------------|--------------------------------------------------------------------------------------------|
+| `name`        | character name as stored                                                                   |
+| `guid`        | character guid (low part, decimal)                                                         |
+| `level`, `race`, `class` | numbers as in the game                                                          |
+| `online`      | `1` when the character is in the world, otherwise `0`                                      |
+| `acc`         | game account id                                                                            |
+| `accname`     | game account name                                                                          |
+| `btag`        | BattleTag of the Battle.net account                                                        |
+| `played`, `lplayed` | played time in seconds, in total and on this level                                   |
+| `gold`        | money in copper                                                                            |
+| `guild`       | guild name                                                                                 |
+| `zone`        | zone id, only when online                                                                  |
+| `mute`        | `0` when not muted; the unix second the mute ends; or, with `mutepending=1`, the minutes of a mute that starts at the next login |
+| `mutepending` | `1`, only for a mute that starts at the next login                                         |
+| `mutereason`, `muteby` | reason and author of the current mute, only when muted                            |
+| `bans`        | number of bans of the character and its account                                            |
+| `ban1`..`ban5` | newest bans first: `kind,start,end,active,by,reason` with `kind` `a` (account) or `c` (character), unix seconds, `active` `1`/`0`, reason cut to 80 bytes |
+| `mutes`       | number of mutes of the account                                                             |
+| `mute1`..`mute3` | newest mutes first: `start,minutes,by,reason`, reason cut to 80 bytes                   |
+| `email`       | only with 1107: e-mail of the account, else of the Battle.net account                      |
+| `lastip`      | only with 1107: last IP of the account                                                     |
+| `lastlogin`   | only with 1107: unix second of the last login                                              |
+| `ipban`       | only with 1107: `1` when the last IP is banned, otherwise `0`                              |
+| `ipbanreason` | only with 1107: reason of that IP ban                                                      |
+
+Commas in `by` are replaced with spaces; the reason is the last item and may contain commas.
+
+### `OK` (worldserver -> addon, answer to a toolbar or target panel operation)
+
+Carries the id of the request and the fields of the tables above.
+
+### `NOTES` (worldserver -> addon, id `0`)
+
+Sent by the Admin-API operation `AddonNotes` (1106) to the character that viewed a character card, with the staff
+notes the web panel keeps about that character.
+
+| Field          | Value                                                                       |
+|----------------|-----------------------------------------------------------------------------|
+| `guid`         | guid of the character the notes are about                                   |
+| `total`        | number of notes about that character                                        |
+| `n1`..`n3`     | newest notes first: `unix,author,body`; commas in the author become spaces, the body may contain commas |
 
 ### `PUSH` (worldserver -> addon, id `0`)
 
@@ -181,6 +262,6 @@ Cancelled: `v1|0|1/1|RESTART|in=0;restart=0;reason=;cancel=1`.
 
 ### Who gets server messages
 
-`PUSH` and `RESTART` go only to sessions whose addon completed `HELLO` (got `CAPS`) since the character logged in and
+`PUSH`, `NOTES` and `RESTART` go only to sessions whose addon completed `HELLO` (got `CAPS`) since the character logged in and
 that still hold `ADMIN_ADDON_USE`. A `HELLO` answered while a shutdown is pending gets, right after `CAPS`, one
 `RESTART` with the seconds still remaining.

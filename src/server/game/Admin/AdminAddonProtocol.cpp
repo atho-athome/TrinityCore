@@ -197,6 +197,9 @@ std::string_view ErrorCodeName(ErrorCode code)
         case ErrorCode::NotFound: return "not_found";
         case ErrorCode::NotOnline: return "not_online";
         case ErrorCode::Failed: return "failed";
+        case ErrorCode::AlreadyBanned: return "already_banned";
+        case ErrorCode::IpNotKnown: return "ip_not_known";
+        case ErrorCode::Unavailable: return "unavailable";
     }
     return "bad_frame";
 }
