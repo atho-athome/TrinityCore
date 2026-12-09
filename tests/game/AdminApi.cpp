@@ -1287,11 +1287,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.12, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.15, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":14},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":15},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1519,6 +1519,10 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     CHECK(JsonKeys(document["getSpellInfo"]["fields"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellInfoField")));
     CHECK(JsonKeys(document["getSpellInfo"]["fields"][0]["below"][0]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpellLayerValue")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetLiveObjectResponse{} }).c_str());
+    CHECK(JsonKeys(document["getLiveObject"]) == ProtoJsonNames(ProtoBlock(proto, "message", "GetLiveObjectResponse")));
+    CHECK(JsonKeys(document["getLiveObject"]["spawn"]) == ProtoJsonNames(ProtoBlock(proto, "message", "SpawnInfo")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1708,6 +1712,7 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ReloadTableRequest")) == std::vector<std::string>{ "table", "entries" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetTemplateRequest")) == std::vector<std::string>{ "kind", "id" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetSpellInfoRequest")) == std::vector<std::string>{ "spellId", "difficulty" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetLiveObjectRequest")) == std::vector<std::string>{ "spawn" });
 }
 
 TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
@@ -2006,12 +2011,13 @@ TEST_CASE("A spawn answer names the spawn, whether it is persistent, where it st
 {
     SpawnInfo spawn{ .Kind = SpawnKind::Creature, .Entry = 3100, .Name = "Kolkar Drudge", .Persistent = false, .SpawnId = 0,
         .Guid = "Creature-0-1-1-0-3100-0000001A2B", .MapId = 1, .InstanceId = 0, .PositionX = -618.5f, .PositionY = -4251.75f, .PositionZ = 38.75f,
-        .Orientation = 3.5f, .PhaseId = 169, .GridLoaded = true, .InWorld = true, .Distance = 0.0f, .DespawnAtUnix = 1796000600 };
+        .Orientation = 3.5f, .PhaseId = 169, .GridLoaded = true, .InWorld = true, .Distance = 0.0f, .DespawnAtUnix = 1796000600, .State = LiveState::Alive };
 
     CHECK(ToJson(AdminResponse{ .RequestId = "req-30", .Result = SpawnResult{ .Op = Operation::SpawnCreature, .Spawn = spawn } })
         == R"({"requestId":"req-30","spawnCreature":{"spawn":{"kind":"SPAWN_KIND_CREATURE","entry":3100,"name":"Kolkar Drudge","persistent":false,)"
         R"("spawnId":"0","guid":"Creature-0-1-1-0-3100-0000001A2B","mapId":1,"instanceId":0,"positionX":-618.5,"positionY":-4251.75,)"
-        R"("positionZ":38.75,"orientation":3.5,"phaseId":169,"gridLoaded":true,"inWorld":true,"distance":0.0,"despawnAtUnix":"1796000600"}}})");
+        R"("positionZ":38.75,"orientation":3.5,"phaseId":169,"gridLoaded":true,"inWorld":true,"distance":0.0,"despawnAtUnix":"1796000600",)"
+        R"("liveState":"LIVE_STATE_ALIVE","respawnAtUnix":"0"}}})");
 
     std::string moved = ToJson(AdminResponse{ .RequestId = "r", .Result = SpawnResult{ .Op = Operation::MoveSpawn,
         .Spawn = { .Kind = SpawnKind::GameObject, .Persistent = true, .SpawnId = 77 } } });
@@ -2036,6 +2042,141 @@ TEST_CASE("A ListSpawnsNear answer lists the spawns, how many were found and whe
     CHECK(std::string(document["listSpawnsNear"]["spawns"][0]["spawnId"].GetString()) == "79911");
     CHECK(document["listSpawnsNear"]["spawns"][1]["distance"].GetDouble() == 12.25);
     CHECK(json.ends_with(R"(],"totalFound":7,"truncated":true}})"));
+}
+
+TEST_CASE("A ListSpawnsNear answer tells for each spawn its live state and when it respawns", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = ListSpawnsNearResponse{ .Spawns = {
+        SpawnInfo{ .Kind = SpawnKind::Creature, .Entry = 68, .Persistent = true, .SpawnId = 79911, .State = LiveState::Respawning,
+            .RespawnAtUnix = 1796000900 } }, .TotalFound = 1 } });
+
+    rapidjson::Document document;
+    document.Parse(json.c_str());
+    CHECK(std::string(document["listSpawnsNear"]["spawns"][0]["liveState"].GetString()) == "LIVE_STATE_RESPAWNING");
+    CHECK(std::string(document["listSpawnsNear"]["spawns"][0]["respawnAtUnix"].GetString()) == "1796000900");
+}
+
+TEST_CASE("Live states are written with the enum names of admin_api.proto", "[admin]")
+{
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "LiveState");
+
+    for (LiveState state : { LiveState::Unspecified, LiveState::GridNotLoaded, LiveState::Alive, LiveState::Dead, LiveState::Respawning,
+        LiveState::NotSpawned })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = GetLiveObjectResponse{ .Spawn = { .State = state } } }).c_str());
+        std::string name = document["getLiveObject"]["spawn"]["liveState"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(state)) + ";"));
+    }
+}
+
+TEST_CASE("A spawn with an object in the world is alive, a corpse is dead", "[admin]")
+{
+    for (bool gridLoaded : { true, false })
+    {
+        CHECK(DeriveLiveState(LiveObjectCondition::Alive, gridLoaded, 0) == LiveState::Alive);
+        CHECK(DeriveLiveState(LiveObjectCondition::Corpse, gridLoaded, 1796000900) == LiveState::Dead);
+    }
+}
+
+TEST_CASE("A spawn without an object respawns when a respawn is pending, otherwise it is not spawned or its grid is not loaded", "[admin]")
+{
+    CHECK(DeriveLiveState(LiveObjectCondition::Absent, true, 1796000900) == LiveState::Respawning);
+    CHECK(DeriveLiveState(LiveObjectCondition::Absent, true, 0) == LiveState::NotSpawned);
+    CHECK(DeriveLiveState(LiveObjectCondition::Absent, false, 0) == LiveState::GridNotLoaded);
+    CHECK(DeriveLiveState(LiveObjectCondition::Absent, false, 1796000900) == LiveState::GridNotLoaded);
+}
+
+TEST_CASE("A despawned object in the world respawns when a respawn is pending, otherwise it is not spawned", "[admin]")
+{
+    CHECK(DeriveLiveState(LiveObjectCondition::Despawned, true, 1796000900) == LiveState::Respawning);
+    CHECK(DeriveLiveState(LiveObjectCondition::Despawned, true, 0) == LiveState::NotSpawned);
+}
+
+TEST_CASE("A spawn reports its respawn time only while it respawns or its grid is not loaded", "[admin]")
+{
+    CHECK(ReportedRespawnAtUnix(LiveState::Respawning, 1796000900) == 1796000900);
+    CHECK(ReportedRespawnAtUnix(LiveState::GridNotLoaded, 1796000900) == 1796000900);
+    CHECK(ReportedRespawnAtUnix(LiveState::Alive, 1796000900) == 0);
+    CHECK(ReportedRespawnAtUnix(LiveState::Dead, 1796000900) == 0);
+    CHECK(ReportedRespawnAtUnix(LiveState::NotSpawned, 1796000900) == 0);
+}
+
+TEST_CASE("Reading the live object of a spawn needs the content view permission", "[admin]")
+{
+    std::set<uint32> viewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+    std::set<uint32> spawner = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT };
+
+    CHECK(RequiredPermission(Operation::GetLiveObject) == 1117);
+    CHECK_FALSE(CheckPermission(Operation::GetLiveObject, viewer).has_value());
+    CHECK_FALSE(CheckPermission(RequestOf("getLiveObject", R"({"spawn":{"kind":1,"spawnId":5}})"), viewer).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::GetLiveObject, spawner);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1117);
+    CHECK(OperationName(Operation::GetLiveObject) == "getLiveObject");
+}
+
+TEST_CASE("Listing spawns nearby also works with only the content view permission, changing spawns does not", "[admin]")
+{
+    std::set<uint32> viewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW };
+    std::set<uint32> neither = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CONTENT_RUN };
+
+    CHECK(RequiredPermission(Operation::ListSpawnsNear) == 1110);
+    CHECK_FALSE(CheckPermission(Operation::ListSpawnsNear, viewer).has_value());
+    CHECK_FALSE(CheckPermission(RequestOf("listSpawnsNear", R"({"radius":10})"), viewer).has_value());
+
+    Optional<Rejection> denied = CheckPermission(Operation::ListSpawnsNear, neither);
+    REQUIRE(denied.has_value());
+    CHECK(denied->RequiredPermission == 1110);
+
+    for (Operation op : { Operation::SpawnCreature, Operation::SpawnGameObject, Operation::DeleteSpawn, Operation::MoveSpawn })
+    {
+        Optional<Rejection> refused = CheckPermission(op, viewer);
+        REQUIRE(refused.has_value());
+        CHECK(refused->RequiredPermission == 1110);
+    }
+}
+
+TEST_CASE("A GetLiveObject request names the spawn by spawn id or by guid", "[admin]")
+{
+    AdminRequest persistent = RequestOf("getLiveObject", R"({"spawn":{"kind":"SPAWN_KIND_CREATURE","spawnId":"79911"}})");
+    CHECK(persistent.Op == Operation::GetLiveObject);
+    CHECK(persistent.GetLiveObject.Spawn.Kind == SpawnKind::Creature);
+    CHECK(persistent.GetLiveObject.Spawn.SpawnId == 79911);
+
+    AdminRequest temporary = RequestOf("get_live_object", R"({"spawn":{"kind":2,"guid":"GameObject-0-1-0-0-1731-000000002A","map_id":0}})");
+    CHECK(temporary.Op == Operation::GetLiveObject);
+    CHECK(temporary.GetLiveObject.Spawn.Kind == SpawnKind::GameObject);
+    CHECK(temporary.GetLiveObject.Spawn.Guid.ToString() == "GameObject-0-1-0-0-1731-000000002A");
+    CHECK_FALSE(temporary.GetLiveObject.Spawn.IsPersistent());
+}
+
+TEST_CASE("A GetLiveObject request without a spawn is invalid", "[admin]")
+{
+    CHECK(RejectionOf(OperationJson("getLiveObject", R"({})")).Message == "getLiveObject.spawn must name a spawn");
+    CHECK(RejectionOf(OperationJson("getLiveObject", R"({"spawn":{"kind":1}})")).Message == "getLiveObject.spawn must name a spawnId or a guid");
+    CHECK(RejectionOf(OperationJson("getLiveObject", R"({"spawn":{"spawnId":5}})")).Code == RejectionCode::InvalidRequest);
+}
+
+TEST_CASE("A GetLiveObject response shows the live object next to the spawn data the server loaded", "[admin]")
+{
+    std::string json = ToJson(AdminResponse{ .RequestId = "r", .Result = GetLiveObjectResponse{
+        .Spawn = { .Kind = SpawnKind::Creature, .Entry = 68, .Name = "Stormwind City Guard", .Persistent = true, .SpawnId = 79911,
+            .Guid = "Creature-0-1-0-0-68-0000001A2B", .PositionX = -8913.5f, .PositionY = 554.25f, .PositionZ = 93.5f, .Orientation = 0.75f,
+            .PhaseId = 169, .GridLoaded = true, .InWorld = true, .State = LiveState::Alive },
+        .Health = 42000, .MaxHealth = 42000, .PhaseIds = { 169, 170 }, .AiName = "SmartAI", .ScriptName = "npc_guard", .RespawnDelaySeconds = 300,
+        .GameObjectState = 0, .LootState = 0, .LoadedPositionX = -8913.25f, .LoadedPositionY = 554.5f, .LoadedPositionZ = 93.75f,
+        .LoadedOrientation = 0.5f, .LoadedPhaseId = 169 } });
+
+    CHECK(json == R"({"requestId":"r","getLiveObject":{"spawn":{"kind":"SPAWN_KIND_CREATURE","entry":68,"name":"Stormwind City Guard",)"
+        R"("persistent":true,"spawnId":"79911","guid":"Creature-0-1-0-0-68-0000001A2B","mapId":0,"instanceId":0,"positionX":-8913.5,)"
+        R"("positionY":554.25,"positionZ":93.5,"orientation":0.75,"phaseId":169,"gridLoaded":true,"inWorld":true,"distance":0.0,)"
+        R"("despawnAtUnix":"0","liveState":"LIVE_STATE_ALIVE","respawnAtUnix":"0"},"health":"42000","maxHealth":"42000","phaseIds":[169,170],)"
+        R"("aiName":"SmartAI","scriptName":"npc_guard","respawnDelaySeconds":300,"gameObjectState":0,"lootState":0,)"
+        R"("loadedPositionX":-8913.25,"loadedPositionY":554.5,"loadedPositionZ":93.75,"loadedOrientation":0.5,"loadedPhaseId":169}})");
+    CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = GetLiveObjectResponse{} }) == 200);
 }
 
 TEST_CASE("The world spawn rejections name their detail with the enum names of admin_api.proto", "[admin]")

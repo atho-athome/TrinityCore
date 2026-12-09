@@ -211,6 +211,40 @@ int64 DespawnAtUnix(GameObject const& go)
     return DespawnAtUnix(go.GetDespawnDelay());
 }
 
+LiveObjectCondition ConditionOf(WorldObject const* object)
+{
+    if (!object)
+        return LiveObjectCondition::Absent;
+
+    if (Creature const* creature = object->ToCreature())
+    {
+        switch (creature->getDeathState())
+        {
+            case JUST_DIED:
+            case CORPSE:
+                return LiveObjectCondition::Corpse;
+            case DEAD:
+                return LiveObjectCondition::Despawned;
+            default:
+                return LiveObjectCondition::Alive;
+        }
+    }
+
+    GameObject const* go = object->ToGameObject();
+    return go && !go->isSpawned() ? LiveObjectCondition::Despawned : LiveObjectCondition::Alive;
+}
+
+int64 ObjectRespawnAtUnix(WorldObject const* object)
+{
+    if (ConditionOf(object) != LiveObjectCondition::Despawned)
+        return 0;
+
+    if (Creature const* creature = object->ToCreature())
+        return int64(creature->GetRespawnTime());
+
+    return int64(object->ToGameObject()->GetRespawnTime());
+}
+
 template <typename Object>
 SpawnInfo DescribeTemporary(SpawnKind kind, Object const& object)
 {
@@ -226,6 +260,7 @@ SpawnInfo DescribeTemporary(SpawnKind kind, Object const& object)
     info.GridLoaded = object.GetMap()->IsGridLoaded(object.GetPosition());
     info.InWorld = object.IsInWorld();
     info.DespawnAtUnix = DespawnAtUnix(object);
+    info.State = DeriveLiveState(ConditionOf(&object), info.GridLoaded, 0);
     return info;
 }
 
@@ -262,6 +297,11 @@ SpawnInfo DescribePersistent(SpawnKind kind, SpawnData const& data, Map const* m
         SetPosition(info, *live);
         info.InWorld = live->IsInWorld();
     }
+    int64 respawnAtUnix = map ? int64(map->GetRespawnTime(SpawnTypeOf(kind), data.spawnId)) : 0;
+    if (!respawnAtUnix)
+        respawnAtUnix = ObjectRespawnAtUnix(live);
+    info.State = DeriveLiveState(ConditionOf(live), info.GridLoaded, respawnAtUnix);
+    info.RespawnAtUnix = ReportedRespawnAtUnix(info.State, respawnAtUnix);
     return info;
 }
 
@@ -698,6 +738,57 @@ void ListPersistent(ListSpawnsNearRequest const& list, Map* map, Position const&
     }
 }
 
+void DescribeServerValue(SpawnData const& data, GetLiveObjectResponse& response)
+{
+    response.RespawnDelaySeconds = uint32(std::abs(data.spawntimesecs));
+    response.LoadedPositionX = data.spawnPoint.GetPositionX();
+    response.LoadedPositionY = data.spawnPoint.GetPositionY();
+    response.LoadedPositionZ = data.spawnPoint.GetPositionZ();
+    response.LoadedOrientation = data.spawnPoint.GetOrientation();
+    response.LoadedPhaseId = data.phaseId;
+}
+
+void DescribeLiveObject(WorldObject const& object, GetLiveObjectResponse& response)
+{
+    for (PhaseShift::PhaseRef const& phase : object.GetPhaseShift().GetPhases())
+        response.PhaseIds.push_back(phase.Id);
+
+    if (Creature const* creature = object.ToCreature())
+    {
+        response.Health = creature->GetHealth();
+        response.MaxHealth = creature->GetMaxHealth();
+        response.AiName = creature->GetAIName();
+        response.ScriptName = creature->GetScriptName();
+        return;
+    }
+
+    if (GameObject const* go = object.ToGameObject())
+    {
+        response.GameObjectState = uint32(go->GetGoState());
+        response.LootState = uint32(go->getLootState());
+        response.AiName = go->GetAIName();
+        response.ScriptName = sObjectMgr->GetScriptName(go->GetScriptId());
+    }
+}
+
+uint64 SpawnIdOf(WorldObject const& object)
+{
+    if (Creature const* creature = object.ToCreature())
+        return creature->GetSpawnId();
+    if (GameObject const* go = object.ToGameObject())
+        return go->GetSpawnId();
+    return 0;
+}
+
+uint32 RespawnDelayOf(WorldObject const& object)
+{
+    if (Creature const* creature = object.ToCreature())
+        return creature->GetRespawnDelay();
+    if (GameObject const* go = object.ToGameObject())
+        return go->GetRespawnDelay();
+    return 0;
+}
+
 template <typename Object>
 void ListTemporary(ListSpawnsNearRequest const& list, SpawnKind kind, std::vector<Object*> const& objects, Position const& center,
     std::vector<SpawnInfo>& found)
@@ -872,6 +963,67 @@ AdminResponse HandleListSpawnsNear(AdminRequest const& request)
     if (response.Truncated)
         found.resize(list.Limit);
     response.Spawns = std::move(found);
+    return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
+}
+
+AdminResponse HandleGetLiveObject(AdminRequest const& request)
+{
+    SpawnRef const& ref = request.GetLiveObject.Spawn;
+    std::string_view const field = OperationName(request.Op);
+
+    GetLiveObjectResponse response;
+    if (ref.IsPersistent())
+    {
+        SpawnData const* data = FindSpawnData(ref.Kind, ref.SpawnId);
+        if (!data)
+            return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::SpawnNotFound,
+                Trinity::StringFormat("{}.spawn.spawnId {} is not a {} spawn", field, ref.SpawnId, KindName(ref.Kind)));
+
+        Map const* map = sMapMgr->FindMap(data->mapId, ref.InstanceId);
+        if (!map && ref.InstanceId)
+            return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::InstanceNotFound,
+                Trinity::StringFormat("{}: map {} has no running instance {}", field, data->mapId, ref.InstanceId));
+
+        WorldObject const* live = LiveCopy(ref.Kind, map, ref.SpawnId);
+        if (!map)
+            sMapMgr->DoForAllMapsWithMapId(data->mapId, [&](Map* instance)
+            {
+                if (live)
+                    return;
+                if (WorldObject const* copy = LiveCopy(ref.Kind, instance, ref.SpawnId))
+                {
+                    map = instance;
+                    live = copy;
+                }
+            });
+        response.Spawn = DescribePersistent(ref.Kind, *data, map, live);
+        DescribeServerValue(*data, response);
+        if (live)
+            DescribeLiveObject(*live, response);
+        return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
+    }
+
+    Map* map = nullptr;
+    if (Optional<Refusal> refusal = FindTemporaryMap(field, ref, map))
+        return Refuse(request, std::move(*refusal));
+
+    WorldObject const* object = ref.Kind == SpawnKind::Creature ? static_cast<WorldObject const*>(map->GetCreature(ref.Guid)) : map->GetGameObject(ref.Guid);
+    if (!object || !object->IsInWorld())
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::SpawnNotFound,
+            Trinity::StringFormat("{}.spawn.guid {} is not on map {} instance {}", field, ref.Guid.ToString(), ref.MapId, ref.InstanceId));
+
+    if (SpawnData const* data = FindSpawnData(ref.Kind, SpawnIdOf(*object)); data && SpawnIdOf(*object))
+    {
+        response.Spawn = DescribePersistent(ref.Kind, *data, map, object);
+        DescribeServerValue(*data, response);
+    }
+    else
+    {
+        response.Spawn = ref.Kind == SpawnKind::Creature ? DescribeTemporary(ref.Kind, *object->ToCreature())
+            : DescribeTemporary(ref.Kind, *object->ToGameObject());
+        response.RespawnDelaySeconds = RespawnDelayOf(*object);
+    }
+    DescribeLiveObject(*object, response);
     return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
 }
 }
