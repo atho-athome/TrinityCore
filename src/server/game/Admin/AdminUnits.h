@@ -30,6 +30,7 @@ TC_GAME_API Optional<SpellChargeCooldown> DescribeCharges(uint32 categoryId, Spe
 TC_GAME_API void SortAuras(std::vector<ActiveAura>& auras);
 TC_GAME_API uint32 ReportedAuraSlot(uint16 slot);
 TC_GAME_API int32 ReportedAuraAmount(SpellEffectValue amount);
+TC_GAME_API bool IsLiveCreature(bool inWorld, bool alive);
 AdminResponse HandleGetAuras(AdminRequest const& request);
 AdminResponse HandleGetCooldowns(AdminRequest const& request);
 }

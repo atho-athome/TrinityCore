@@ -21,8 +21,9 @@
 #include "AdminApi.h"
 #include <variant>
 
-class Creature;
 class Map;
+class WorldObject;
+struct SpawnData;
 
 namespace Trinity::Admin
 {
@@ -32,15 +33,14 @@ AdminResponse HandleMoveSpawn(AdminRequest const& request);
 AdminResponse HandleListSpawnsNear(AdminRequest const& request);
 AdminResponse HandleGetLiveObject(AdminRequest const& request);
 
-struct LiveCreature
+struct LocatedSpawn
 {
-    Creature* Live = nullptr;
-    uint32 Entry = 0;
-    uint32 MapId = 0;
-    uint32 InstanceId = 0;
+    SpawnData const* Data = nullptr;
+    Map* Where = nullptr;
+    WorldObject* Object = nullptr;
 };
 
-std::variant<LiveCreature, AdminResponse> FindLiveCreature(AdminRequest const& request, std::string_view field, SpawnRef const& ref);
+std::variant<LocatedSpawn, AdminResponse> LocateSpawn(AdminRequest const& request, std::string_view field, std::string_view spawnField, SpawnRef const& ref);
 }
 
 #endif

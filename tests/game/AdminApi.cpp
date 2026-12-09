@@ -3282,3 +3282,11 @@ TEST_CASE("An aura without a slot reports slot 255, effect amounts are rounded i
     CHECK(ReportedAuraAmount(1e12) == std::numeric_limits<int32>::max());
     CHECK(ReportedAuraAmount(-1e12) == std::numeric_limits<int32>::min());
 }
+
+TEST_CASE("Only a creature that is in the world and alive has live auras and cooldowns, a corpse counts as no live creature", "[admin]")
+{
+    CHECK(IsLiveCreature(true, true));
+    CHECK_FALSE(IsLiveCreature(true, false));
+    CHECK_FALSE(IsLiveCreature(false, true));
+    CHECK_FALSE(IsLiveCreature(false, false));
+}

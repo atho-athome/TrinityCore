@@ -21,6 +21,7 @@
 #include "Creature.h"
 #include "DB2Stores.h"
 #include "GameTime.h"
+#include "Map.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -120,41 +121,54 @@ std::string CreatureNameOf(uint32 entry)
 
 std::variant<ResolvedUnit, AdminResponse> ResolveUnit(AdminRequest const& request, UnitRef const& ref)
 {
-    std::string const field = std::string(OperationName(request.Op)) + ".unit";
+    std::string_view const field = OperationName(request.Op);
     if (ref.IsCharacter())
     {
         ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(ref.CharacterGuid);
         CharacterCacheEntry const* character = sCharacterCache->GetCharacterCacheByGuid(guid);
         if (!character || character->IsDeleted)
             return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::CharacterNotFound,
-                Trinity::StringFormat("{}.characterGuid {} is not a character", field, ref.CharacterGuid));
+                Trinity::StringFormat("{}.unit.characterGuid {} is not a character", field, ref.CharacterGuid));
 
         Player* player = ObjectAccessor::FindConnectedPlayer(guid);
         if (!player)
             return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::CharacterNotOnline,
-                Trinity::StringFormat("{}.characterGuid {} is not online", field, ref.CharacterGuid));
+                Trinity::StringFormat("{}.unit.characterGuid {} is not online", field, ref.CharacterGuid));
 
         return ResolvedUnit{ .Live = player, .Description = { .Guid = player->GetGUID().ToString(), .Name = player->GetName(),
             .CharacterGuid = ref.CharacterGuid, .MapId = player->GetMapId(), .InstanceId = player->GetInstanceId(), .InWorld = player->IsInWorld() } };
     }
 
-    std::variant<LiveCreature, AdminResponse> found = FindLiveCreature(request, field + ".creature", ref.Creature);
-    if (AdminResponse* rejected = std::get_if<AdminResponse>(&found))
+    std::variant<LocatedSpawn, AdminResponse> located = LocateSpawn(request, field, "unit.creature", ref.Creature);
+    if (AdminResponse* rejected = std::get_if<AdminResponse>(&located))
         return std::move(*rejected);
 
-    LiveCreature const& creature = std::get<LiveCreature>(found);
-    ResolvedUnit unit{ .Live = creature.Live, .Description = { .Name = CreatureNameOf(creature.Entry), .Entry = creature.Entry,
-        .MapId = creature.MapId, .InstanceId = creature.InstanceId } };
-    if (creature.Live)
+    LocatedSpawn const& spawn = std::get<LocatedSpawn>(located);
+    Creature* creature = spawn.Object ? spawn.Object->ToCreature() : nullptr;
+    ResolvedUnit unit;
+    if (spawn.Data)
+        unit.Description = { .Entry = spawn.Data->id, .MapId = spawn.Data->mapId, .InstanceId = spawn.Where ? spawn.Where->GetInstanceId() : ref.Creature.InstanceId };
+    else
+        unit.Description = { .Entry = creature->GetEntry(), .MapId = creature->GetMapId(), .InstanceId = creature->GetInstanceId() };
+    unit.Description.Name = CreatureNameOf(unit.Description.Entry);
+
+    if (creature && IsLiveCreature(creature->IsInWorld(), creature->IsAlive()))
     {
-        unit.Description.Guid = creature.Live->GetGUID().ToString();
-        unit.Description.InWorld = creature.Live->IsInWorld();
+        unit.Live = creature;
+        unit.Description.Guid = creature->GetGUID().ToString();
+        unit.Description.InWorld = true;
     }
-    if (!unit.Description.InWorld)
-        unit.Live = nullptr;
     return unit;
 }
+}
 
+bool IsLiveCreature(bool inWorld, bool alive)
+{
+    return inWorld && alive;
+}
+
+namespace
+{
 std::string CasterNameOf(Aura const& aura)
 {
     if (Unit const* caster = aura.GetCaster())
