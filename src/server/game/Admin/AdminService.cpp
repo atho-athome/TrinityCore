@@ -564,6 +564,25 @@ void AdminService::ShutdownCancelled()
     PublishEvent([]() -> EventKind { return ShutdownCancelledEvent{}; });
 }
 
+std::future<AdminResponse> AdminService::Submit(AdminRequest request, uint8 securityLevel, std::set<uint32> permissions)
+{
+    std::shared_ptr<PendingOperation> operation = std::make_shared<PendingOperation>();
+    operation->Request = std::move(request);
+    operation->SecurityLevel = securityLevel;
+    operation->Granted = std::move(permissions);
+    std::future<AdminResponse> response = operation->Response.get_future();
+    if (!_running)
+        operation->Response.set_value(Stopping(operation->Request.Context.RequestId));
+    else
+        Enqueue(std::move(operation));
+    return response;
+}
+
+void AdminService::Publish(EventKind const& event)
+{
+    PublishEvent([&]() -> EventKind { return event; });
+}
+
 void AdminService::Enqueue(std::shared_ptr<PendingOperation> operation)
 {
     if (!_queue.Push(operation))
@@ -588,10 +607,17 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
 {
     AdminRequest const& request = operation->Request;
 
-    rbac::RBACData operatorRbac(request.Context.OperatorAccountId, "", _realmId, operation->SecurityLevel);
-    operatorRbac.LoadFromDBCallback(operation->Permissions);
+    std::set<uint32> permissions;
+    if (operation->Granted)
+        permissions = *operation->Granted;
+    else
+    {
+        rbac::RBACData operatorRbac(request.Context.OperatorAccountId, "", _realmId, operation->SecurityLevel);
+        operatorRbac.LoadFromDBCallback(operation->Permissions);
+        permissions = permissions;
+    }
 
-    if (Optional<Rejection> denied = CheckPermission(request, operatorRbac.GetPermissions()))
+    if (Optional<Rejection> denied = CheckPermission(request, permissions))
     {
         TC_LOG_INFO("server.admin", "Request {}: operator account {} lacks permission {} for {}", request.Context.RequestId,
             request.Context.OperatorAccountId, denied->RequiredPermission, OperationName(request.Op));
@@ -644,16 +670,16 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
             Announce(std::move(operation));
             return;
         case Operation::ListCommands:
-            operation->Response.set_value(ListConsoleCommands(request, operation->SecurityLevel, operatorRbac.GetPermissions()));
+            operation->Response.set_value(ListConsoleCommands(request, operation->SecurityLevel, permissions));
             return;
         case Operation::RunCommand:
-            operation->Response.set_value(RunConsoleCommand(request, operation->SecurityLevel, operatorRbac.GetPermissions()));
+            operation->Response.set_value(RunConsoleCommand(request, operation->SecurityLevel, permissions));
             return;
         case Operation::ListReloadTables:
-            operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = ListReloadTables(operatorRbac.GetPermissions()) });
+            operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = ListReloadTables(permissions) });
             return;
         case Operation::ReloadTable:
-            operation->Response.set_value(ReloadTable(request, operation->SecurityLevel, operatorRbac.GetPermissions()));
+            operation->Response.set_value(ReloadTable(request, operation->SecurityLevel, permissions));
             return;
         default:
             break;
@@ -701,6 +727,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return HandleGetCooldowns(request);
         case Operation::AddonPush:
             return AddonPush(request);
+        case Operation::AddonNotes:
+            return AddonNotes(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:
@@ -2077,6 +2105,38 @@ AdminResponse AdminService::AddonPush(AdminRequest const& request)
     TC_LOG_INFO("server.admin", "Request {}: operator account {} pushes a {} from {} to character {} ({}): {}", request.Context.RequestId,
         request.Context.OperatorAccountId, Addon::PushKindName(push.Kind), push.From, push.CharacterGuid, name, push.Text);
     return { .RequestId = request.Context.RequestId, .Result = AddonPushResponse{ .CharacterName = name } };
+}
+
+AdminResponse AdminService::AddonNotes(AdminRequest const& request)
+{
+    AddonNotesRequest const& notes = request.AddonNotes;
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(notes.ViewerGuid);
+    std::string name;
+    if (!IsLivingCharacter(notes.ViewerGuid) || !sCharacterCache->GetCharacterNameByGuid(guid, name))
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::CharacterNotFound,
+            Trinity::StringFormat("addonNotes.viewerGuid {} is not a character", notes.ViewerGuid));
+
+    Player* player = ObjectAccessor::FindPlayer(guid);
+    if (!player || !player->IsInWorld())
+        return Reject(request.Context.RequestId, RejectionCode::Unavailable, RejectionDetail::CharacterNotOnline,
+            Trinity::StringFormat("addonNotes.viewerGuid {} is not online", notes.ViewerGuid));
+
+    if (!player->GetSession()->HasPermission(rbac::RBAC_PERM_ADMIN_CHAR_VIEW))
+    {
+        Rejection denied = PermissionDenied(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
+        denied.Message = Trinity::StringFormat("the account of addonNotes.viewerGuid {} lacks the permission {}", notes.ViewerGuid,
+            uint32(rbac::RBAC_PERM_ADMIN_CHAR_VIEW));
+        return { .RequestId = request.Context.RequestId, .Result = std::move(denied) };
+    }
+
+    Addon::WorldSessionChannel* channel = player->GetSession()->GetAdminAddonChannel();
+    if (!channel || !channel->Push(Addon::NotesMessage(notes)))
+        return Reject(request.Context.RequestId, RejectionCode::Conflict, RejectionDetail::AddonNotConnected,
+            Trinity::StringFormat("addonNotes.viewerGuid {} has no admin addon connected", notes.ViewerGuid));
+
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} sends {} of {} notes on character {} to character {} ({})",
+        request.Context.RequestId, request.Context.OperatorAccountId, notes.Notes.size(), notes.Total, notes.CharacterGuid, notes.ViewerGuid, name);
+    return { .RequestId = request.Context.RequestId, .Result = AddonNotesResponse{ .ViewerName = name } };
 }
 
 AdminResponse AdminService::CancelShutdown(AdminRequest const& request)

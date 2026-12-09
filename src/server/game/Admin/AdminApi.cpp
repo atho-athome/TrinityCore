@@ -77,7 +77,8 @@ constexpr OperationField OperationFields[] =
     { "getQuestHolders", "get_quest_holders", Operation::GetQuestHolders },
     { "getAuras", "get_auras", Operation::GetAuras },
     { "getCooldowns", "get_cooldowns", Operation::GetCooldowns },
-    { "addonPush", "addon_push", Operation::AddonPush }
+    { "addonPush", "addon_push", Operation::AddonPush },
+    { "addonNotes", "addon_notes", Operation::AddonNotes }
 };
 
 struct ReloadableTable
@@ -734,6 +735,14 @@ void WriteBody(JsonWriter& writer, AddonPushResponse const& pushed)
     writer.EndObject();
 }
 
+void WriteBody(JsonWriter& writer, AddonNotesResponse const& delivered)
+{
+    writer.Key("addonNotes");
+    writer.StartObject();
+    writer.Key("viewerName"); WriteString(writer, delivered.ViewerName);
+    writer.EndObject();
+}
+
 void WriteBody(JsonWriter& writer, AnnounceResponse const& announced)
 {
     writer.Key("announce");
@@ -1169,6 +1178,34 @@ void WriteKind(JsonWriter& writer, ShutdownCancelledEvent const&)
 {
     writer.Key("shutdownCancelled");
     writer.StartObject();
+    writer.EndObject();
+}
+
+void WriteKind(JsonWriter& writer, AddonActionEvent const& event)
+{
+    writer.Key("addonAction");
+    writer.StartObject();
+    writer.Key("battlenetAccountId"); writer.Uint(event.BattlenetAccountId);
+    writer.Key("gameAccountId"); writer.Uint(event.GameAccountId);
+    writer.Key("characterGuid"); WriteUInt64(writer, event.CharacterGuid);
+    writer.Key("action"); WriteString(writer, event.Action);
+    writer.Key("targetGuid"); WriteUInt64(writer, event.TargetGuid);
+    writer.Key("targetName"); WriteString(writer, event.TargetName);
+    writer.Key("parametersJson"); WriteString(writer, event.ParametersJson);
+    writer.Key("reason"); WriteString(writer, event.Reason);
+    writer.Key("result"); WriteString(writer, event.Result);
+    writer.Key("messageId"); writer.Uint(event.MessageId);
+    writer.EndObject();
+}
+
+void WriteKind(JsonWriter& writer, AddonCharacterViewedEvent const& event)
+{
+    writer.Key("addonCharacterViewed");
+    writer.StartObject();
+    writer.Key("battlenetAccountId"); writer.Uint(event.BattlenetAccountId);
+    writer.Key("gameAccountId"); writer.Uint(event.GameAccountId);
+    writer.Key("viewerGuid"); WriteUInt64(writer, event.ViewerGuid);
+    writer.Key("characterGuid"); WriteUInt64(writer, event.CharacterGuid);
     writer.EndObject();
 }
 }
@@ -1682,6 +1719,80 @@ Optional<std::string> ReadAddonPush(rapidjson::Value const& body, AddonPushReque
     return {};
 }
 
+Optional<std::string> ReadAddonNote(rapidjson::Value const& value, std::string const& field, AddonNote& note)
+{
+    if (!value.IsObject())
+        return field + " must be an object";
+
+    Optional<uint64> createdAt = ReadUInt64(FindField(value, "createdAtUnix", "created_at_unix"));
+    if (!createdAt || *createdAt > uint64(std::numeric_limits<int64>::max()))
+        return field + ".createdAtUnix must be a unix time";
+
+    std::string const authorLimits = field + ".author must be 1 to " + std::to_string(MaxAddonNoteAuthorBytes)
+        + " bytes of UTF-8 text without control characters";
+    rapidjson::Value const* author = FindField(value, "author", "author");
+    if (!author || !author->IsString())
+        return authorLimits;
+
+    std::string authorText(TrimWhitespace({ author->GetString(), author->GetStringLength() }));
+    if (authorText.empty() || authorText.size() > MaxAddonNoteAuthorBytes || !utf8length(authorText)
+        || std::ranges::any_of(authorText, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }))
+        return authorLimits;
+
+    std::string const bodyLimits = field + ".body must be 1 to " + std::to_string(MaxAddonNoteBodyBytes) + " bytes of UTF-8 text";
+    rapidjson::Value const* body = FindField(value, "body", "body");
+    if (!body || !body->IsString())
+        return bodyLimits;
+
+    std::string bodyText(TrimWhitespace({ body->GetString(), body->GetStringLength() }));
+    if (bodyText.empty() || bodyText.size() > MaxAddonNoteBodyBytes || !utf8length(bodyText))
+        return bodyLimits;
+
+    std::ranges::replace_if(bodyText, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }, ' ');
+    note = { .CreatedAtUnix = int64(*createdAt), .Author = std::move(authorText), .Body = std::move(bodyText) };
+    return {};
+}
+
+Optional<std::string> ReadAddonNotes(rapidjson::Value const& body, AddonNotesRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> viewer = ReadCharacterGuid(body, "addonNotes", "viewerGuid", "viewer_guid", invalid);
+    if (!viewer)
+        return invalid;
+
+    Optional<uint64> character = ReadCharacterGuid(body, "addonNotes", "characterGuid", "character_guid", invalid);
+    if (!character)
+        return invalid;
+
+    Optional<uint32> total = ReadUInt32(FindField(body, "total", "total"));
+    if (!total)
+        return std::string("addonNotes.total must be the number of notes on the character");
+
+    std::vector<AddonNote> notes;
+    if (rapidjson::Value const* list = FindField(body, "notes", "notes"))
+    {
+        if (!list->IsArray() || list->Size() > MaxAddonNotes)
+            return "addonNotes.notes must be a list of at most " + std::to_string(MaxAddonNotes) + " notes";
+
+        for (rapidjson::SizeType i = 0; i < list->Size(); ++i)
+        {
+            AddonNote note;
+            if (Optional<std::string> error = ReadAddonNote((*list)[i], "addonNotes.notes[" + std::to_string(i) + "]", note))
+                return error;
+            notes.push_back(std::move(note));
+        }
+    }
+
+    if (*total < notes.size())
+        return std::string("addonNotes.total must not be below the number of notes sent");
+
+    request.ViewerGuid = *viewer;
+    request.CharacterGuid = *character;
+    request.Total = *total;
+    request.Notes = std::move(notes);
+    return {};
+}
+
 Optional<std::string> ReadOptionalReason(rapidjson::Value const& body, std::string_view operation, std::string& reason)
 {
     rapidjson::Value const* value = FindField(body, "reason", "reason");
@@ -2090,6 +2201,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadUnitRef(body, "getCooldowns", request.GetCooldowns.Unit);
         case Operation::AddonPush:
             return ReadAddonPush(body, request.AddonPush);
+        case Operation::AddonNotes:
+            return ReadAddonNotes(body, request.AddonNotes);
         default:
             return {};
     }
@@ -2389,6 +2502,7 @@ uint32 RequiredPermission(Operation op)
         case Operation::ListOnlinePlayers:
         case Operation::GetCharacter:
         case Operation::GetItemTooltips:
+        case Operation::AddonNotes:
             return rbac::RBAC_PERM_ADMIN_CHAR_VIEW;
         case Operation::SetAccountPermission:
             return rbac::RBAC_PERM_ADMIN_ROLES_MANAGE;

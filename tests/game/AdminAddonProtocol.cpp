@@ -106,7 +106,7 @@ std::vector<Vector> VectorsOfKind(std::string_view kind)
 
 TEST_CASE("The FCADM test vectors are all there", "[admin][addon]")
 {
-    CHECK(VectorsOfKind("encode").size() == 26);
+    CHECK(VectorsOfKind("encode").size() == 29);
     CHECK(VectorsOfKind("decode").size() == 2);
     CHECK(VectorsOfKind("error").size() == 32);
 }

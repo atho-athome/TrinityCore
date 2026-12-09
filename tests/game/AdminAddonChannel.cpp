@@ -23,6 +23,8 @@
 #include "Ruleset.h"
 #include "StringFormat.h"
 
+using Trinity::Admin::AdminRequest;
+using Trinity::Admin::AdminResponse;
 using namespace Trinity::Admin::Addon;
 
 namespace
@@ -53,6 +55,47 @@ struct FakeSession : Channel::Session
     }
 
     Optional<RestartNotice> PendingRestart() override { return Restart; }
+
+    Actor Who{ .GameAccountId = 5, .BattlenetAccountId = 3, .CharacterGuid = 9 };
+    std::vector<CharacterRef> Characters{ { .Guid = 9, .Name = "Gm", .AccountId = 5 }, { .Guid = 42, .Name = "Thrall", .AccountId = 7 } };
+    bool Audit = true;
+    std::vector<AdminRequest> Submitted;
+    std::vector<std::promise<AdminResponse>> Answers;
+    std::vector<std::pair<CharacterRef, std::function<void(Optional<CharacterInfo>)>>> Loads;
+    std::vector<Trinity::Admin::EventKind> Events;
+    int64 Unix = 1796022000;
+
+    Actor Operator() override { return Who; }
+
+    Optional<CharacterRef> FindCharacter(std::string const& name) override
+    {
+        for (CharacterRef const& character : Characters)
+            if (character.Name == name)
+                return character;
+        return {};
+    }
+
+    bool AuditAvailable() override { return Audit; }
+
+    std::future<AdminResponse> Submit(AdminRequest const& request) override
+    {
+        Submitted.push_back(request);
+        return Answers.emplace_back().get_future();
+    }
+
+    void LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done) override
+    {
+        Loads.emplace_back(character, std::move(done));
+    }
+
+    void Publish(Trinity::Admin::EventKind const& event) override { Events.push_back(event); }
+
+    int64 Now() override { return Unix; }
+
+    void Answer(std::size_t index, decltype(AdminResponse::Result) result)
+    {
+        Answers.at(index).set_value(AdminResponse{ .RequestId = Submitted.at(index).Context.RequestId, .Result = std::move(result) });
+    }
 };
 
 Clock::time_point const Start{};
@@ -72,6 +115,35 @@ FakeSession Toolbar()
     return session;
 }
 
+FakeSession Sanctioner()
+{
+    FakeSession session = Toolbar();
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_SANCTION);
+    return session;
+}
+
+Trinity::Admin::AddonActionEvent const& ActionEvent(FakeSession const& session, std::size_t index)
+{
+    REQUIRE(session.Events.size() > index);
+    Trinity::Admin::AddonActionEvent const* event = std::get_if<Trinity::Admin::AddonActionEvent>(&session.Events[index]);
+    REQUIRE(event);
+    return *event;
+}
+
+CharacterInfo FullRecord()
+{
+    CharacterInfo info{ .Name = "Thrall", .Guid = 42, .Level = 80, .Race = 2, .Class = 7, .Online = true, .AccountId = 7,
+        .AccountName = "THRALL", .BattleTag = "Thrall#1234", .Played = 360000, .LevelPlayed = 3600, .Money = 12345678, .Guild = "Horde; Elite",
+        .Zone = 1637, .MuteTime = 1796025600, .MuteReason = "spam", .MuteBy = "Ana", .BanCount = 6, .MuteCount = 4,
+        .Email = "thrall@example.org", .LastIp = "10.0.0.7", .LastLogin = 1796000000, .IpBanned = true, .IpBanReason = "proxy" };
+    for (int i = 0; i < 5; ++i)
+        info.Bans.push_back({ .Account = i % 2 == 0, .Start = 1796000000 - i, .End = i == 0 ? 0 : 1796100000, .Active = i == 0,
+            .By = "Ana, the GM", .Reason = std::string(100, char('a' + i)) });
+    for (int i = 0; i < 3; ++i)
+        info.Mutes.push_back({ .Start = 1795000000 + i, .Minutes = 60, .By = "Bo", .Reason = "caps, again" });
+    return info;
+}
+
 std::vector<std::string> Garbage()
 {
     return { "v1|1|1/1|HELLO|addon=0.1.0;proto=1", "v1|2|1/1|NOPE|", "v1|3|1/2|HELLO|addon=", "v1|4|1/1|HELLO|proto=0", "garbage",
@@ -86,7 +158,7 @@ TEST_CASE("HELLO is answered with CAPS: API version, protocol 1 and the admin pe
 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 1", "[admin][addon]")
@@ -96,7 +168,7 @@ TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 
 
     channel.Receive("v1|2|1/1|HELLO|addon=0.2.0;proto=2", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO without fields or with a protocol below 1 is answered with bad_payload", "[admin][addon]")
@@ -136,7 +208,7 @@ TEST_CASE("A multi-part HELLO is answered once all parts are there", "[admin][ad
     CHECK(session.Sent.empty());
     channel.Receive("v1|10|1/2|HELLO|addon=0.1.0", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A repeated request id gets the stored answer again without running the request again", "[admin][addon]")
@@ -148,8 +220,8 @@ TEST_CASE("A repeated request id gets the stored answer again without running th
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117",
-        "v1|11|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
+        "v1|11|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A request with id 0 is answered with bad_frame: id 0 is reserved for the server", "[admin][addon]")
@@ -173,8 +245,8 @@ TEST_CASE("A request that reuses an id with another operation or payload is run,
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|1|1/1|HELLO|addon=0.2.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("A stored answer is sent again only within 30 seconds of the original request", "[admin][addon]")
@@ -187,8 +259,8 @@ TEST_CASE("A stored answer is sent again only within 30 seconds of the original 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::milliseconds(29999));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(30));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
@@ -204,8 +276,8 @@ TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
     channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.18;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.19;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Over 40 frames at once: the first dropped frame gets rate_limited, the next ones nothing", "[admin][addon]")
@@ -526,4 +598,510 @@ TEST_CASE("A HELLO while a shutdown is pending is answered with CAPS and then on
     CHECK(session.Sent[1] == "v1|0|1/1|RESTART|in=42;restart=1;reason=Patch");
     CHECK(session.Sent[2] == "v1|2|1/1|ERR|code=bad_payload");
     CHECK(session.Sent[3].starts_with("v1|3|1/1|CAPS|"));
+}
+
+TEST_CASE("Target panel actions without their permission are answered with permission_denied and the permission, are not run and are audited", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|CHARINFO|name=Thrall", Start);
+    channel.Receive("v1|2|1/1|KICK|name=Thrall;reason=x", Start);
+    channel.Receive("v1|3|1/1|MUTE|name=Thrall;minutes=5;reason=x", Start);
+    channel.Receive("v1|4|1/1|BAN|name=Thrall;target=account;minutes=5;reason=x", Start);
+    channel.Receive("v1|5|1/1|TPGOTO|name=Thrall;reason=x", Start);
+    channel.Receive("v1|6|1/1|TPSUMMON|name=Thrall;reason=x", Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Loads.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=permission_denied;perm=1106",
+        "v1|2|1/1|ERR|code=permission_denied;perm=1111", "v1|3|1/1|ERR|code=permission_denied;perm=1111",
+        "v1|4|1/1|ERR|code=permission_denied;perm=1111", "v1|5|1/1|ERR|code=permission_denied;perm=1108",
+        "v1|6|1/1|ERR|code=permission_denied;perm=1108" });
+    REQUIRE(session.Events.size() == 5);
+    CHECK(ActionEvent(session, 0).Action == "kick");
+    CHECK(ActionEvent(session, 0).Result == "permission_denied");
+    CHECK(ActionEvent(session, 0).TargetName == "Thrall");
+    CHECK(ActionEvent(session, 0).MessageId == 2);
+    CHECK(ActionEvent(session, 1).Action == "mute");
+    CHECK(ActionEvent(session, 2).Action == "ban");
+    CHECK(ActionEvent(session, 3).Action == "goto");
+    CHECK(ActionEvent(session, 4).Action == "summon");
+    CHECK(ActionEvent(session, 4).Result == "permission_denied");
+}
+
+TEST_CASE("Security: target panel requests without a reason, with a bad reason, a permanent ban or a missing, extra or out-of-range field are answered with invalid and are not run", "[admin][addon][security]")
+{
+    std::vector<std::string> const requests = { "CHARINFO|", "CHARINFO|name=", "CHARINFO|name=Thrall;reason=x", "KICK|name=Thrall",
+        "KICK|name=Thrall;reason=", "KICK|name=Thrall;reason=%20%09",
+        "KICK|name=Thrall;reason=a%0Ab", "KICK|name=Thrall;reason=a%7Fb", "KICK|name=Thrall;reason=%C3%28", "KICK|reason=x",
+        "KICK|name=;reason=x", "KICK|name=Thrall;reason=x;minutes=5", "KICK|name=Thrall;reason=x;nam=Thrall", "MUTE|name=Thrall;reason=x",
+        "MUTE|name=Thrall;minutes=0;reason=x", "MUTE|name=Thrall;minutes=525601;reason=x", "MUTE|name=Thrall;minutes=-5;reason=x",
+        "MUTE|name=Thrall;minutes=5m;reason=x", "MUTE|name=Thrall;minutes=+5;reason=x", "MUTE|name=Thrall;minutes=5", "BAN|name=Thrall;target=account;reason=x",
+        "BAN|name=Thrall;target=account;minutes=0;reason=x", "BAN|name=Thrall;target=account;minutes=;reason=x",
+        "BAN|name=Thrall;target=account;minutes=71582789;reason=x", "BAN|name=Thrall;target=realm;minutes=5;reason=x",
+        "BAN|name=Thrall;minutes=5;reason=x", "BAN|name=Thrall;target=account;minutes=5", "TPGOTO|name=Thrall",
+        "TPGOTO|name=Thrall;reason=x;on=1", "TPSUMMON|name=Thrall", "TPSUMMON|reason=x" };
+
+    for (std::string const& request : requests)
+    {
+        INFO(request);
+        FakeSession session = Sanctioner();
+        Channel channel(session);
+
+        channel.Receive("v1|9|1/1|" + request, Start);
+
+        CHECK(session.Submitted.empty());
+        CHECK(session.Loads.empty());
+        CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=invalid" });
+    }
+
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+    Optional<std::vector<std::string>> frames = Encode(Message{ .Id = 9, .Op = "KICK", .Payload = { { "name", "Thrall" }, { "reason", std::string(256, 'r') } } });
+    REQUIRE(frames.has_value());
+    REQUIRE(frames->size() == 2);
+    for (std::string const& frame : *frames)
+        channel.Receive(frame, Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=invalid" });
+}
+
+TEST_CASE("Every target panel operation name maps to its operation and back", "[admin][addon]")
+{
+    for (std::string_view name : { "CHARINFO", "KICK", "MUTE", "BAN", "TPGOTO", "TPSUMMON" })
+    {
+        INFO(name);
+        Optional<TargetOp> op = TargetOpFromName(name);
+        REQUIRE(op.has_value());
+        CHECK(TargetOpName(*op) == name);
+    }
+    CHECK_FALSE(TargetOpFromName("SUMMON").has_value());
+    CHECK_FALSE(TargetOpFromName("kick").has_value());
+}
+
+TEST_CASE("Target panel requests carry the trimmed reason, the minutes and the ban target", "[admin][addon]")
+{
+    Optional<TargetRequest> mute = ParseTargetRequest(TargetOp::Mute, { { "name", "Thrall" }, { "minutes", "525600" }, { "reason", "  spam \t" } });
+    REQUIRE(mute.has_value());
+    CHECK(mute->Name == "Thrall");
+    CHECK(mute->Minutes == 525600);
+    CHECK(mute->Reason == "spam");
+
+    Optional<TargetRequest> ban = ParseTargetRequest(TargetOp::Ban, { { "reason", "bot" }, { "minutes", "71582788" }, { "target", "ip" }, { "name", "Thrall" } });
+    REQUIRE(ban.has_value());
+    CHECK(ban->Ban == Trinity::Admin::BanTarget::Ip);
+    CHECK(ban->Minutes == 71582788);
+
+    CHECK(ParseTargetRequest(TargetOp::Ban, { { "name", "T" }, { "target", "character" }, { "minutes", "1" }, { "reason", std::string(255, 'r') } })->Ban
+        == Trinity::Admin::BanTarget::Character);
+    CHECK(ParseTargetRequest(TargetOp::Kick, { { "name", "T" }, { "reason", "\xC3\xA4" } }).has_value());
+}
+
+TEST_CASE("A target panel action for an unknown character is answered with not_found, is not run and is audited", "[admin][addon]")
+{
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Nobody;reason=x", Start);
+    channel.Receive("v1|2|1/1|CHARINFO|name=Nobody", Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Loads.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found", "v1|2|1/1|ERR|code=not_found" });
+    REQUIRE(session.Events.size() == 1);
+    CHECK(ActionEvent(session, 0).Result == "not_found");
+    CHECK(ActionEvent(session, 0).TargetGuid == 0);
+    CHECK(ActionEvent(session, 0).TargetName == "Nobody");
+    CHECK(ActionEvent(session, 0).Reason == "x");
+}
+
+TEST_CASE("Security: without an audit stream every target panel action is answered with unavailable and not run; CHARINFO still works", "[admin][addon][security]")
+{
+    FakeSession session = Sanctioner();
+    session.Audit = false;
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start);
+    channel.Receive("v1|2|1/1|MUTE|name=Thrall;minutes=5;reason=x", Start);
+    channel.Receive("v1|3|1/1|BAN|name=Thrall;target=account;minutes=5;reason=x", Start);
+    channel.Receive("v1|4|1/1|TPGOTO|name=Thrall;reason=x", Start);
+    channel.Receive("v1|5|1/1|TPSUMMON|name=Thrall;reason=x", Start);
+    channel.Receive("v1|6|1/1|CHARINFO|name=Thrall", Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Events.empty());
+    CHECK(session.Loads.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=unavailable", "v1|2|1/1|ERR|code=unavailable",
+        "v1|3|1/1|ERR|code=unavailable", "v1|4|1/1|ERR|code=unavailable", "v1|5|1/1|ERR|code=unavailable" });
+}
+
+TEST_CASE("Target panel actions run as the operator's game account through the Admin API operations", "[admin][addon]")
+{
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=%20afk bot ", Start);
+    channel.Receive("v1|2|1/1|MUTE|name=Thrall;minutes=30;reason=spam", Start);
+    channel.Receive("v1|3|1/1|BAN|name=Thrall;target=character;minutes=1440;reason=bot", Start);
+    channel.Receive("v1|4|1/1|TPGOTO|name=Thrall;reason=ticket 7", Start);
+    channel.Receive("v1|5|1/1|TPSUMMON|name=Thrall;reason=ticket 8", Start);
+
+    CHECK(session.Sent.empty());
+    REQUIRE(session.Submitted.size() == 5);
+    for (AdminRequest const& request : session.Submitted)
+    {
+        CHECK(request.Context.OperatorAccountId == 5);
+        CHECK(Trinity::Admin::IsValidRequestId(request.Context.RequestId));
+    }
+    CHECK(session.Submitted[0].Context.RequestId != session.Submitted[1].Context.RequestId);
+    CHECK(session.Submitted[0].Op == Trinity::Admin::Operation::Kick);
+    CHECK(session.Submitted[0].Kick.CharacterGuid == 42);
+    CHECK(session.Submitted[0].Kick.Reason == "afk bot");
+    CHECK(session.Submitted[1].Op == Trinity::Admin::Operation::Mute);
+    CHECK(session.Submitted[1].Mute.CharacterGuid == 42);
+    CHECK(session.Submitted[1].Mute.DurationMinutes == 30);
+    CHECK(session.Submitted[1].Mute.Reason == "spam");
+    CHECK(session.Submitted[2].Op == Trinity::Admin::Operation::Ban);
+    CHECK(session.Submitted[2].Ban.CharacterGuid == 42);
+    CHECK(session.Submitted[2].Ban.Target == Trinity::Admin::BanTarget::Character);
+    CHECK(session.Submitted[2].Ban.DurationSeconds == 86400);
+    CHECK(session.Submitted[2].Ban.Reason == "bot");
+    CHECK(session.Submitted[3].Op == Trinity::Admin::Operation::TeleportToPlayer);
+    CHECK(session.Submitted[3].TeleportToPlayer.CharacterGuid == 9);
+    CHECK(session.Submitted[3].TeleportToPlayer.TargetCharacterGuid == 42);
+    CHECK(session.Submitted[3].TeleportToPlayer.Reason == "ticket 7");
+    CHECK(session.Submitted[4].Op == Trinity::Admin::Operation::Summon);
+    CHECK(session.Submitted[4].Summon.CharacterGuid == 42);
+    CHECK(session.Submitted[4].Summon.Reason == "ticket 8");
+}
+
+TEST_CASE("A target panel action is answered with OK once its operation finished, and audited with the panel's parameters", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=afk", Start);
+    channel.Receive("v1|2|1/1|MUTE|name=Thrall;minutes=30;reason=spam", Start);
+    channel.Receive("v1|3|1/1|BAN|name=Thrall;target=ip;minutes=60;reason=bot", Start);
+    channel.Receive("v1|4|1/1|TPGOTO|name=Thrall;reason=t", Start);
+    channel.Receive("v1|5|1/1|TPSUMMON|name=Thrall;reason=t", Start);
+    channel.Update(Start);
+    CHECK(session.Sent.empty());
+    CHECK(session.Events.empty());
+
+    session.Answer(0, KickResponse{ .CharacterName = "Thrall", .AccountId = 7 });
+    session.Answer(1, MuteResponse{ .AccountId = 7, .Online = false, .DurationMinutes = 30, .MutedUntilUnix = 0 });
+    session.Answer(2, BanResponse{ .Target = BanTarget::Ip, .AccountId = 7, .CharacterName = "Thrall", .Ip = "10.0.0.7",
+        .BannedAtUnix = 1796022000, .UnbanAtUnix = 1796025600, .SessionsKicked = 2 });
+    session.Answer(3, TeleportResult{ .Op = Operation::TeleportToPlayer });
+    session.Answer(4, TeleportResult{ .Op = Operation::Summon });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall", "v1|2|1/1|OK|name=Thrall;minutes=30;online=0",
+        "v1|3|1/1|OK|name=Thrall;target=ip;until=1796025600;kicked=2", "v1|4|1/1|OK|name=Thrall", "v1|5|1/1|OK|name=Thrall" });
+    REQUIRE(session.Events.size() == 5);
+    AddonActionEvent const& kick = ActionEvent(session, 0);
+    CHECK(kick.BattlenetAccountId == 3);
+    CHECK(kick.GameAccountId == 5);
+    CHECK(kick.CharacterGuid == 9);
+    CHECK(kick.Action == "kick");
+    CHECK(kick.TargetGuid == 42);
+    CHECK(kick.TargetName == "Thrall");
+    CHECK(kick.ParametersJson == R"({"characterName":"Thrall"})");
+    CHECK(kick.Reason == "afk");
+    CHECK(kick.Result == "success");
+    CHECK(kick.MessageId == 1);
+    CHECK(ActionEvent(session, 1).ParametersJson == R"({"durationMinutes":30,"online":false,"accountId":7})");
+    CHECK(ActionEvent(session, 2).ParametersJson
+        == R"({"banTarget":"ip","durationSeconds":3600,"permanent":false,"accountId":7,"sessionsKicked":2,"ip":"10.0.0.7"})");
+    CHECK(ActionEvent(session, 3).Action == "goto");
+    CHECK(ActionEvent(session, 3).ParametersJson == R"({"targetGuid":42})");
+    CHECK(ActionEvent(session, 4).Action == "summon");
+    CHECK(ActionEvent(session, 4).ParametersJson == R"({"characterName":"Thrall"})");
+}
+
+TEST_CASE("Security: the banned IP is only in the BAN answer of a session with ADMIN_CHAR_VIEW_SENSITIVE", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+    BanResponse const banned{ .Target = BanTarget::Ip, .AccountId = 7, .CharacterName = "Thrall", .Ip = "10.0.0.7",
+        .BannedAtUnix = 1796022000, .UnbanAtUnix = 1796025600, .SessionsKicked = 1 };
+
+    channel.Receive("v1|1|1/1|BAN|name=Thrall;target=ip;minutes=60;reason=bot", Start);
+    session.Answer(0, banned);
+    channel.Update(Start);
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE);
+    channel.Receive("v1|2|1/1|BAN|name=Thrall;target=ip;minutes=60;reason=bot", Start);
+    session.Answer(1, banned);
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;target=ip;until=1796025600;kicked=1",
+        "v1|2|1/1|OK|name=Thrall;target=ip;until=1796025600;kicked=1;ip=10.0.0.7" });
+}
+
+TEST_CASE("A refused target panel action is answered with the matching error and audited with it", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start);
+    channel.Receive("v1|2|1/1|BAN|name=Thrall;target=account;minutes=5;reason=x", Start);
+    session.Answer(0, Rejection{ .Code = RejectionCode::Conflict, .Detail = RejectionDetail::CharacterNotOnline });
+    session.Answer(1, Rejection{ .Code = RejectionCode::Conflict, .Detail = RejectionDetail::AlreadyBanned });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_online", "v1|2|1/1|ERR|code=already_banned" });
+    CHECK(ActionEvent(session, 0).Result == "not_online");
+    CHECK(ActionEvent(session, 0).ParametersJson == "{}");
+    CHECK(ActionEvent(session, 1).Result == "already_banned");
+    CHECK(ActionEvent(session, 1).ParametersJson == R"({"banTarget":"account","durationSeconds":300,"permanent":false})");
+}
+
+TEST_CASE("Admin API refusals map to FCADM error codes", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+    auto code = [](RejectionCode rejection, RejectionDetail detail = RejectionDetail::Unspecified)
+    {
+        return ErrorCodeName(RejectionError(Rejection{ .Code = rejection, .Detail = detail }));
+    };
+
+    CHECK(code(RejectionCode::PermissionDenied) == "permission_denied");
+    CHECK(code(RejectionCode::NotFound, RejectionDetail::CharacterNotFound) == "not_found");
+    CHECK(code(RejectionCode::NotFound, RejectionDetail::TargetCharacterNotFound) == "not_found");
+    CHECK(code(RejectionCode::NotFound, RejectionDetail::AccountNotFound) == "not_found");
+    CHECK(code(RejectionCode::Conflict, RejectionDetail::CharacterNotOnline) == "not_online");
+    CHECK(code(RejectionCode::Unavailable, RejectionDetail::CharacterNotOnline) == "not_online");
+    CHECK(code(RejectionCode::Conflict, RejectionDetail::TargetNotInWorld) == "not_online");
+    CHECK(code(RejectionCode::Conflict, RejectionDetail::AlreadyBanned) == "already_banned");
+    CHECK(code(RejectionCode::Conflict, RejectionDetail::IpNotKnown) == "ip_not_known");
+    CHECK(code(RejectionCode::InvalidRequest) == "invalid");
+    CHECK(code(RejectionCode::InvalidRequest, RejectionDetail::InvalidDestination) == "failed");
+    CHECK(code(RejectionCode::Conflict, RejectionDetail::OperatorNotInWorld) == "failed");
+    CHECK(code(RejectionCode::Conflict, RejectionDetail::InstanceGroupMismatch) == "failed");
+    CHECK(code(RejectionCode::Unavailable) == "unavailable");
+    CHECK(code(RejectionCode::Internal) == "unavailable");
+}
+
+TEST_CASE("A refusal for a missing permission from the Admin API names the permission", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start);
+    session.Answer(0, Rejection{ .Code = RejectionCode::PermissionDenied, .RequiredPermission = 1111 });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=permission_denied;perm=1111" });
+}
+
+TEST_CASE("Going to or summoning oneself is answered with failed and not run", "[admin][addon]")
+{
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|TPGOTO|name=Gm;reason=x", Start);
+    channel.Receive("v1|2|1/1|TPSUMMON|name=Gm;reason=x", Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=failed", "v1|2|1/1|ERR|code=failed" });
+    CHECK(ActionEvent(session, 1).Result == "failed");
+}
+
+TEST_CASE("Security: a repeat of a target panel request that is still running is dropped; once answered the repeat gets the stored answer", "[admin][addon][security]")
+{
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start);
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start + std::chrono::seconds(1));
+    channel.Receive("v1|2|1/1|CHARINFO|name=Thrall", Start);
+    channel.Receive("v1|2|1/1|CHARINFO|name=Thrall", Start);
+    CHECK(session.Submitted.size() == 1);
+    CHECK(session.Loads.size() == 1);
+    CHECK(session.Sent.empty());
+
+    session.Answer(0, Trinity::Admin::KickResponse{ .CharacterName = "Thrall", .AccountId = 7 });
+    channel.Update(Start + std::chrono::seconds(2));
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start + std::chrono::seconds(3));
+
+    CHECK(session.Submitted.size() == 1);
+    CHECK(session.Events.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall", "v1|1|1/1|OK|name=Thrall" });
+}
+
+TEST_CASE("CHARINFO loads the character and is answered once the record is there, and tells the Admin API who looked", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|CHARINFO|name=Thrall", Start);
+    REQUIRE(session.Loads.size() == 1);
+    CHECK(session.Loads[0].first.Guid == 42);
+    channel.Update(Start);
+    CHECK(session.Sent.empty());
+
+    session.Loads[0].second(CharacterInfo{ .Name = "Thrall", .Guid = 42, .Level = 10, .AccountId = 7 });
+    CHECK(session.Sent.empty());
+    channel.Update(Start);
+
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0].starts_with("v1|1|1/1|OK|name=Thrall;guid=42;level=10;"));
+    REQUIRE(session.Events.size() == 1);
+    auto const* viewed = std::get_if<Trinity::Admin::AddonCharacterViewedEvent>(&session.Events[0]);
+    REQUIRE(viewed);
+    CHECK(viewed->BattlenetAccountId == 3);
+    CHECK(viewed->GameAccountId == 5);
+    CHECK(viewed->ViewerGuid == 9);
+    CHECK(viewed->CharacterGuid == 42);
+}
+
+TEST_CASE("CHARINFO for a character whose record cannot be loaded is answered with not_found", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|CHARINFO|name=Thrall", Start);
+    session.Loads[0].second({});
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found" });
+    CHECK(session.Events.empty());
+}
+
+TEST_CASE("Security: CHARINFO has e-mail, last IP, last login and the IP ban only for a session with ADMIN_CHAR_VIEW_SENSITIVE", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|CHARINFO|name=Thrall", Start);
+    session.Loads[0].second(FullRecord());
+    channel.Update(Start);
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE);
+    channel.Receive("v1|2|1/1|CHARINFO|name=Thrall", Start);
+    session.Loads[1].second(FullRecord());
+    channel.Update(Start);
+
+    Reassembler reassembler;
+    std::vector<Message> answers;
+    for (std::string const& frame : session.Sent)
+    {
+        Reassembler::Result result = reassembler.Add(frame, Start);
+        if (Message const* message = std::get_if<Message>(&result))
+            answers.push_back(*message);
+    }
+    REQUIRE(answers.size() == 2);
+    for (std::string_view key : { "email", "lastip", "lastlogin", "ipban", "ipbanreason" })
+    {
+        INFO(key);
+        CHECK_FALSE(FindField(answers[0].Payload, key).has_value());
+        CHECK(FindField(answers[1].Payload, key).has_value());
+    }
+    CHECK(answers[1].Payload == CharInfoMessage(2, FullRecord(), true, 1796022000).Payload);
+}
+
+TEST_CASE("The largest CHARINFO answer is split into several frames, at most 32, and comes back whole", "[admin][addon]")
+{
+    CharacterInfo info = FullRecord();
+    info.Name = std::string(12, 'N');
+    info.AccountName = std::string(32, 'A');
+    info.BattleTag = std::string(32, 'B');
+    info.Guild = std::string(24, ';');
+    info.MuteReason = std::string(255, '%');
+    info.MuteBy = std::string(32, '=');
+    info.Email = std::string(255, '@');
+    info.IpBanReason = std::string(255, '|');
+    info.LastIp = "255.255.255.255";
+    for (BanEntry& ban : info.Bans)
+    {
+        ban.By = std::string(32, ';');
+        ban.Reason = std::string(255, '%');
+    }
+    for (MuteEntry& mute : info.Mutes)
+    {
+        mute.By = std::string(32, ';');
+        mute.Reason = std::string(255, '%');
+    }
+    Message const answer = CharInfoMessage(7, info, true, 1796022000);
+
+    Optional<std::vector<std::string>> frames = Encode(answer);
+    REQUIRE(frames.has_value());
+    CHECK(frames->size() > 1);
+    CHECK(frames->size() <= 32);
+
+    Reassembler reassembler;
+    Reassembler::Result result = Reassembler::Pending{};
+    for (std::string const& frame : *frames)
+        result = reassembler.Add(frame, Start);
+    Message const* whole = std::get_if<Message>(&result);
+    REQUIRE(whole);
+    CHECK(whole->Payload == answer.Payload);
+}
+
+TEST_CASE("CHARINFO fields: online zone, mute end or minutes of a mute that starts at the next login, newest five bans and three mutes with reasons cut to 80 bytes", "[admin][addon]")
+{
+    CharacterInfo info = FullRecord();
+    info.Bans[1].Reason = std::string(79, 'x') + "\xC3\xA4" + "tail";
+    Message const answer = CharInfoMessage(3, info, false, 1796022000);
+
+    CHECK(answer.Op == "OK");
+    std::vector<std::string> keys;
+    for (auto const& field : answer.Payload)
+        keys.push_back(field.first);
+    CHECK(keys == std::vector<std::string>{ "name", "guid", "level", "race", "class", "online", "acc", "accname", "btag", "played", "lplayed",
+        "gold", "guild", "zone", "mute", "mutereason", "muteby", "bans", "ban1", "ban2", "ban3", "ban4", "ban5", "mutes", "mute1", "mute2",
+        "mute3" });
+    CHECK(FindField(answer.Payload, "online") == "1");
+    CHECK(FindField(answer.Payload, "gold") == "12345678");
+    CHECK(FindField(answer.Payload, "zone") == "1637");
+    CHECK(FindField(answer.Payload, "mute") == "1796025600");
+    CHECK(FindField(answer.Payload, "bans") == "6");
+    CHECK(FindField(answer.Payload, "ban1") == "a,1796000000,0,1,Ana  the GM," + std::string(80, 'a'));
+    CHECK(FindField(answer.Payload, "ban2") == "c,1795999999,1796100000,0,Ana  the GM," + std::string(79, 'x'));
+    CHECK(FindField(answer.Payload, "mutes") == "4");
+    CHECK(FindField(answer.Payload, "mute1") == "1795000000,60,Bo,caps, again");
+
+    info.Online = false;
+    info.MuteTime = -2700;
+    info.Guild.clear();
+    info.BattleTag.clear();
+    info.Bans.clear();
+    info.BanCount = 0;
+    Message const offline = CharInfoMessage(3, info, false, 1796022000);
+    CHECK(FindField(offline.Payload, "online") == "0");
+    CHECK_FALSE(FindField(offline.Payload, "zone").has_value());
+    CHECK_FALSE(FindField(offline.Payload, "guild").has_value());
+    CHECK_FALSE(FindField(offline.Payload, "btag").has_value());
+    CHECK(FindField(offline.Payload, "mute") == "45");
+    CHECK(FindField(offline.Payload, "mutepending") == "1");
+    CHECK(FindField(offline.Payload, "mutereason") == "spam");
+    CHECK(FindField(offline.Payload, "bans") == "0");
+    CHECK_FALSE(FindField(offline.Payload, "ban1").has_value());
+
+    info.MuteTime = 1796000000;
+    Message const expired = CharInfoMessage(3, info, false, 1796022000);
+    CHECK(FindField(expired.Payload, "mute") == "0");
+    CHECK_FALSE(FindField(expired.Payload, "mutepending").has_value());
+    CHECK_FALSE(FindField(expired.Payload, "mutereason").has_value());
+    CHECK_FALSE(FindField(expired.Payload, "muteby").has_value());
+}
+
+TEST_CASE("NOTES is a server message with id 0: character guid, total and up to three notes as time, author and body", "[admin][addon]")
+{
+    Trinity::Admin::AddonNotesRequest notes{ .ViewerGuid = 9, .CharacterGuid = 42, .Total = 5, .Notes = {
+        { .CreatedAtUnix = 1796022000, .Author = "ana@example.org", .Body = "Warned; twice" }, { .CreatedAtUnix = 1796000000, .Author = "#12", .Body = "ok" } } };
+
+    Message const message = NotesMessage(notes);
+
+    CHECK(message.Id == 0);
+    CHECK(message.Op == "NOTES");
+    Optional<std::vector<std::string>> frames = Encode(message);
+    REQUIRE(frames.has_value());
+    CHECK(*frames == std::vector<std::string>{ "v1|0|1/1|NOTES|guid=42;total=5;n1=1796022000,ana@example.org,Warned%3B twice;n2=1796000000,#12,ok" });
 }

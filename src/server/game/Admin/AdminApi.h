@@ -48,6 +48,9 @@ constexpr uint32 MaxMuteMinutes = 525600;
 constexpr std::size_t MaxAnnounceTextLength = 255;
 constexpr std::size_t MaxAddonPushTextBytes = 500;
 constexpr std::size_t MaxAddonPushFromBytes = 64;
+constexpr std::size_t MaxAddonNotes = 3;
+constexpr std::size_t MaxAddonNoteAuthorBytes = 255;
+constexpr std::size_t MaxAddonNoteBodyBytes = 200;
 constexpr uint32 DefaultLauncherAnnouncementSeconds = 86400;
 constexpr uint32 MaxSpawnDespawnSeconds = 604800;
 constexpr float MaxSpawnSearchRadius = 250.0f;
@@ -56,7 +59,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 18 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 19 };
 
 struct HandshakeResponse
 {
@@ -101,7 +104,8 @@ enum class Operation : uint8
     GetQuestHolders,
     GetAuras,
     GetCooldowns,
-    AddonPush
+    AddonPush,
+    AddonNotes
 };
 
 enum class BanTarget : uint32
@@ -396,6 +400,21 @@ struct AddonPushRequest
     std::string From;
 };
 
+struct AddonNote
+{
+    int64 CreatedAtUnix = 0;
+    std::string Author;
+    std::string Body;
+};
+
+struct AddonNotesRequest
+{
+    uint64 ViewerGuid = 0;
+    uint64 CharacterGuid = 0;
+    uint32 Total = 0;
+    std::vector<AddonNote> Notes;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -429,6 +448,7 @@ struct AdminRequest
     GetAurasRequest GetAuras;
     GetCooldownsRequest GetCooldowns;
     AddonPushRequest AddonPush;
+    AddonNotesRequest AddonNotes;
 };
 
 struct StackableGrant
@@ -916,6 +936,11 @@ struct AddonPushResponse
     std::string CharacterName;
 };
 
+struct AddonNotesResponse
+{
+    std::string ViewerName;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -924,7 +949,7 @@ struct AdminResponse
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
         GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse, GetAurasResponse,
-        GetCooldownsResponse, AddonPushResponse> Result;
+        GetCooldownsResponse, AddonPushResponse, AddonNotesResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -954,7 +979,30 @@ struct ShutdownCancelledEvent
 {
 };
 
-using EventKind = std::variant<PlayerLoginEvent, PlayerLogoutEvent, ShutdownCountdownEvent, ShutdownCancelledEvent>;
+struct AddonActionEvent
+{
+    uint32 BattlenetAccountId = 0;
+    uint32 GameAccountId = 0;
+    uint64 CharacterGuid = 0;
+    std::string Action;
+    uint64 TargetGuid = 0;
+    std::string TargetName;
+    std::string ParametersJson;
+    std::string Reason;
+    std::string Result;
+    uint32 MessageId = 0;
+};
+
+struct AddonCharacterViewedEvent
+{
+    uint32 BattlenetAccountId = 0;
+    uint32 GameAccountId = 0;
+    uint64 ViewerGuid = 0;
+    uint64 CharacterGuid = 0;
+};
+
+using EventKind = std::variant<PlayerLoginEvent, PlayerLogoutEvent, ShutdownCountdownEvent, ShutdownCancelledEvent, AddonActionEvent,
+    AddonCharacterViewedEvent>;
 
 struct Event
 {

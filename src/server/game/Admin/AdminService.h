@@ -101,6 +101,9 @@ public:
 
     EventBus& GetEvents() { return _events; }
 
+    std::future<AdminResponse> Submit(AdminRequest request, uint8 securityLevel, std::set<uint32> permissions);
+    void Publish(EventKind const& event);
+
     void PlayerLoggedIn(uint64 characterGuid, std::string_view characterName, uint32 accountId);
     void PlayerLoggedOut(uint64 characterGuid, std::string_view characterName, uint32 accountId);
     void ShutdownScheduled(uint32 secondsLeft, bool restart, std::string_view reason);
@@ -115,6 +118,7 @@ private:
         AdminRequest Request;
         uint8 SecurityLevel = 0;
         PreparedQueryResult Permissions;
+        Optional<std::set<uint32>> Granted;
         std::promise<AdminResponse> Response;
     };
 
@@ -164,6 +168,7 @@ private:
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     AdminResponse AddonPush(AdminRequest const& request);
+    AdminResponse AddonNotes(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
     ListOnlinePlayersResponse ListOnlinePlayers() const;
     GetCharacterResponse GetCharacter(GetCharacterRequest const& request) const;

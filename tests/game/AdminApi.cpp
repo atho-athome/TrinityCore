@@ -1290,11 +1290,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.17, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.19, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":18},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":19},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1329,6 +1329,26 @@ TEST_CASE("A shutdown cancelled event carries nothing but its kind", "[admin]")
     Event event{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = ShutdownCancelledEvent{} };
 
     CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022000","shutdownCancelled":{}})");
+}
+
+TEST_CASE("An addon action event names the acting accounts and character, the action, its target, parameters, reason and result", "[admin]")
+{
+    Event event{ .RealmId = 2, .OccurredAtUnix = 1796022000, .Kind = AddonActionEvent{ .BattlenetAccountId = 3, .GameAccountId = 5,
+        .CharacterGuid = 18446744073709551615ull, .Action = "ban", .TargetGuid = 42, .TargetName = "Thrall",
+        .ParametersJson = R"({"banTarget":"account"})", .Reason = "gold \"selling\"", .Result = "already_banned", .MessageId = 65535 } };
+
+    CHECK(ToJson(event) == R"({"realmId":2,"occurredAtUnix":"1796022000","addonAction":{"battlenetAccountId":3,"gameAccountId":5,)"
+        R"("characterGuid":"18446744073709551615","action":"ban","targetGuid":"42","targetName":"Thrall",)"
+        R"("parametersJson":"{\"banTarget\":\"account\"}","reason":"gold \"selling\"","result":"already_banned","messageId":65535}})");
+}
+
+TEST_CASE("An addon character viewed event names the viewing accounts and character and the viewed character", "[admin]")
+{
+    Event event{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = AddonCharacterViewedEvent{ .BattlenetAccountId = 3, .GameAccountId = 5,
+        .ViewerGuid = 7, .CharacterGuid = 18446744073709551615ull } };
+
+    CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022000","addonCharacterViewed":{"battlenetAccountId":3,"gameAccountId":5,)"
+        R"("viewerGuid":"7","characterGuid":"18446744073709551615"}})");
 }
 
 TEST_CASE("The HTTP status follows the outcome", "[admin]")
@@ -1541,7 +1561,7 @@ TEST_CASE("The JSON written for each event matches the field names of admin_api.
 {
     std::string proto = ReadAdminProto();
     std::vector<std::string> eventFields = ProtoJsonNames(ProtoBlock(proto, "message", "Event"));
-    REQUIRE(eventFields.size() == 6);
+    REQUIRE(eventFields.size() == 8);
 
     auto check = [&](Event const& event, std::size_t kindField, std::string const& message)
     {
@@ -1556,6 +1576,10 @@ TEST_CASE("The JSON written for each event matches the field names of admin_api.
     check(Event{ .Kind = PlayerLogoutEvent{} }, 3, "PlayerLogoutEvent");
     check(Event{ .Kind = ShutdownCountdownEvent{} }, 4, "ShutdownCountdownEvent");
     check(Event{ .Kind = ShutdownCancelledEvent{} }, 5, "ShutdownCancelledEvent");
+    check(Event{ .Kind = AddonActionEvent{} }, 6, "AddonActionEvent");
+    check(Event{ .Kind = AddonCharacterViewedEvent{} }, 7, "AddonCharacterViewedEvent");
+    check(Event{ .Kind = AddonActionEvent{} }, 6, "AddonActionEvent");
+    check(Event{ .Kind = AddonCharacterViewedEvent{} }, 7, "AddonCharacterViewedEvent");
 }
 
 TEST_CASE("Rejection codes are written with the enum names of admin_api.proto", "[admin]")
@@ -3362,4 +3386,82 @@ TEST_CASE("An AddonPush answer names the character, and a push to a character wi
 
     std::string json = ToJson(Reject("req-45", RejectionCode::Conflict, RejectionDetail::AddonNotConnected, "Ana has no admin addon connected"));
     CHECK(json.find(R"("detail":"REJECTION_DETAIL_ADDON_NOT_CONNECTED")") != std::string::npos);
+}
+
+TEST_CASE("An AddonNotes request names the viewer, the character, the total and up to three notes with time, author and trimmed body", "[admin]")
+{
+    auto parsed = ParseAdminRequest(OperationJson("addonNotes", R"({"viewerGuid":"7","characterGuid":"42","total":5,"notes":[)"
+        R"({"createdAtUnix":"1796022000","author":"ana@example.org","body":"  Warned for spam  "},)"
+        R"({"createdAtUnix":1796021000,"author":"#12","body":"line one\nline two"}]})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(parsed));
+    AdminRequest const& request = std::get<AdminRequest>(parsed);
+    CHECK(request.Op == Operation::AddonNotes);
+    CHECK(request.AddonNotes.ViewerGuid == 7);
+    CHECK(request.AddonNotes.CharacterGuid == 42);
+    CHECK(request.AddonNotes.Total == 5);
+    REQUIRE(request.AddonNotes.Notes.size() == 2);
+    CHECK(request.AddonNotes.Notes[0].CreatedAtUnix == 1796022000);
+    CHECK(request.AddonNotes.Notes[0].Author == "ana@example.org");
+    CHECK(request.AddonNotes.Notes[0].Body == "Warned for spam");
+    CHECK(request.AddonNotes.Notes[1].Author == "#12");
+    CHECK(request.AddonNotes.Notes[1].Body == "line one line two");
+
+    auto snake = ParseAdminRequest(OperationJson("addon_notes", R"({"viewer_guid":7,"character_guid":42,"total":0})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(snake));
+    CHECK(std::get<AdminRequest>(snake).AddonNotes.Notes.empty());
+
+    auto longest = ParseAdminRequest(OperationJson("addonNotes", R"({"viewerGuid":7,"characterGuid":42,"total":3,"notes":[)"
+        R"({"createdAtUnix":1,"author":")" + std::string(255, 'a') + R"(","body":")" + std::string(200, 'b') + R"("},)"
+        R"({"createdAtUnix":2,"author":"b","body":"c"},{"createdAtUnix":3,"author":"d","body":"e"}]})"));
+    CHECK(std::holds_alternative<AdminRequest>(longest));
+}
+
+TEST_CASE("Security: an AddonNotes request with more than three notes, a total below the notes, an empty or too long author or body is rejected as invalid", "[admin][security]")
+{
+    std::string const note = R"({"createdAtUnix":1,"author":"a","body":"b"})";
+    std::vector<std::string> const bodies = {
+        R"({"characterGuid":42,"total":0})",
+        R"({"viewerGuid":0,"characterGuid":42,"total":0})",
+        R"({"viewerGuid":7,"total":0})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":4,"notes":[)" + note + "," + note + "," + note + "," + note + "]}",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[)" + note + "," + note + "]}",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":{}})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[7]})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"createdAtUnix":1,"author":" ","body":"b"}]})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"createdAtUnix":1,"body":"b"}]})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"createdAtUnix":1,"author":")" + std::string(256, 'a') + R"(","body":"b"}]})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"createdAtUnix":1,"author":"a\tb","body":"b"}]})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"createdAtUnix":1,"author":"a","body":"  "}]})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"createdAtUnix":1,"author":"a","body":")" + std::string(201, 'b') + R"("}]})",
+        "{\"viewerGuid\":7,\"characterGuid\":42,\"total\":1,\"notes\":[{\"createdAtUnix\":1,\"author\":\"a\",\"body\":\"\xC3\x28\"}]}",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"author":"a","body":"b"}]})",
+        R"({"viewerGuid":7,"characterGuid":42,"total":1,"notes":[{"createdAtUnix":"9223372036854775808","author":"a","body":"b"}]})" };
+
+    for (std::string const& body : bodies)
+    {
+        INFO(body);
+        CHECK(RejectionOf(OperationJson("addonNotes", body)).Code == RejectionCode::InvalidRequest);
+    }
+}
+
+TEST_CASE("AddonNotes needs the character view permission", "[admin][security]")
+{
+    std::set<uint32> viewer = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_CHAR_VIEW };
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW_SENSITIVE, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_SANCTION, rbac::RBAC_PERM_ADMIN_ANNOUNCE,
+        rbac::RBAC_PERM_ADMIN_ADDON_USE };
+
+    CHECK_FALSE(CheckPermission(Operation::AddonNotes, viewer).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::AddonNotes, everythingElse);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1106);
+
+    CHECK(OperationName(Operation::AddonNotes) == "addonNotes");
+}
+
+TEST_CASE("An AddonNotes answer names the viewer", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-46", .Result = AddonNotesResponse{ .ViewerName = "Ana" } })
+        == R"({"requestId":"req-46","addonNotes":{"viewerName":"Ana"}})");
 }
