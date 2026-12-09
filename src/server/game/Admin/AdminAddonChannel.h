@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <variant>
 
 class Player;
 class WorldSession;
@@ -219,6 +220,23 @@ struct Location
     uint32 PhaseId = 0;
 };
 
+enum class SpawnPosition : uint8
+{
+    Self,
+    Offset,
+    Map
+};
+
+struct SpawnPlace
+{
+    SpawnPosition Position = SpawnPosition::Self;
+    float Front = 0.0f;
+    float Right = 0.0f;
+    uint32 MapId = 0;
+    float X = 0.0f;
+    float Y = 0.0f;
+};
+
 struct DetachedAction
 {
     std::future<AdminResponse> Response;
@@ -258,6 +276,8 @@ TC_GAME_API Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hi
 TC_GAME_API void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit);
 
 TC_GAME_API Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response);
+
+TC_GAME_API std::pair<float, float> OffsetPoint(Location const& from, float front, float right);
 
 TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now);
 
@@ -302,6 +322,7 @@ public:
         virtual std::vector<ItemHit> FindItems(ItemQuery const& query) = 0;
         virtual std::vector<CreatureHit> FindCreatures(ItemQuery const& query) = 0;
         virtual Optional<Location> Whereabouts() = 0;
+        virtual std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -329,6 +350,8 @@ private:
     bool TakeSearchToken(Clock::time_point now);
     Optional<Message> RunNearby(Message const& request, Clock::time_point now);
     AdminRequest AdminRequestFor(Message const& request, Actor const& actor);
+    Optional<Message> RunSpawn(Message const& request);
+    void AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
     void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
@@ -405,6 +428,7 @@ public:
     std::vector<ItemHit> FindItems(ItemQuery const& query) override;
     std::vector<CreatureHit> FindCreatures(ItemQuery const& query) override;
     Optional<Location> Whereabouts() override;
+    std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

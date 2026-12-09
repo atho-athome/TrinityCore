@@ -201,6 +201,11 @@ std::string_view ErrorCodeName(ErrorCode code)
         case ErrorCode::IpNotKnown: return "ip_not_known";
         case ErrorCode::Unavailable: return "unavailable";
         case ErrorCode::ItemNotFound: return "item_not_found";
+        case ErrorCode::CreatureNotFound: return "creature_not_found";
+        case ErrorCode::SpawnNotFound: return "spawn_not_found";
+        case ErrorCode::NoGround: return "no_ground";
+        case ErrorCode::GridNotLoaded: return "grid_not_loaded";
+        case ErrorCode::MapNotPersistent: return "map_not_persistent";
     }
     return "bad_frame";
 }
