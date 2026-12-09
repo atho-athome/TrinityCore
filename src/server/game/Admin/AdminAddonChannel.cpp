@@ -434,6 +434,24 @@ Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
     return message;
 }
 
+void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
+{
+    auto byEntry = [](ItemHit const& left, ItemHit const& right) { return left.Entry < right.Entry; };
+    if (hits.size() <= MaxItemSearchHits)
+    {
+        hits.push_back(std::move(hit));
+        std::ranges::push_heap(hits, byEntry);
+        return;
+    }
+
+    if (hit.Entry >= hits.front().Entry)
+        return;
+
+    std::ranges::pop_heap(hits, byEntry);
+    hits.back() = std::move(hit);
+    std::ranges::push_heap(hits, byEntry);
+}
+
 Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now)
 {
     Message message{ .Id = id, .Op = "OK" };
@@ -851,26 +869,34 @@ bool Channel::Push(Message const& message)
     return true;
 }
 
-bool Channel::TakeToken(Clock::time_point now)
+namespace
 {
-    constexpr uint64 CapacityMicros = RateLimitBurst * MicrosPerToken;
+bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefill, Clock::time_point now, uint64 burst, uint64 perSecond)
+{
+    uint64 const capacityMicros = burst * MicrosPerToken;
 
-    if (_lastRefill && now > *_lastRefill)
+    if (lastRefill && now > *lastRefill)
     {
-        uint64 elapsed = uint64(std::chrono::duration_cast<std::chrono::microseconds>(now - *_lastRefill).count());
-        _tokenMicros = std::min(CapacityMicros, _tokenMicros + std::min(elapsed, CapacityMicros) * RateLimitPerSecond);
+        uint64 elapsed = uint64(std::chrono::duration_cast<std::chrono::microseconds>(now - *lastRefill).count());
+        tokenMicros = std::min(capacityMicros, tokenMicros + std::min(elapsed, capacityMicros) * perSecond);
     }
-    if (!_lastRefill || now > *_lastRefill)
-        _lastRefill = now;
+    if (!lastRefill || now > *lastRefill)
+        lastRefill = now;
 
-    if (_tokenMicros < MicrosPerToken)
+    if (tokenMicros < MicrosPerToken)
         return false;
 
-    _tokenMicros -= MicrosPerToken;
+    tokenMicros -= MicrosPerToken;
     return true;
 }
+}
 
-Optional<Message> Channel::Run(Message const& request)
+bool Channel::TakeToken(Clock::time_point now)
+{
+    return TakeBucketToken(_tokenMicros, _lastRefill, now, RateLimitBurst, RateLimitPerSecond);
+}
+
+Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
 {
     if (request.Op == "HELLO")
     {
@@ -890,7 +916,7 @@ Optional<Message> Channel::Run(Message const& request)
         return RunTarget(request, *op);
 
     if (request.Op == "ITEMSEARCH")
-        return RunItemSearch(request);
+        return RunItemSearch(request, now);
 
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
@@ -939,7 +965,7 @@ Optional<Message> Channel::Run(Message const& request)
 
 bool Channel::Answer(Message const& request, Clock::time_point now)
 {
-    Optional<Message> answer = Run(request);
+    Optional<Message> answer = Run(request, now);
     if (!answer)
         return false;
 
@@ -1064,7 +1090,7 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
     return {};
 }
 
-Message Channel::RunItemSearch(Message const& request)
+Message Channel::RunItemSearch(Message const& request, Clock::time_point now)
 {
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_ITEM_GRANT))
         return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_ITEM_GRANT);
@@ -1072,6 +1098,9 @@ Message Channel::RunItemSearch(Message const& request)
     Optional<ItemQuery> query = ParseItemQuery(request.Payload);
     if (!query)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, ItemSearchBurst, ItemSearchPerSecond))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
 
     return ItemSearchMessage(request.Id, _session.FindItems(*query));
 }
@@ -1530,7 +1559,7 @@ std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
 
     for (auto const& [entry, item] : sObjectMgr->GetItemTemplateStore())
         if (ItemNameMatches(item.GetName(locale), query))
-            hits.push_back(hit(item));
+            KeepItemHit(hits, hit(item));
     return hits;
 }
 

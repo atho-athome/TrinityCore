@@ -80,6 +80,10 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
 - Per session at most **20 frames per second** on average with bursts of up to **40** (token bucket, 40 tokens,
   20 per second). Frames over the limit are dropped. The first dropped frame of a burst is answered with
   `ERR code=rate_limited` (id of that frame); the next ones get no answer until the bucket has tokens again.
+- `ITEMSEARCH` searches the item templates on the game thread, so it has its own, stricter limit on top of that:
+  at most **2 searches per second** on average with bursts of up to **8** per session (token bucket, 8 tokens,
+  2 per second). A search over it is answered with `ERR code=rate_limited` (id of that request) every time and searches
+  nothing; a request refused with `permission_denied` or `invalid` takes no search token.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
@@ -240,6 +244,8 @@ Both need `ADMIN_ADDON_USE` (1101) and `ADMIN_ITEM_GRANT` (1109); without 1109 t
   (0 or 1 hit). Anything else needs at least 3 bytes and matches the item name in the session's locale (falling back
   to enUS) as a case-insensitive substring. Otherwise `invalid`.
 - `ITEMSEARCH` is not audited and needs no audit stream.
+- `ITEMSEARCH` is limited to 2 searches per second with bursts of 8, see "Rate limit and repeats"; over it the answer
+  is `ERR code=rate_limited`.
 - `GIVEITEM`: `name` and `reason` as for the target panel operations; `item` and `count` are digits only, no sign,
   `1`..`4294967295`. An unknown or deleted character gets `ERR code=not_found`, an unknown item
   `ERR code=item_not_found`, a grant that would need more mails than one request may send `ERR code=invalid`, an

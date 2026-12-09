@@ -1466,6 +1466,61 @@ TEST_CASE("A repeated ITEMSEARCH is searched again", "[admin][addon]")
     CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|count=0", "v1|1|1/1|OK|count=1;i1=19019,5,Donnerzorn" });
 }
 
+TEST_CASE("Security: ITEMSEARCH allows bursts of 8 and 2 searches per second, answers more with rate_limited and searches nothing for them", "[admin][addon][security]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 10; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+    CHECK(session.Searches.size() == ItemSearchBurst);
+    REQUIRE(session.Sent.size() == 10);
+    CHECK(session.Sent[7] == "v1|8|1/1|OK|count=0");
+    CHECK(session.Sent[8] == "v1|9|1/1|ERR|code=rate_limited");
+    CHECK(session.Sent[9] == "v1|10|1/1|ERR|code=rate_limited");
+
+    channel.Receive("v1|11|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::milliseconds(499));
+    CHECK(session.Sent.back() == "v1|11|1/1|ERR|code=rate_limited");
+    channel.Receive("v1|12|1/1|ITEMSEARCH|q=Donnerzorn", Start + std::chrono::milliseconds(500));
+    CHECK(session.Sent.back() == "v1|12|1/1|OK|count=0");
+    CHECK(session.Searches.size() == ItemSearchBurst + 1);
+}
+
+TEST_CASE("Security: ITEMSEARCH requests refused with permission_denied or invalid take no search token", "[admin][addon][security]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 20; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=ab", Start);
+    channel.Receive("v1|21|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+
+    CHECK(session.Searches.size() == 1);
+    CHECK(session.Sent.back() == "v1|21|1/1|OK|count=0");
+}
+
+TEST_CASE("Security: an item search keeps only the 21 lowest entries however many items match", "[admin][addon][security]")
+{
+    std::vector<ItemHit> hits;
+    for (uint32 entry = 100000; entry > 0; --entry)
+        KeepItemHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
+    for (uint32 entry = 200000; entry > 100000; --entry)
+        KeepItemHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
+
+    REQUIRE(hits.size() == MaxItemSearchHits + 1);
+    std::vector<uint32> entries;
+    for (ItemHit const& hit : hits)
+        entries.push_back(hit.Entry);
+    std::ranges::sort(entries);
+    for (uint32 i = 0; i < entries.size(); ++i)
+        CHECK(entries[i] == i + 1);
+
+    Message message = ItemSearchMessage(1, hits);
+    CHECK(FindField(message.Payload, "count") == "20");
+    CHECK(FindField(message.Payload, "more") == "1");
+    CHECK(FindField(message.Payload, "i20") == "20,1,Item");
+}
+
 TEST_CASE("A refused GIVEITEM is answered with not_found, item_not_found, invalid, failed or unavailable and audited with the item and count", "[admin][addon]")
 {
     using namespace Trinity::Admin;

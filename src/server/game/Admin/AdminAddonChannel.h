@@ -49,6 +49,8 @@ constexpr uint32 MaxBanMinutes = std::numeric_limits<uint32>::max() / 60;
 constexpr std::size_t MinItemQueryBytes = 3;
 constexpr std::size_t MaxItemQueryBytes = 64;
 constexpr std::size_t MaxItemSearchHits = 20;
+constexpr uint64 ItemSearchBurst = 8;
+constexpr uint64 ItemSearchPerSecond = 2;
 
 enum class Route : uint8
 {
@@ -228,6 +230,8 @@ TC_GAME_API bool ItemNameMatches(std::string_view name, ItemQuery const& query);
 
 TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
 
+TC_GAME_API void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit);
+
 TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now);
 
 TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);
@@ -288,10 +292,10 @@ private:
     bool Answer(Message const& request, Clock::time_point now);
     void SendError(ErrorCode code, uint16 id);
     void Send(std::vector<std::string> const& frames);
-    Optional<Message> Run(Message const& request);
+    Optional<Message> Run(Message const& request, Clock::time_point now);
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
-    Message RunItemSearch(Message const& request);
+    Message RunItemSearch(Message const& request, Clock::time_point now);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
     void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
@@ -329,6 +333,8 @@ private:
     uint32 _submitted = 0;
     uint64 _tokenMicros = RateLimitBurst * MicrosPerToken;
     Optional<Clock::time_point> _lastRefill;
+    uint64 _searchTokenMicros = ItemSearchBurst * MicrosPerToken;
+    Optional<Clock::time_point> _lastSearchRefill;
     bool _rateLimitAnswered = false;
     bool _helloCompleted = false;
 };
