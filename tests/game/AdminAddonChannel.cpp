@@ -18,6 +18,7 @@
 #include "tc_catch2.h"
 
 #include "AdminAddonChannel.h"
+#include "AdminApi.h"
 #include "RBAC.h"
 #include "Ruleset.h"
 #include "StringFormat.h"
@@ -460,7 +461,7 @@ TEST_CASE("Pushes reach only a session that completed HELLO and still holds ADMI
 {
     FakeSession session = Gm();
     Channel channel(session);
-    Message const push = PushMessage("message", "Hi", "Ops");
+    Message const push = PushMessage(Trinity::Admin::AddonPushKind::Message, "Hi", "Ops");
 
     CHECK_FALSE(channel.Push(push));
     channel.Receive("v1|1|1/1|HELLO|proto=0", Start);
@@ -481,11 +482,11 @@ TEST_CASE("PUSH and RESTART are server messages with id 0 and their fields in or
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
     session.Sent.clear();
 
-    CHECK(channel.Push(PushMessage("task", "Check ticket 12; then reply", "Ana")));
+    CHECK(channel.Push(PushMessage(Trinity::Admin::AddonPushKind::Task, "Check ticket 12; then reply", "Ana")));
     CHECK(channel.Push(RestartMessage({ .InSeconds = 300, .Restart = true, .Reason = "Patch 1.2" })));
     CHECK(channel.Push(RestartMessage({ .InSeconds = 60 })));
     CHECK(channel.Push(RestartMessage({ .Cancel = true })));
-    CHECK(channel.Push(PushMessage("message", std::string(500, 'x'), "Ops")));
+    CHECK(channel.Push(PushMessage(Trinity::Admin::AddonPushKind::Message, std::string(500, 'x'), "Ops")));
 
     REQUIRE(session.Sent.size() == 7);
     CHECK(session.Sent[0] == "v1|0|1/1|PUSH|kind=task;text=Check ticket 12%3B then reply;from=Ana");

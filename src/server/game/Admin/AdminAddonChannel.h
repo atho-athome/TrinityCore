@@ -27,6 +27,11 @@
 class Player;
 class WorldSession;
 
+namespace Trinity::Admin
+{
+enum class AddonPushKind : uint32;
+}
+
 namespace Trinity::Admin::Addon
 {
 constexpr uint64 RateLimitBurst = 40;
@@ -95,7 +100,9 @@ TC_GAME_API Optional<ToolbarOp> ToolbarOpFromName(std::string_view op);
 
 TC_GAME_API Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields);
 
-TC_GAME_API Message PushMessage(std::string_view kind, std::string_view text, std::string_view from);
+TC_GAME_API std::string_view PushKindName(AddonPushKind kind);
+
+TC_GAME_API Message PushMessage(AddonPushKind kind, std::string_view text, std::string_view from);
 
 TC_GAME_API Message RestartMessage(RestartNotice const& notice);
 

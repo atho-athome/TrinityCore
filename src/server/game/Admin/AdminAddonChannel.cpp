@@ -128,9 +128,14 @@ Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields)
     return {};
 }
 
-Message PushMessage(std::string_view kind, std::string_view text, std::string_view from)
+std::string_view PushKindName(AddonPushKind kind)
 {
-    return Message{ .Id = 0, .Op = "PUSH", .Payload = { { "kind", std::string(kind) }, { "text", std::string(text) }, { "from", std::string(from) } } };
+    return kind == AddonPushKind::Task ? "task" : "message";
+}
+
+Message PushMessage(AddonPushKind kind, std::string_view text, std::string_view from)
+{
+    return Message{ .Id = 0, .Op = "PUSH", .Payload = { { "kind", std::string(PushKindName(kind)) }, { "text", std::string(text) }, { "from", std::string(from) } } };
 }
 
 Message RestartMessage(RestartNotice const& notice)

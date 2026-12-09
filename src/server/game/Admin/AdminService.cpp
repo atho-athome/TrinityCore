@@ -2070,13 +2070,12 @@ AdminResponse AdminService::AddonPush(AdminRequest const& request)
             Trinity::StringFormat("addonPush.characterGuid {} is not online", push.CharacterGuid));
 
     Addon::WorldSessionChannel* channel = player->GetSession()->GetAdminAddonChannel();
-    std::string_view kind = push.Kind == AddonPushKind::Task ? "task" : "message";
-    if (!channel || !channel->Push(Addon::PushMessage(kind, push.Text, push.From)))
+    if (!channel || !channel->Push(Addon::PushMessage(push.Kind, push.Text, push.From)))
         return Reject(request.Context.RequestId, RejectionCode::Conflict, RejectionDetail::AddonNotConnected,
             Trinity::StringFormat("addonPush.characterGuid {} has no admin addon connected", push.CharacterGuid));
 
     TC_LOG_INFO("server.admin", "Request {}: operator account {} pushes a {} from {} to character {} ({}): {}", request.Context.RequestId,
-        request.Context.OperatorAccountId, kind, push.From, push.CharacterGuid, name, push.Text);
+        request.Context.OperatorAccountId, Addon::PushKindName(push.Kind), push.From, push.CharacterGuid, name, push.Text);
     return { .RequestId = request.Context.RequestId, .Result = AddonPushResponse{ .CharacterName = name } };
 }
 
