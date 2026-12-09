@@ -225,6 +225,132 @@ field mailed=1
 frame v1|43|1/1|OK|name=Feuerfaust;item=19019;count=2;bags=1;mailed=1
 end
 
+encode npcsearch_request
+id 51
+op NPCSEARCH
+field q=Hogger
+frame v1|51|1/1|NPCSEARCH|q=Hogger
+end
+
+encode npcsearch_answer
+id 51
+op OK
+field count=2
+field c1=448,11,11,Hogger
+field c2=46254,24,24,Hogger, der Ausbrecher
+frame v1|51|1/1|OK|count=2;c1=448,11,11,Hogger;c2=46254,24,24,Hogger, der Ausbrecher
+end
+
+encode spawn_request_self
+id 52
+op SPAWN
+field entry=448
+field persistent=0
+field reason=Event; Ticket #12
+frame v1|52|1/1|SPAWN|entry=448;persistent=0;reason=Event%3B Ticket #12
+end
+
+encode spawn_request_offset
+id 53
+op SPAWN
+field entry=448
+field persistent=0
+field reason=Event
+field front=5
+field right=-2.5
+frame v1|53|1/1|SPAWN|entry=448;persistent=0;reason=Event;front=5;right=-2.5
+end
+
+encode spawn_request_map
+id 54
+op SPAWN
+field entry=448
+field persistent=1
+field reason=Neuer Spawn
+field map=0
+field x=-9465.52
+field y=64.37
+frame v1|54|1/1|SPAWN|entry=448;persistent=1;reason=Neuer Spawn;map=0;x=-9465.52;y=64.37
+end
+
+encode spawn_answer_temporary
+id 53
+op OK
+field entry=448
+field name=Hogger
+field guid=Creature-0-1-0-12-448-0000000042
+field map=0
+field x=-9455.10
+field y=61.25
+field z=56.91
+frame v1|53|1/1|OK|entry=448;name=Hogger;guid=Creature-0-1-0-12-448-0000000042;map=0;x=-9455.10;y=61.25;z=56.91
+end
+
+encode spawn_answer_persistent
+id 54
+op OK
+field entry=448
+field name=Hogger
+field spawnid=3110567
+field map=0
+field x=-9465.52
+field y=64.37
+field z=57.03
+frame v1|54|1/1|OK|entry=448;name=Hogger;spawnid=3110567;map=0;x=-9465.52;y=64.37;z=57.03
+end
+
+encode nearby_request
+id 55
+op NEARBY
+field radius=30
+frame v1|55|1/1|NEARBY|radius=30
+end
+
+encode nearby_answer
+id 55
+op OK
+field count=3
+field s1=3110567,Creature-0-1-0-12-448-0000000017,448,4.2,alive,Hogger
+field s2=0,Creature-0-1-0-12-448-0000000042,448,11.0,alive,Hogger
+field s3=80211,,46254,27.9,grid_not_loaded,Hogger, der Ausbrecher
+frame v1|55|1/1|OK|count=3;s1=3110567,Creature-0-1-0-12-448-0000000017,448,4.2,alive,Hogger;s2=0,Creature-0-1-0-12-448-0000000042,448,11.0,alive,Hogger;s3=80211,,46254,27.9,grid_not_loaded,Hogger, der Ausbrecher
+end
+
+encode movespawn_request
+id 56
+op MOVESPAWN
+field guid=Creature-0-1-0-12-448-0000000042
+field reason=Steht im Weg
+frame v1|56|1/1|MOVESPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Steht im Weg
+end
+
+encode movespawn_answer
+id 56
+op OK
+field guid=Creature-0-1-0-12-448-0000000042
+field x=-9460.00
+field y=62.50
+field z=56.80
+frame v1|56|1/1|OK|guid=Creature-0-1-0-12-448-0000000042;x=-9460.00;y=62.50;z=56.80
+end
+
+encode delspawn_request
+id 57
+op DELSPAWN
+field spawnid=3110567
+field reason=Doppelt
+frame v1|57|1/1|DELSPAWN|spawnid=3110567;reason=Doppelt
+end
+
+encode delspawn_answer
+id 57
+op OK
+field spawnid=3110567
+field entry=448
+field removed=1
+frame v1|57|1/1|OK|spawnid=3110567;entry=448;removed=1
+end
+
 encode highest_id
 id 65535
 op HELLO
