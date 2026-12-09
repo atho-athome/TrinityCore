@@ -83,6 +83,16 @@ std::string_view TrimSpaces(std::string_view text)
     return text.substr(first, text.find_last_not_of(Whitespace) - first + 1);
 }
 
+bool AllDigits(std::string_view text)
+{
+    return std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+std::string_view GivenReason(Fields const& fields)
+{
+    return TrimSpaces(FindField(fields, "reason").value_or(""));
+}
+
 Optional<std::string> ReadReason(std::string_view raw)
 {
     std::string reason(TrimSpaces(raw));
@@ -102,7 +112,7 @@ Optional<std::string> ReadReason(std::string_view raw)
 
 Optional<uint32> ReadNumber(std::string_view text, uint32 max)
 {
-    if (text.empty() || text.size() > 10 || !std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
+    if (text.empty() || text.size() > 10 || !AllDigits(text))
         return {};
 
     Optional<uint64> number = Trinity::StringTo<uint64>(text);
@@ -297,11 +307,10 @@ Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields)
             if (fields.size() != 1 || fields[0].first != "rate")
                 return {};
             std::string const& text = fields[0].second;
-            auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
             std::string_view whole = std::string_view(text).substr(0, text.find('.'));
             std::string_view fraction = whole.size() < text.size() ? std::string_view(text).substr(whole.size() + 1) : std::string_view();
-            if (whole.empty() || !std::ranges::all_of(whole, isDigit) || (whole.size() < text.size() && fraction.empty())
-                || !std::ranges::all_of(fraction, isDigit))
+            if (whole.empty() || !AllDigits(whole) || (whole.size() < text.size() && fraction.empty())
+                || !AllDigits(fraction))
                 return {};
             Optional<float> rate = Trinity::StringTo<float>(text);
             if (!rate || *rate < 0.1f || *rate > 50.0f)
@@ -401,7 +410,7 @@ Optional<SearchQuery> ParseSearchQuery(Fields const& fields)
     if (text.empty() || text.size() > MaxSearchQueryBytes)
         return {};
 
-    if (std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
+    if (AllDigits(text))
     {
         Optional<uint32> entry = ReadNumber(text, std::numeric_limits<uint32>::max());
         if (!entry)
@@ -750,10 +759,9 @@ Optional<float> ReadDecimal(std::string_view text)
     std::size_t const point = rest.find('.');
     std::string_view const whole = rest.substr(0, point);
     std::string_view const fraction = point == std::string_view::npos ? std::string_view() : rest.substr(point + 1);
-    auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
-    if (whole.empty() || !std::ranges::all_of(whole, isDigit))
+    if (whole.empty() || !AllDigits(whole))
         return {};
-    if (point != std::string_view::npos && (fraction.empty() || !std::ranges::all_of(fraction, isDigit)))
+    if (point != std::string_view::npos && (fraction.empty() || !AllDigits(fraction)))
         return {};
 
     Optional<float> value = Trinity::StringTo<float>(text);
@@ -797,7 +805,7 @@ Optional<SpawnOrder> ParseSpawnOrder(Fields const& fields)
     else if (order.Place.Position == SpawnPosition::Map)
     {
         std::string_view const map = *FindField(fields, "map");
-        Optional<uint32> mapId = !map.empty() && map.size() <= 10 && std::ranges::all_of(map, [](char c) { return c >= '0' && c <= '9'; })
+        Optional<uint32> mapId = !map.empty() && map.size() <= 10 && AllDigits(map)
             ? Trinity::StringTo<uint32>(map) : Optional<uint32>();
         Optional<float> x = ReadDecimal(*FindField(fields, "x"));
         Optional<float> y = ReadDecimal(*FindField(fields, "y"));
@@ -947,7 +955,7 @@ Optional<SpawnTarget> ParseSpawnTarget(Fields const& fields)
     if (HasExactly(fields, { "spawnid", "reason" }))
     {
         std::string_view const text = *FindField(fields, "spawnid");
-        if (text.empty() || text.size() > 20 || !std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
+        if (text.empty() || text.size() > 20 || !AllDigits(text))
             return {};
         Optional<uint64> spawnId = Trinity::StringTo<uint64>(text);
         if (!spawnId || *spawnId == 0)
@@ -1844,7 +1852,7 @@ void Channel::AuditRefusal(Message const& request, TargetOp op, ErrorCode code)
 {
     std::string name(FindField(request.Payload, "name").value_or(""));
     Optional<CharacterRef> character = name.empty() ? Optional<CharacterRef>() : _session.FindCharacter(name);
-    Audit(request, op, name, character ? character->Guid : 0, "{}", TrimSpaces(FindField(request.Payload, "reason").value_or("")),
+    Audit(request, op, name, character ? character->Guid : 0, "{}", GivenReason(request.Payload),
         ErrorCodeName(code));
 }
 
