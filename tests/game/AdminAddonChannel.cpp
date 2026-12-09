@@ -18,6 +18,7 @@
 #include "tc_catch2.h"
 
 #include "AdminAddonChannel.h"
+#include <map>
 #include "AdminApi.h"
 #include "RBAC.h"
 #include "Ruleset.h"
@@ -126,6 +127,16 @@ struct FakeSession : Channel::Session
     {
         Places.push_back(place);
         return Spot;
+    }
+
+    std::map<uint64, uint32> SpawnMaps{ { 3110567, 0 }, { 80211, 1 } };
+
+    Optional<uint32> CreatureSpawnMap(uint64 spawnId) override
+    {
+        auto itr = SpawnMaps.find(spawnId);
+        if (itr == SpawnMaps.end())
+            return {};
+        return itr->second;
     }
 
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
@@ -2109,4 +2120,269 @@ TEST_CASE("A SPAWN still running when the session ends is audited when it finish
     CHECK(event.Action == "spawn");
     CHECK(event.Result == "success");
     CHECK(event.ParametersJson.ends_with(R"("guid":"Creature-0-1-0-12-448-0000000042","inWorld":true})"));
+}
+
+TEST_CASE("MOVESPAWN and DELSPAWN need ADMIN_WORLD_SPAWN and an audit stream", "[admin][addon][audit]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+    channel.Receive("v1|56|1/1|MOVESPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Steht im Weg", Start);
+    channel.Receive("v1|57|1/1|DELSPAWN|spawnid=3110567;reason=Doppelt", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 2);
+    CHECK(session.Sent[0] == "v1|56|1/1|ERR|code=permission_denied;perm=1110");
+    CHECK(session.Sent[1] == "v1|57|1/1|ERR|code=permission_denied;perm=1110");
+    CHECK(ActionEvent(session, 0).Action == "move_spawn");
+    CHECK(ActionEvent(session, 0).ParametersJson == "{}");
+    CHECK(ActionEvent(session, 0).Reason == "Steht im Weg");
+    CHECK(ActionEvent(session, 0).Result == "permission_denied");
+    CHECK(ActionEvent(session, 1).Action == "delete_spawn");
+    CHECK(ActionEvent(session, 1).Result == "permission_denied");
+
+    FakeSession unaudited = Persister();
+    unaudited.Audit = false;
+    Channel unauditedChannel(unaudited);
+    unauditedChannel.Receive("v1|56|1/1|MOVESPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Steht im Weg", Start);
+    unauditedChannel.Receive("v1|57|1/1|DELSPAWN|spawnid=3110567;reason=Doppelt", Start);
+
+    CHECK(unaudited.Submitted.empty());
+    CHECK(unaudited.Events.empty());
+    REQUIRE(unaudited.Sent.size() == 2);
+    CHECK(unaudited.Sent[0] == "v1|56|1/1|ERR|code=unavailable");
+    CHECK(unaudited.Sent[1] == "v1|57|1/1|ERR|code=unavailable");
+}
+
+TEST_CASE("MOVESPAWN and DELSPAWN take exactly a spawnid or a creature guid and a reason", "[admin][addon][audit]")
+{
+    FakeSession session = Persister();
+    Channel channel(session);
+
+    std::string_view const invalid[] = {
+        "spawnid=3110567",
+        "spawnid=3110567;reason= ",
+        "spawnid=0;reason=Doppelt",
+        "spawnid=-1;reason=Doppelt",
+        "spawnid=31x;reason=Doppelt",
+        "spawnid=123456789012345678901;reason=Doppelt",
+        "guid=;reason=Doppelt",
+        "guid=Hogger;reason=Doppelt",
+        "guid=Player-1-0000002A;reason=Doppelt",
+        "guid=GameObject-0-1-0-12-1617-0000000042;reason=Doppelt",
+        "spawnid=3110567;guid=Creature-0-1-0-12-448-0000000042;reason=Doppelt",
+        "spawnid=3110567;reason=Doppelt;radius=5",
+    };
+    for (std::string_view payload : invalid)
+    {
+        channel.Receive("v1|56|1/1|MOVESPAWN|" + std::string(payload), Start);
+        channel.Receive("v1|57|1/1|DELSPAWN|" + std::string(payload), Start);
+    }
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 2 * std::size(invalid));
+    for (std::size_t i = 0; i < std::size(invalid); ++i)
+    {
+        INFO(invalid[i]);
+        CHECK(session.Sent[2 * i] == "v1|56|1/1|ERR|code=invalid");
+        CHECK(session.Sent[2 * i + 1] == "v1|57|1/1|ERR|code=invalid");
+        CHECK(ActionEvent(session, 2 * i).Action == "move_spawn");
+        CHECK(ActionEvent(session, 2 * i).ParametersJson == "{}");
+        CHECK(ActionEvent(session, 2 * i).Result == "invalid");
+        CHECK(ActionEvent(session, 2 * i + 1).Action == "delete_spawn");
+        CHECK(ActionEvent(session, 2 * i + 1).Result == "invalid");
+    }
+}
+
+TEST_CASE("MOVESPAWN and DELSPAWN of a persistent spawn need ADMIN_WORLD_SPAWN_PERSISTENT", "[admin][addon][audit]")
+{
+    FakeSession session = Spawner();
+    Channel channel(session);
+
+    channel.Receive("v1|56|1/1|MOVESPAWN|spawnid=3110567;reason=Steht im Weg", Start);
+    channel.Receive("v1|57|1/1|DELSPAWN|spawnid=3110567;reason=Doppelt", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 2);
+    CHECK(session.Sent[0] == "v1|56|1/1|ERR|code=permission_denied;perm=1121");
+    CHECK(session.Sent[1] == "v1|57|1/1|ERR|code=permission_denied;perm=1121");
+    CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","spawnId":3110567})");
+    CHECK(ActionEvent(session, 0).Result == "permission_denied");
+    CHECK(ActionEvent(session, 1).ParametersJson == R"({"kind":"creature","spawnId":3110567})");
+    CHECK(ActionEvent(session, 1).Result == "permission_denied");
+}
+
+TEST_CASE("MOVESPAWN moves a temporary creature on the sender's map to the sender via MoveSpawn", "[admin][addon][audit]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Spawner();
+    session.Here = Location{ .MapId = 0, .InstanceId = 3, .X = -9460.0f, .Y = 62.5f, .Z = 56.75f, .Orientation = 1.5f };
+    Channel channel(session);
+
+    channel.Receive("v1|56|1/1|MOVESPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Steht im Weg", Start);
+
+    REQUIRE(session.Submitted.size() == 1);
+    AdminRequest const& admin = session.Submitted[0];
+    CHECK(admin.Op == Operation::MoveSpawn);
+    CHECK(admin.MoveSpawn.Spawn.Kind == SpawnKind::Creature);
+    CHECK(admin.MoveSpawn.Spawn.SpawnId == 0);
+    CHECK(admin.MoveSpawn.Spawn.Guid.ToString() == "Creature-0-1-0-12-448-0000000042");
+    CHECK(admin.MoveSpawn.Spawn.MapId == 0);
+    CHECK(admin.MoveSpawn.Spawn.InstanceId == 3);
+    CHECK(admin.MoveSpawn.PositionX == -9460.0f);
+    CHECK(admin.MoveSpawn.PositionY == 62.5f);
+    CHECK(admin.MoveSpawn.PositionZ == 56.75f);
+    CHECK(admin.MoveSpawn.Orientation == 1.5f);
+    CHECK(admin.MoveSpawn.Reason == "Steht im Weg");
+
+    session.Answer(0, SpawnResult{ .Op = Operation::MoveSpawn, .Spawn = { .Kind = SpawnKind::Creature, .Entry = 448, .Name = "Hogger",
+        .Guid = "Creature-0-1-0-12-448-0000000042", .MapId = 0, .InstanceId = 3, .PositionX = -9460.0f, .PositionY = 62.5f, .PositionZ = 56.8f,
+        .InWorld = true } });
+    channel.Update(Start);
+
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0] == "v1|56|1/1|OK|guid=Creature-0-1-0-12-448-0000000042;x=-9460.00;y=62.50;z=56.80");
+    AddonActionEvent const& event = ActionEvent(session, 0);
+    CHECK(event.Action == "move_spawn");
+    CHECK(event.TargetGuid == 0);
+    CHECK(event.TargetName.empty());
+    CHECK(event.ParametersJson == R"({"kind":"creature","guid":"Creature-0-1-0-12-448-0000000042","mapId":0,"instanceId":3,)"
+        R"("x":-9460.0,"y":62.5,"z":56.75,"orientation":1.5,"inWorld":true})");
+    CHECK(event.Reason == "Steht im Weg");
+    CHECK(event.Result == "success");
+}
+
+TEST_CASE("MOVESPAWN of a persistent spawn needs the sender on its map and answers spawn_not_found for an unknown one", "[admin][addon][audit]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Persister();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|MOVESPAWN|spawnid=80211;reason=Hier", Start);
+    channel.Receive("v1|2|1/1|MOVESPAWN|spawnid=999;reason=Hier", Start);
+    session.Here.reset();
+    channel.Receive("v1|3|1/1|MOVESPAWN|spawnid=3110567;reason=Hier", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 3);
+    CHECK(session.Sent[0] == "v1|1|1/1|ERR|code=failed");
+    CHECK(session.Sent[1] == "v1|2|1/1|ERR|code=spawn_not_found");
+    CHECK(session.Sent[2] == "v1|3|1/1|ERR|code=failed");
+    CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","spawnId":80211,"mapId":0,"instanceId":0,)"
+        R"("x":-9460.0,"y":62.5,"z":56.79999923706055,"orientation":1.5})");
+    CHECK(ActionEvent(session, 0).Result == "failed");
+    CHECK(ActionEvent(session, 1).Result == "spawn_not_found");
+    CHECK(ActionEvent(session, 2).ParametersJson == R"({"kind":"creature","spawnId":3110567})");
+    CHECK(ActionEvent(session, 2).Result == "failed");
+
+    session.Here = Location{ .MapId = 0, .X = 1.0f, .Y = 2.0f, .Z = 3.0f, .Orientation = 0.5f };
+    channel.Receive("v1|4|1/1|MOVESPAWN|spawnid=3110567;reason=Hier", Start);
+    REQUIRE(session.Submitted.size() == 1);
+    CHECK(session.Submitted[0].MoveSpawn.Spawn.SpawnId == 3110567);
+    CHECK(session.Submitted[0].MoveSpawn.Spawn.Kind == SpawnKind::Creature);
+
+    session.Answer(0, SpawnResult{ .Op = Operation::MoveSpawn, .Spawn = { .Kind = SpawnKind::Creature, .Entry = 448, .Persistent = true,
+        .SpawnId = 3110567, .PositionX = 1.0f, .PositionY = 2.0f, .PositionZ = 3.0f } });
+    channel.Update(Start);
+    REQUIRE(session.Sent.size() == 4);
+    CHECK(session.Sent[3] == "v1|4|1/1|OK|spawnid=3110567;x=1.00;y=2.00;z=3.00");
+    CHECK(ActionEvent(session, 3).ParametersJson == R"({"kind":"creature","spawnId":3110567,"mapId":0,"instanceId":0,)"
+        R"("x":1.0,"y":2.0,"z":3.0,"orientation":0.5,"inWorld":false})");
+}
+
+TEST_CASE("MOVESPAWN answers the Admin-API refusals with the spawner error codes", "[admin][addon][audit]")
+{
+    using namespace Trinity::Admin;
+
+    auto refused = [](Rejection rejection)
+    {
+        FakeSession session = Spawner();
+        Channel channel(session);
+        channel.Receive("v1|56|1/1|MOVESPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Weg", Start);
+        REQUIRE(session.Submitted.size() == 1);
+        session.Answer(0, std::move(rejection));
+        channel.Update(Start);
+        REQUIRE(session.Sent.size() == 1);
+        CHECK(session.Sent[0] == "v1|56|1/1|ERR|code=" + ActionEvent(session, 0).Result);
+        CHECK(ActionEvent(session, 0).ParametersJson.find("inWorld") == std::string::npos);
+        return ActionEvent(session, 0).Result;
+    };
+
+    CHECK(refused({ .Code = RejectionCode::NotFound, .Detail = RejectionDetail::SpawnNotFound }) == "spawn_not_found");
+    CHECK(refused({ .Code = RejectionCode::Conflict, .Detail = RejectionDetail::SpawnNotManageable }) == "failed");
+    CHECK(refused({ .Code = RejectionCode::Conflict, .Detail = RejectionDetail::GridNotLoaded }) == "grid_not_loaded");
+    CHECK(refused({ .Code = RejectionCode::InvalidRequest, .Detail = RejectionDetail::InvalidDestination }) == "no_ground");
+    CHECK(refused({ .Code = RejectionCode::NotFound, .Detail = RejectionDetail::InstanceNotFound }) == "failed");
+}
+
+TEST_CASE("DELSPAWN deletes a persistent spawn or a temporary creature on the sender's map via DeleteSpawn", "[admin][addon][audit]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Persister();
+    session.Here = Location{ .MapId = 1, .InstanceId = 4, .X = 1.0f, .Y = 2.0f, .Z = 3.0f };
+    Channel channel(session);
+
+    channel.Receive("v1|57|1/1|DELSPAWN|spawnid=3110567;reason=Doppelt", Start);
+    channel.Receive("v1|58|1/1|DELSPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Weg damit", Start);
+
+    REQUIRE(session.Submitted.size() == 2);
+    CHECK(session.Submitted[0].Op == Operation::DeleteSpawn);
+    CHECK(session.Submitted[0].DeleteSpawn.Spawn.Kind == SpawnKind::Creature);
+    CHECK(session.Submitted[0].DeleteSpawn.Spawn.SpawnId == 3110567);
+    CHECK(session.Submitted[0].DeleteSpawn.Reason == "Doppelt");
+    CHECK(session.Submitted[1].DeleteSpawn.Spawn.Guid.ToString() == "Creature-0-1-0-12-448-0000000042");
+    CHECK(session.Submitted[1].DeleteSpawn.Spawn.MapId == 1);
+    CHECK(session.Submitted[1].DeleteSpawn.Spawn.InstanceId == 4);
+
+    session.Answer(0, DeleteSpawnResponse{ .Spawn = { .Kind = SpawnKind::Creature, .Entry = 448, .Persistent = true, .SpawnId = 3110567 },
+        .ObjectsRemoved = 1 });
+    session.Answer(1, Rejection{ .Code = RejectionCode::NotFound, .Detail = RejectionDetail::SpawnNotFound });
+    channel.Update(Start);
+
+    REQUIRE(session.Sent.size() == 2);
+    CHECK(session.Sent[0] == "v1|57|1/1|OK|spawnid=3110567;entry=448;removed=1");
+    CHECK(session.Sent[1] == "v1|58|1/1|ERR|code=spawn_not_found");
+    CHECK(ActionEvent(session, 0).Action == "delete_spawn");
+    CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","spawnId":3110567,"entry":448,"objectsRemoved":1})");
+    CHECK(ActionEvent(session, 0).Reason == "Doppelt");
+    CHECK(ActionEvent(session, 0).Result == "success");
+    CHECK(ActionEvent(session, 1).ParametersJson == R"({"kind":"creature","guid":"Creature-0-1-0-12-448-0000000042"})");
+    CHECK(ActionEvent(session, 1).Reason == "Weg damit");
+    CHECK(ActionEvent(session, 1).Result == "spawn_not_found");
+}
+
+TEST_CASE("DELSPAWN of a temporary creature fails when the sender is not in the world", "[admin][addon][audit]")
+{
+    FakeSession session = Spawner();
+    session.Here.reset();
+    Channel channel(session);
+
+    channel.Receive("v1|58|1/1|DELSPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Weg damit", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0] == "v1|58|1/1|ERR|code=failed");
+    CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","guid":"Creature-0-1-0-12-448-0000000042"})");
+    CHECK(ActionEvent(session, 0).Result == "failed");
+}
+
+TEST_CASE("A DELSPAWN still running when the session ends is audited when it finishes", "[admin][addon][audit]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Persister();
+    {
+        Channel channel(session);
+        channel.Receive("v1|57|1/1|DELSPAWN|spawnid=3110567;reason=Doppelt", Start);
+        REQUIRE(session.Submitted.size() == 1);
+    }
+
+    REQUIRE(session.Detached.size() == 1);
+    session.Answer(0, DeleteSpawnResponse{ .Spawn = { .Entry = 448, .Persistent = true, .SpawnId = 3110567 }, .ObjectsRemoved = 2 });
+    AddonActionEvent event = session.Detached[0].Audit(session.Detached[0].Response.get());
+    CHECK(event.Action == "delete_spawn");
+    CHECK(event.ParametersJson == R"({"kind":"creature","spawnId":3110567,"entry":448,"objectsRemoved":2})");
+    CHECK(event.Result == "success");
 }

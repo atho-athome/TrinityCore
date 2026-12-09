@@ -323,6 +323,7 @@ public:
         virtual std::vector<CreatureHit> FindCreatures(ItemQuery const& query) = 0;
         virtual Optional<Location> Whereabouts() = 0;
         virtual std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) = 0;
+        virtual Optional<uint32> CreatureSpawnMap(uint64 spawnId) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -351,6 +352,7 @@ private:
     Optional<Message> RunNearby(Message const& request, Clock::time_point now);
     AdminRequest AdminRequestFor(Message const& request, Actor const& actor);
     Optional<Message> RunSpawn(Message const& request);
+    Optional<Message> RunSpawnChange(Message const& request, bool move);
     void AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
@@ -429,6 +431,7 @@ public:
     std::vector<CreatureHit> FindCreatures(ItemQuery const& query) override;
     Optional<Location> Whereabouts() override;
     std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) override;
+    Optional<uint32> CreatureSpawnMap(uint64 spawnId) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

@@ -927,6 +927,96 @@ Message SpawnerRefusal(uint16 id, Rejection const& rejection, ErrorCode code)
     return ErrorMessage(code, id);
 }
 
+struct SpawnTarget
+{
+    uint64 SpawnId = 0;
+    ObjectGuid Guid;
+    std::string Reason;
+};
+
+Optional<SpawnTarget> ParseSpawnTarget(Fields const& fields)
+{
+    SpawnTarget target;
+    if (HasExactly(fields, { "spawnid", "reason" }))
+    {
+        std::string_view const text = *FindField(fields, "spawnid");
+        if (text.empty() || text.size() > 20 || !std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
+            return {};
+        Optional<uint64> spawnId = Trinity::StringTo<uint64>(text);
+        if (!spawnId || *spawnId == 0)
+            return {};
+        target.SpawnId = *spawnId;
+    }
+    else if (HasExactly(fields, { "guid", "reason" }))
+    {
+        ObjectGuid const guid = ObjectGuid::FromString(*FindField(fields, "guid"));
+        if (guid == ObjectGuid::FromStringFailed || !guid.IsCreatureOrVehicle())
+            return {};
+        target.Guid = guid;
+    }
+    else
+        return {};
+
+    Optional<std::string> reason = ReadReason(*FindField(fields, "reason"));
+    if (!reason)
+        return {};
+    target.Reason = std::move(*reason);
+    return target;
+}
+
+void WriteSpawnTarget(Trinity::Admin::JsonWriter& writer, SpawnTarget const& target)
+{
+    writer.Key("kind");
+    WriteString(writer, "creature");
+    if (target.SpawnId)
+    {
+        writer.Key("spawnId");
+        writer.Uint64(target.SpawnId);
+    }
+    else
+    {
+        writer.Key("guid");
+        WriteString(writer, target.Guid.ToString());
+    }
+}
+
+std::string MoveParameters(SpawnTarget const& target, Location const* spot, Trinity::Admin::SpawnInfo const* moved)
+{
+    return ParametersJson([&](Trinity::Admin::JsonWriter& writer)
+    {
+        WriteSpawnTarget(writer, target);
+        if (spot)
+            WriteSpot(writer, *spot);
+        if (moved)
+        {
+            writer.Key("inWorld");
+            writer.Bool(moved->InWorld);
+        }
+    });
+}
+
+std::string DeleteParameters(SpawnTarget const& target, Trinity::Admin::DeleteSpawnResponse const* deleted)
+{
+    return ParametersJson([&](Trinity::Admin::JsonWriter& writer)
+    {
+        WriteSpawnTarget(writer, target);
+        if (deleted)
+        {
+            writer.Key("entry");
+            writer.Uint(deleted->Spawn.Entry);
+            writer.Key("objectsRemoved");
+            writer.Uint(deleted->ObjectsRemoved);
+        }
+    });
+}
+
+Field SpawnTargetField(SpawnTarget const& target)
+{
+    if (target.SpawnId)
+        return { "spawnid", std::to_string(target.SpawnId) };
+    return { "guid", target.Guid.ToString() };
+}
+
 std::string Coordinate(float value)
 {
     return Trinity::StringFormat("{:.2f}", value);
@@ -1223,6 +1313,9 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
     if (request.Op == "SPAWN")
         return RunSpawn(request);
 
+    if (request.Op == "MOVESPAWN" || request.Op == "DELSPAWN")
+        return RunSpawnChange(request, request.Op == "MOVESPAWN");
+
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
         if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CHAR_MODIFY))
@@ -1512,6 +1605,109 @@ Optional<Message> Channel::RunSpawn(Message const& request)
                 rejection->Message);
         return { SpawnerRefusal(request.Id, rejection ? *rejection : fallback, code),
             ActionEvent(request, actor, "spawn", "", 0, SpawnParameters(order, &spot, nullptr), order.Reason, ErrorCodeName(code)) };
+    }, .Audited = true, .Response = _session.Submit(admin) });
+    return {};
+}
+
+Optional<Message> Channel::RunSpawnChange(Message const& request, bool move)
+{
+    std::string_view const action = move ? "move_spawn" : "delete_spawn";
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
+    {
+        AuditSpawner(request, action, "{}", TrimSpaces(FindField(request.Payload, "reason").value_or("")), ErrorCode::PermissionDenied);
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+    }
+
+    if (!_session.AuditAvailable())
+    {
+        TC_LOG_WARN("server.admin", "FCADM: account {} cannot run {}: no Admin API event stream is listening to audit it",
+            _session.Operator().GameAccountId, request.Op);
+        return ErrorMessage(ErrorCode::Unavailable, request.Id);
+    }
+
+    Optional<SpawnTarget> target = ParseSpawnTarget(request.Payload);
+    if (!target)
+    {
+        AuditSpawner(request, action, "{}", TrimSpaces(FindField(request.Payload, "reason").value_or("")), ErrorCode::Invalid);
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+    }
+
+    auto refuse = [&](std::string parameters, ErrorCode code)
+    {
+        AuditSpawner(request, action, std::move(parameters), target->Reason, code);
+        return ErrorMessage(code, request.Id);
+    };
+    std::string const known = move ? MoveParameters(*target, nullptr, nullptr) : DeleteParameters(*target, nullptr);
+
+    if (target->SpawnId && !_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
+    {
+        AuditSpawner(request, action, known, target->Reason, ErrorCode::PermissionDenied);
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT);
+    }
+
+    Optional<Location> here;
+    if (move || !target->SpawnId)
+    {
+        here = _session.Whereabouts();
+        if (!here)
+            return refuse(known, ErrorCode::Failed);
+    }
+
+    if (move && target->SpawnId)
+    {
+        Optional<uint32> spawnMap = _session.CreatureSpawnMap(target->SpawnId);
+        if (!spawnMap)
+            return refuse(MoveParameters(*target, &*here, nullptr), ErrorCode::SpawnNotFound);
+        if (*spawnMap != here->MapId)
+            return refuse(MoveParameters(*target, &*here, nullptr), ErrorCode::Failed);
+    }
+
+    using namespace Trinity::Admin;
+    SpawnRef const ref{ .Kind = SpawnKind::Creature, .SpawnId = target->SpawnId, .Guid = target->Guid,
+        .MapId = here ? here->MapId : 0, .InstanceId = here ? here->InstanceId : 0 };
+    Actor const actor = _session.Operator();
+    AdminRequest admin = AdminRequestFor(request, actor);
+    if (move)
+    {
+        admin.Op = Operation::MoveSpawn;
+        admin.MoveSpawn = { .Spawn = ref, .PositionX = here->X, .PositionY = here->Y, .PositionZ = here->Z, .Orientation = here->Orientation,
+            .Reason = target->Reason };
+    }
+    else
+    {
+        admin.Op = Operation::DeleteSpawn;
+        admin.DeleteSpawn = { .Spawn = ref, .Reason = target->Reason };
+    }
+
+    _inFlight.push_back({ .Request = request, .Conclude = [request, actor, move, target = *target, here](AdminResponse const& response) -> Concluded
+    {
+        std::string_view const action = move ? "move_spawn" : "delete_spawn";
+        Location const* spot = here ? &*here : nullptr;
+        Message ok{ .Id = request.Id, .Op = "OK", .Payload = { SpawnTargetField(target) } };
+        if (SpawnResult const* moved = move ? std::get_if<SpawnResult>(&response.Result) : nullptr)
+        {
+            ok.Payload.insert(ok.Payload.end(), { { "x", Coordinate(moved->Spawn.PositionX) }, { "y", Coordinate(moved->Spawn.PositionY) },
+                { "z", Coordinate(moved->Spawn.PositionZ) } });
+            TC_LOG_INFO("server.admin", "FCADM: account {} moved creature spawn {}: {}", actor.GameAccountId, ok.Payload[0].second, target.Reason);
+            return { std::move(ok), ActionEvent(request, actor, action, "", 0, MoveParameters(target, spot, &moved->Spawn), target.Reason, "success") };
+        }
+        if (DeleteSpawnResponse const* deleted = move ? nullptr : std::get_if<DeleteSpawnResponse>(&response.Result))
+        {
+            ok.Payload.insert(ok.Payload.end(), { { "entry", std::to_string(deleted->Spawn.Entry) },
+                { "removed", std::to_string(deleted->ObjectsRemoved) } });
+            TC_LOG_INFO("server.admin", "FCADM: account {} deleted creature spawn {}: {}", actor.GameAccountId, ok.Payload[0].second, target.Reason);
+            return { std::move(ok), ActionEvent(request, actor, action, "", 0, DeleteParameters(target, deleted), target.Reason, "success") };
+        }
+
+        Rejection const* rejection = std::get_if<Rejection>(&response.Result);
+        Rejection const fallback{ .Code = RejectionCode::Internal };
+        ErrorCode const code = SpawnerError(rejection ? *rejection : fallback);
+        if (rejection)
+            TC_LOG_DEBUG("server.admin.addon", "FCADM: account {} could not change creature spawn {}: {}", actor.GameAccountId,
+                ok.Payload[0].second, rejection->Message);
+        std::string parameters = move ? MoveParameters(target, spot, nullptr) : DeleteParameters(target, nullptr);
+        return { SpawnerRefusal(request.Id, rejection ? *rejection : fallback, code),
+            ActionEvent(request, actor, action, "", 0, std::move(parameters), target.Reason, ErrorCodeName(code)) };
     }, .Audited = true, .Response = _session.Submit(admin) });
     return {};
 }
@@ -2048,6 +2244,14 @@ Optional<Location> WorldSessionChannel::Whereabouts()
 
     return Location{ .MapId = player->GetMapId(), .InstanceId = player->GetInstanceId(), .X = player->GetPositionX(), .Y = player->GetPositionY(),
         .Z = player->GetPositionZ(), .Orientation = player->GetOrientation(), .PhaseId = phaseId };
+}
+
+Optional<uint32> WorldSessionChannel::CreatureSpawnMap(uint64 spawnId)
+{
+    CreatureData const* data = sObjectMgr->GetCreatureData(spawnId);
+    if (!data)
+        return {};
+    return data->mapId;
 }
 
 std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace const& place)
