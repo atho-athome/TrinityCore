@@ -57,6 +57,7 @@ message AdminRequest {
     GetTemplateRequest get_template = 38;
     GetSpellInfoRequest get_spell_info = 39;
     GetLiveObjectRequest get_live_object = 40;
+    GetQuestHoldersRequest get_quest_holders = 41;
   }
 }
 
@@ -95,6 +96,7 @@ message AdminResponse {
     GetTemplateResponse get_template = 38;
     GetSpellInfoResponse get_spell_info = 39;
     GetLiveObjectResponse get_live_object = 40;
+    GetQuestHoldersResponse get_quest_holders = 41;
   }
 }
 
@@ -545,6 +547,49 @@ message GetLiveObjectResponse {
   float loaded_position_z = 12;
   float loaded_orientation = 13;
   uint32 loaded_phase_id = 14;
+}
+
+enum QuestHolderStatus {
+  QUEST_HOLDER_STATUS_UNSPECIFIED = 0;
+  QUEST_HOLDER_STATUS_INCOMPLETE = 1;
+  QUEST_HOLDER_STATUS_COMPLETE = 2;
+  QUEST_HOLDER_STATUS_FAILED = 3;
+}
+
+message GetQuestHoldersRequest {
+  uint32 quest_id = 1;
+}
+
+message QuestObjectiveProgress {
+  uint32 objective_id = 1;
+  int32 storage_index = 2;
+  uint32 type = 3;
+  int32 object_id = 4;
+  int32 amount = 5;
+  int32 count = 6;
+  bool complete = 7;
+  string description = 8;
+}
+
+message QuestHolder {
+  uint64 guid = 1;
+  string name = 2;
+  uint32 account_id = 3;
+  uint32 level = 4;
+  uint32 race = 5;
+  uint32 class_id = 6;
+  uint32 map_id = 7;
+  uint32 zone_id = 8;
+  QuestHolderStatus status = 9;
+  int64 timer_ends_at_unix = 10;
+  repeated QuestObjectiveProgress objectives = 11;
+}
+
+message GetQuestHoldersResponse {
+  uint32 quest_id = 1;
+  bool found = 2;
+  string title = 3;
+  repeated QuestHolder holders = 4;
 }
 
 message SpawnResponse {
