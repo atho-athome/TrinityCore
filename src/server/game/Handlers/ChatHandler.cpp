@@ -17,6 +17,7 @@
 
 #include "WorldSession.h"
 #include "AccountMgr.h"
+#include "AdminAddonChannel.h"
 #include "Channel.h"
 #include "ChannelMgr.h"
 #include "Chat.h"
@@ -37,6 +38,7 @@
 #include "ObjectMgr.h"
 #include "Opcodes.h"
 #include "Player.h"
+#include "RealmList.h"
 #include "Ruleset.h"
 #include "ScriptMgr.h"
 #include "SpellAuraEffects.h"
@@ -554,6 +556,7 @@ void WorldSession::HandleChatAddonMessageTargetedOpcode(WorldPackets::Chat::Chat
     // Classic 1.60 (70658, 2026-10-28): the ForeverBots add-on's whispers to itself (prefixes PBC and FBOTS) arrive as this opcode
     // but never reached the whisper hooks. What the packet was read as, and its raw bytes, to find which field the client's layout
     // disagrees on. Every packet, not just those two prefixes: a misread layout can garble the prefix too.
+    if (!Trinity::Admin::Addon::IsAdminChannelMessage(sRuleset.GetName(), chatAddonMessageTargeted.Params.Prefix))
     {
         WorldPacket const* raw = chatAddonMessageTargeted.GetRawPacket();
         TC_LOG_INFO("network", "[addon_targeted] {}: type {} prefix '{}' text {} bytes '{}' player '{}' guid {} realm {} channel '{}' raw {}",
@@ -578,9 +581,43 @@ void WorldSession::HandleChatAddonMessageTargetedOpcode(WorldPackets::Chat::Chat
     }
 }
 
+bool WorldSession::HandleAdminAddonMessage(ChatMsg type, std::string_view prefix, std::string_view text, std::string const& target, Optional<ObjectGuid> const& targetGuid)
+{
+    using namespace Trinity::Admin::Addon;
+
+    bool whisperToSelf = false;
+    if (IsChannelPrefix(prefix))
+    {
+        std::shared_ptr<Realm const> realm = sRealmList->GetCurrentRealm();
+        Player* sender = GetPlayer();
+        whisperToSelf = IsWhisperToSelf(type, target, targetGuid,
+            { .Guid = sender->GetGUID(), .Name = sender->GetName(), .Realm = realm ? std::string_view(realm->NormalizedName) : std::string_view() });
+    }
+
+    switch (RouteAddonMessage(sRuleset.GetName(), prefix, sWorld->getBoolConfig(CONFIG_ADMIN_ADDON_ENABLE), whisperToSelf))
+    {
+        case Route::PassThrough:
+            return false;
+        case Route::Drop:
+            TC_LOG_DEBUG("server.admin.addon", "{}: FCADM message dropped (Admin.Addon.Enable off or not a whisper to the sender)", GetPlayerInfo());
+            return true;
+        case Route::Channel:
+            break;
+    }
+
+    if (!_adminAddonChannel)
+        _adminAddonChannel = std::make_unique<WorldSessionChannel>(*this);
+
+    _adminAddonChannel->Receive(text);
+    return true;
+}
+
 void WorldSession::HandleChatAddonMessage(ChatMsg type, std::string prefix, std::string text, bool isLogged, std::string target /*= ""*/, Optional<ObjectGuid> targetGuid /*= {}*/)
 {
     Player* sender = GetPlayer();
+
+    if (HandleAdminAddonMessage(type, prefix, text, target, targetGuid))
+        return;
 
     if (prefix.empty() || prefix.length() > 16)
         return;

@@ -752,6 +752,7 @@ void World::LoadConfigSettings(bool reload)
         { .Name = "Pathfinding.PreferRoads"sv, .DefaultValue = false, .Index = CONFIG_PATHFINDING_PREFER_ROADS },
         { .Name = "Classic.Hardcore"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_HARDCORE, .Reloadable = false },
         { .Name = "Classic.PetGearScaling"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_PET_GEAR_SCALING },
+        { .Name = "Admin.Addon.Enable"sv, .DefaultValue = false, .Index = CONFIG_ADMIN_ADDON_ENABLE },
     } };
 
     static constexpr ConfigOptionLoadDefinitionArray<uint32, INT_CONFIG_VALUE_COUNT> ints =

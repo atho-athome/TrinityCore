@@ -3757,8 +3757,13 @@ Admin.AllowedClientCN = ""
 
 #
 #    Admin.Addon.Enable
-#        Description: Admin requests from the GM addon "ForeverCore Admin" over the addon channel.
-#                     Not used by this version yet: the addon channel comes in a later version.
+#        Description: Admin requests from the GM addon "ForeverCore Admin" over the addon channel
+#                     (addon messages with the prefix FCADM, whispered by a player to themselves).
+#                     Only sessions with the RBAC permission ADMIN_ADDON_USE (1101) get an answer.
+#                     Forever ruleset only: there FCADM messages are never delivered to other
+#                     players, whatever this says. On the retail ruleset FCADM is an ordinary
+#                     addon message and this option has no effect.
+#                     Independent of Admin.Enable. Reloadable.
 #        Default:     0 - (Disabled)
 #                     1 - (Enabled)
 
