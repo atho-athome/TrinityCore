@@ -256,6 +256,7 @@ private:
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, AdminResponse const& response);
     void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
         std::string_view reason, std::string_view result);
+    void AuditRefusal(Message const& request, TargetOp op, ErrorCode code);
 
     struct RememberedAnswer
     {

@@ -669,6 +669,41 @@ TEST_CASE("Security: target panel requests without a reason, with a bad reason, 
     CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=invalid" });
 }
 
+TEST_CASE("An invalid target panel action is audited with invalid, the given name, the resolved guid and the trimmed reason", "[admin][addon][security]")
+{
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|MUTE|name=Thrall;minutes=0;reason= spam ", Start);
+    channel.Receive("v1|2|1/1|BAN|name=Nobody;target=realm;minutes=5;reason=bot", Start);
+    channel.Receive("v1|3|1/1|TPGOTO|name=Thrall", Start);
+    channel.Receive("v1|4|1/1|TPSUMMON|reason=x", Start);
+    channel.Receive("v1|5|1/1|CHARINFO|name=Thrall;reason=x", Start);
+
+    CHECK(session.Submitted.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=invalid", "v1|2|1/1|ERR|code=invalid", "v1|3|1/1|ERR|code=invalid",
+        "v1|4|1/1|ERR|code=invalid", "v1|5|1/1|ERR|code=invalid" });
+    REQUIRE(session.Events.size() == 4);
+    Trinity::Admin::AddonActionEvent const& mute = ActionEvent(session, 0);
+    CHECK(mute.Action == "mute");
+    CHECK(mute.Result == "invalid");
+    CHECK(mute.TargetName == "Thrall");
+    CHECK(mute.TargetGuid == 42);
+    CHECK(mute.Reason == "spam");
+    CHECK(mute.ParametersJson == "{}");
+    CHECK(mute.MessageId == 1);
+    CHECK(ActionEvent(session, 1).Action == "ban");
+    CHECK(ActionEvent(session, 1).TargetName == "Nobody");
+    CHECK(ActionEvent(session, 1).TargetGuid == 0);
+    CHECK(ActionEvent(session, 1).Reason == "bot");
+    CHECK(ActionEvent(session, 2).Action == "goto");
+    CHECK(ActionEvent(session, 2).Reason.empty());
+    CHECK(ActionEvent(session, 3).Action == "summon");
+    CHECK(ActionEvent(session, 3).TargetName.empty());
+    CHECK(ActionEvent(session, 3).TargetGuid == 0);
+    CHECK(ActionEvent(session, 3).Result == "invalid");
+}
+
 TEST_CASE("Every target panel operation name maps to its operation and back", "[admin][addon]")
 {
     for (std::string_view name : { "CHARINFO", "KICK", "MUTE", "BAN", "TPGOTO", "TPSUMMON" })
@@ -797,8 +832,8 @@ TEST_CASE("A target panel action is answered with OK once its operation finished
     session.Answer(1, MuteResponse{ .AccountId = 7, .Online = false, .DurationMinutes = 30, .MutedUntilUnix = 0 });
     session.Answer(2, BanResponse{ .Target = BanTarget::Ip, .AccountId = 7, .CharacterName = "Thrall", .Ip = "10.0.0.7",
         .BannedAtUnix = 1796022000, .UnbanAtUnix = 1796025600, .SessionsKicked = 2 });
-    session.Answer(3, TeleportResult{ .Op = Operation::TeleportToPlayer });
-    session.Answer(4, TeleportResult{ .Op = Operation::Summon });
+    session.Answer(3, TeleportResult{ .Op = Operation::TeleportToPlayer, .Moved = { .Online = true, .ZoneId = 1637 } });
+    session.Answer(4, TeleportResult{ .Op = Operation::Summon, .Moved = { .Online = false, .ZoneId = 12 } });
     channel.Update(Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall", "v1|2|1/1|OK|name=Thrall;minutes=30;online=0",
@@ -819,9 +854,9 @@ TEST_CASE("A target panel action is answered with OK once its operation finished
     CHECK(ActionEvent(session, 2).ParametersJson
         == R"({"banTarget":"ip","durationSeconds":3600,"permanent":false,"accountId":7,"sessionsKicked":2,"ip":"10.0.0.7"})");
     CHECK(ActionEvent(session, 3).Action == "goto");
-    CHECK(ActionEvent(session, 3).ParametersJson == R"({"targetGuid":42})");
+    CHECK(ActionEvent(session, 3).ParametersJson == R"({"targetGuid":42,"online":true,"zoneId":1637})");
     CHECK(ActionEvent(session, 4).Action == "summon");
-    CHECK(ActionEvent(session, 4).ParametersJson == R"({"characterName":"Thrall"})");
+    CHECK(ActionEvent(session, 4).ParametersJson == R"({"characterName":"Thrall","online":false,"zoneId":12})");
 }
 
 TEST_CASE("Security: the banned IP is only in the BAN answer of a session with ADMIN_CHAR_VIEW_SENSITIVE", "[admin][addon][security]")

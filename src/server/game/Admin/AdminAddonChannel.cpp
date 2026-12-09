@@ -709,12 +709,7 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
     if (!_session.HasPermission(permission))
     {
         if (op != TargetOp::CharInfo)
-        {
-            std::string name(FindField(request.Payload, "name").value_or(""));
-            Optional<CharacterRef> character = name.empty() ? Optional<CharacterRef>() : _session.FindCharacter(name);
-            Audit(request, op, name, character ? character->Guid : 0, "{}", TrimSpaces(FindField(request.Payload, "reason").value_or("")),
-                ErrorCodeName(ErrorCode::PermissionDenied));
-        }
+            AuditRefusal(request, op, ErrorCode::PermissionDenied);
         return PermissionDenied(request.Id, permission);
     }
 
@@ -727,7 +722,11 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
 
     Optional<TargetRequest> target = ParseTargetRequest(op, request.Payload);
     if (!target)
+    {
+        if (op != TargetOp::CharInfo)
+            AuditRefusal(request, op, ErrorCode::Invalid);
         return ErrorMessage(ErrorCode::Invalid, request.Id);
+    }
 
     Optional<CharacterRef> character = _session.FindCharacter(target->Name);
     if (!character)
@@ -929,7 +928,7 @@ Message Channel::Finish(Message const& request, TargetRequest const& target, Cha
             }
         });
     }
-    else if (std::holds_alternative<TeleportResult>(response.Result))
+    else if (TeleportResult const* teleport = std::get_if<TeleportResult>(&response.Result))
     {
         ok.Payload.emplace_back("name", name);
         parameters = ParametersJson([&](JsonWriter& writer)
@@ -944,6 +943,10 @@ Message Channel::Finish(Message const& request, TargetRequest const& target, Cha
                 writer.Key("characterName");
                 WriteString(writer, name);
             }
+            writer.Key("online");
+            writer.Bool(teleport->Moved.Online);
+            writer.Key("zoneId");
+            writer.Uint(teleport->Moved.ZoneId);
         });
     }
     else
@@ -956,6 +959,14 @@ Message Channel::Finish(Message const& request, TargetRequest const& target, Cha
     TC_LOG_INFO("server.admin", "FCADM: account {} ran {} on {} ({}): {}", _session.Operator().GameAccountId, TargetOpName(target.Op), name,
         character.Guid, target.Reason);
     return ok;
+}
+
+void Channel::AuditRefusal(Message const& request, TargetOp op, ErrorCode code)
+{
+    std::string name(FindField(request.Payload, "name").value_or(""));
+    Optional<CharacterRef> character = name.empty() ? Optional<CharacterRef>() : _session.FindCharacter(name);
+    Audit(request, op, name, character ? character->Guid : 0, "{}", TrimSpaces(FindField(request.Payload, "reason").value_or("")),
+        ErrorCodeName(code));
 }
 
 void Channel::Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,

@@ -182,9 +182,11 @@ unknown character gets `ERR code=not_found`.
   `failed` and `unavailable`.
 - Every action that reaches the permission check is audited: the Admin-API event `addon_action` (14) with account,
   character, operation, target, parameters as JSON, reason and result (`success` or the error code), and a
-  `server.admin` log line on success. Requests answered with `invalid` are not audited. When no audit stream is
-  connected (no subscriber to the Admin-API events), the actions are not run and get `ERR code=unavailable`; the
-  addon can try again later.
+  `server.admin` log line on success. Requests answered with `invalid` are audited too, with the given `name`
+  (and its guid when it resolves), the trimmed `reason` as sent and parameters `{}`. `TPGOTO` and `TPSUMMON`
+  parameters carry `online` and `zoneId` of the moved character like the panel. When no audit stream is
+  connected (no subscriber to the Admin-API events), the actions are not run and get `ERR code=unavailable`, which
+  is only logged; the addon can try again later.
 - `CHARINFO` publishes the event `addon_character_viewed` (15) and needs no audit stream.
 
 ### `OK` to `CHARINFO`
