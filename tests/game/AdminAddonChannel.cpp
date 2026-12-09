@@ -2353,6 +2353,26 @@ TEST_CASE("MOVESPAWN of a persistent spawn needs the sender on its map and answe
         R"("x":1.0,"y":2.0,"z":3.0,"orientation":0.5,"inWorld":false})");
 }
 
+TEST_CASE("MOVESPAWN of a temporary creature from another map answers failed without asking the Admin-API", "[admin][addon][audit]")
+{
+    FakeSession session = Spawner();
+    session.Here = Location{ .MapId = 1, .InstanceId = 0, .X = 1600.0f, .Y = -4400.0f, .Z = 10.5f, .Orientation = 0.5f };
+    Channel channel(session);
+
+    channel.Receive("v1|56|1/1|MOVESPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Steht im Weg", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0] == "v1|56|1/1|ERR|code=failed");
+    CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","guid":"Creature-0-1-0-12-448-0000000042","mapId":1,)"
+        R"("instanceId":0,"x":1600.0,"y":-4400.0,"z":10.5,"orientation":0.5})");
+    CHECK(ActionEvent(session, 0).Result == "failed");
+
+    channel.Receive("v1|57|1/1|MOVESPAWN|guid=Creature-0-1-1-12-448-0000000042;reason=Steht im Weg", Start);
+    REQUIRE(session.Submitted.size() == 1);
+    CHECK(session.Submitted[0].MoveSpawn.Spawn.MapId == 1);
+}
+
 TEST_CASE("MOVESPAWN answers the Admin-API refusals with the spawner error codes", "[admin][addon][audit]")
 {
     using namespace Trinity::Admin;

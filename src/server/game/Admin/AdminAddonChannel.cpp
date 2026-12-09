@@ -1693,6 +1693,8 @@ Optional<Message> Channel::RunMoveSpawn(Message const& request)
         if (*spawnMap != here->MapId)
             return RefuseSpawner(request, Action, MoveParameters(*target, &*here, nullptr), target->Reason, ErrorCode::Failed);
     }
+    else if (target->Guid.GetMapId() != here->MapId)
+        return RefuseSpawner(request, Action, MoveParameters(*target, &*here, nullptr), target->Reason, ErrorCode::Failed);
 
     Actor const actor = _session.Operator();
     AdminRequest admin = AdminRequestFor(request, actor);

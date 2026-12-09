@@ -310,8 +310,9 @@ otherwise `ERR code=invalid`. Only creatures; game objects stay in the web panel
   - `persistent=0` spawns until the next restart, `persistent=1` also writes the `creature` row like `.npc add`.
 - `spawnid`: digits, the database spawn id of a persistent spawn. `guid`: the object guid of a temporary creature
   as `NEARBY` and `SPAWN` send it; it must be on the sender's map and instance. Unknown: `ERR code=spawn_not_found`.
-  `MOVESPAWN` needs the sender on the spawn's map and instance, otherwise `ERR code=failed`; a spawn the Admin-API
-  does not manage (a summon, a pet) also `failed`.
+  `MOVESPAWN` needs the sender on the spawn's map and instance, otherwise `ERR code=failed` (for a `guid` the map in
+  the guid, for a `spawnid` the map of the spawn); a spawn the Admin-API does not manage (a summon, a pet) also
+  `failed`. `DELSPAWN` of a `guid` from another map: `ERR code=spawn_not_found`.
 - `NEARBY`: `radius` digits, `1` to `250` yards. Not audited, no audit stream, shares the search limit, answers not
   stored.
 - `reason` as for the target panel operations: 1 to 255 bytes after trimming, mandatory.
