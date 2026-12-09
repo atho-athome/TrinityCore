@@ -54,7 +54,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 16 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 17 };
 
 struct HandshakeResponse
 {
@@ -96,7 +96,9 @@ enum class Operation : uint8
     GetTemplate,
     GetSpellInfo,
     GetLiveObject,
-    GetQuestHolders
+    GetQuestHolders,
+    GetAuras,
+    GetCooldowns
 };
 
 enum class BanTarget : uint32
@@ -358,6 +360,24 @@ struct GetQuestHoldersRequest
     uint32 QuestId = 0;
 };
 
+struct UnitRef
+{
+    uint64 CharacterGuid = 0;
+    SpawnRef Creature;
+
+    bool IsCharacter() const { return CharacterGuid != 0; }
+};
+
+struct GetAurasRequest
+{
+    UnitRef Unit;
+};
+
+struct GetCooldownsRequest
+{
+    UnitRef Unit;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -388,6 +408,8 @@ struct AdminRequest
     GetSpellInfoRequest GetSpellInfo;
     GetLiveObjectRequest GetLiveObject;
     GetQuestHoldersRequest GetQuestHolders;
+    GetAurasRequest GetAuras;
+    GetCooldownsRequest GetCooldowns;
 };
 
 struct StackableGrant
@@ -800,6 +822,76 @@ struct GetQuestHoldersResponse
     std::vector<QuestHolder> Holders;
 };
 
+struct LiveUnit
+{
+    std::string Guid;
+    std::string Name;
+    uint32 Entry = 0;
+    uint64 CharacterGuid = 0;
+    uint32 MapId = 0;
+    uint32 InstanceId = 0;
+    bool InWorld = false;
+};
+
+struct ActiveAuraEffect
+{
+    uint32 EffectIndex = 0;
+    uint32 AuraType = 0;
+    int32 Amount = 0;
+    int32 BaseAmount = 0;
+    int32 MiscValue = 0;
+    uint32 PeriodicTimerMs = 0;
+    uint32 TickNumber = 0;
+};
+
+struct ActiveAura
+{
+    uint32 SpellId = 0;
+    std::string SpellName;
+    std::string CasterGuid;
+    std::string CasterName;
+    int32 DurationMs = 0;
+    int32 MaxDurationMs = 0;
+    uint32 Stacks = 0;
+    uint32 Charges = 0;
+    bool Passive = false;
+    bool Positive = false;
+    uint32 Slot = 0;
+    std::vector<ActiveAuraEffect> Effects;
+};
+
+struct GetAurasResponse
+{
+    LiveUnit Unit;
+    std::vector<ActiveAura> Auras;
+};
+
+struct SpellCooldown
+{
+    uint32 SpellId = 0;
+    std::string SpellName;
+    uint32 ItemId = 0;
+    uint32 CategoryId = 0;
+    int64 RemainingMs = 0;
+    int64 CategoryRemainingMs = 0;
+    bool OnHold = false;
+};
+
+struct SpellChargeCooldown
+{
+    uint32 CategoryId = 0;
+    uint32 ConsumedCharges = 0;
+    uint32 MaxCharges = 0;
+    int64 NextChargeMs = 0;
+};
+
+struct GetCooldownsResponse
+{
+    LiveUnit Unit;
+    std::vector<SpellCooldown> Cooldowns;
+    std::vector<SpellChargeCooldown> Charges;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -807,7 +899,8 @@ struct AdminResponse
         GetCharacterResponse, GetItemTooltipsResponse, SetAccountPermissionResponse, GiveItemResponse, SendMailResponse, TeleportResult,
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
-        GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse> Result;
+        GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse, GetAurasResponse,
+        GetCooldownsResponse> Result;
 };
 
 struct PlayerLoginEvent

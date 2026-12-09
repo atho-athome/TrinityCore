@@ -58,6 +58,8 @@ message AdminRequest {
     GetSpellInfoRequest get_spell_info = 39;
     GetLiveObjectRequest get_live_object = 40;
     GetQuestHoldersRequest get_quest_holders = 41;
+    GetAurasRequest get_auras = 42;
+    GetCooldownsRequest get_cooldowns = 43;
   }
 }
 
@@ -97,6 +99,8 @@ message AdminResponse {
     GetSpellInfoResponse get_spell_info = 39;
     GetLiveObjectResponse get_live_object = 40;
     GetQuestHoldersResponse get_quest_holders = 41;
+    GetAurasResponse get_auras = 42;
+    GetCooldownsResponse get_cooldowns = 43;
   }
 }
 
@@ -590,6 +594,84 @@ message GetQuestHoldersResponse {
   bool found = 2;
   string title = 3;
   repeated QuestHolder holders = 4;
+}
+
+message UnitRef {
+  oneof target {
+    uint64 character_guid = 1;
+    SpawnRef creature = 2;
+  }
+}
+
+message LiveUnit {
+  string guid = 1;
+  string name = 2;
+  uint32 entry = 3;
+  uint64 character_guid = 4;
+  uint32 map_id = 5;
+  uint32 instance_id = 6;
+  bool in_world = 7;
+}
+
+message GetAurasRequest {
+  UnitRef unit = 1;
+}
+
+message AuraEffect {
+  uint32 effect_index = 1;
+  uint32 aura_type = 2;
+  int32 amount = 3;
+  int32 base_amount = 4;
+  int32 misc_value = 5;
+  uint32 periodic_timer_ms = 6;
+  uint32 tick_number = 7;
+}
+
+message ActiveAura {
+  uint32 spell_id = 1;
+  string spell_name = 2;
+  string caster_guid = 3;
+  string caster_name = 4;
+  int32 duration_ms = 5;
+  int32 max_duration_ms = 6;
+  uint32 stacks = 7;
+  uint32 charges = 8;
+  bool passive = 9;
+  bool positive = 10;
+  uint32 slot = 11;
+  repeated AuraEffect effects = 12;
+}
+
+message GetAurasResponse {
+  LiveUnit unit = 1;
+  repeated ActiveAura auras = 2;
+}
+
+message GetCooldownsRequest {
+  UnitRef unit = 1;
+}
+
+message SpellCooldown {
+  uint32 spell_id = 1;
+  string spell_name = 2;
+  uint32 item_id = 3;
+  uint32 category_id = 4;
+  int64 remaining_ms = 5;
+  int64 category_remaining_ms = 6;
+  bool on_hold = 7;
+}
+
+message SpellChargeCooldown {
+  uint32 category_id = 1;
+  uint32 consumed_charges = 2;
+  uint32 max_charges = 3;
+  int64 next_charge_ms = 4;
+}
+
+message GetCooldownsResponse {
+  LiveUnit unit = 1;
+  repeated SpellCooldown cooldowns = 2;
+  repeated SpellChargeCooldown charges = 3;
 }
 
 message SpawnResponse {

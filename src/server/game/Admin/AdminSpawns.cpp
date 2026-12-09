@@ -264,7 +264,7 @@ SpawnInfo DescribeTemporary(SpawnKind kind, Object const& object)
     return info;
 }
 
-WorldObject const* LiveCopy(SpawnKind kind, Map const* map, uint64 spawnId)
+WorldObject* LiveCopy(SpawnKind kind, Map const* map, uint64 spawnId)
 {
     if (!map)
         return nullptr;
@@ -966,64 +966,80 @@ AdminResponse HandleListSpawnsNear(AdminRequest const& request)
     return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
 }
 
-AdminResponse HandleGetLiveObject(AdminRequest const& request)
+std::variant<LocatedSpawn, AdminResponse> LocateSpawn(AdminRequest const& request, std::string_view field, std::string_view spawnField, SpawnRef const& ref)
 {
-    SpawnRef const& ref = request.GetLiveObject.Spawn;
-    std::string_view const field = OperationName(request.Op);
-
-    GetLiveObjectResponse response;
     if (ref.IsPersistent())
     {
         SpawnData const* data = FindSpawnData(ref.Kind, ref.SpawnId);
         if (!data)
             return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::SpawnNotFound,
-                Trinity::StringFormat("{}.spawn.spawnId {} is not a {} spawn", field, ref.SpawnId, KindName(ref.Kind)));
+                Trinity::StringFormat("{}.{}.spawnId {} is not a {} spawn", field, spawnField, ref.SpawnId, KindName(ref.Kind)));
 
-        Map const* map = sMapMgr->FindMap(data->mapId, ref.InstanceId);
+        Map* map = sMapMgr->FindMap(data->mapId, ref.InstanceId);
         if (!map && ref.InstanceId)
             return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::InstanceNotFound,
                 Trinity::StringFormat("{}: map {} has no running instance {}", field, data->mapId, ref.InstanceId));
 
-        WorldObject const* live = LiveCopy(ref.Kind, map, ref.SpawnId);
+        WorldObject* live = LiveCopy(ref.Kind, map, ref.SpawnId);
         if (!map)
             sMapMgr->DoForAllMapsWithMapId(data->mapId, [&](Map* instance)
             {
                 if (live)
                     return;
-                if (WorldObject const* copy = LiveCopy(ref.Kind, instance, ref.SpawnId))
+                if (WorldObject* copy = LiveCopy(ref.Kind, instance, ref.SpawnId))
                 {
                     map = instance;
                     live = copy;
                 }
             });
-        response.Spawn = DescribePersistent(ref.Kind, *data, map, live);
-        DescribeServerValue(*data, response);
-        if (live)
-            DescribeLiveObject(*live, response);
-        return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
+        return LocatedSpawn{ .Data = data, .Where = map, .Object = live };
     }
 
     Map* map = nullptr;
     if (Optional<Refusal> refusal = FindTemporaryMap(field, ref, map))
         return Refuse(request, std::move(*refusal));
 
-    WorldObject const* object = ref.Kind == SpawnKind::Creature ? static_cast<WorldObject const*>(map->GetCreature(ref.Guid)) : map->GetGameObject(ref.Guid);
+    WorldObject* object = ref.Kind == SpawnKind::Creature ? static_cast<WorldObject*>(map->GetCreature(ref.Guid)) : map->GetGameObject(ref.Guid);
     if (!object || !object->IsInWorld())
         return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::SpawnNotFound,
-            Trinity::StringFormat("{}.spawn.guid {} is not on map {} instance {}", field, ref.Guid.ToString(), ref.MapId, ref.InstanceId));
+            Trinity::StringFormat("{}.{}.guid {} is not on map {} instance {}", field, spawnField, ref.Guid.ToString(), ref.MapId, ref.InstanceId));
 
-    if (SpawnData const* data = FindSpawnData(ref.Kind, SpawnIdOf(*object)); data && SpawnIdOf(*object))
+    return LocatedSpawn{ .Where = map, .Object = object };
+}
+
+AdminResponse HandleGetLiveObject(AdminRequest const& request)
+{
+    SpawnRef const& ref = request.GetLiveObject.Spawn;
+    std::string_view const field = OperationName(request.Op);
+
+    std::variant<LocatedSpawn, AdminResponse> located = LocateSpawn(request, field, "spawn", ref);
+    if (AdminResponse* rejected = std::get_if<AdminResponse>(&located))
+        return std::move(*rejected);
+
+    LocatedSpawn const& spawn = std::get<LocatedSpawn>(located);
+    GetLiveObjectResponse response;
+    if (spawn.Data)
     {
-        response.Spawn = DescribePersistent(ref.Kind, *data, map, object);
+        response.Spawn = DescribePersistent(ref.Kind, *spawn.Data, spawn.Where, spawn.Object);
+        DescribeServerValue(*spawn.Data, response);
+        if (spawn.Object)
+            DescribeLiveObject(*spawn.Object, response);
+        return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
+    }
+
+    WorldObject const& object = *spawn.Object;
+    if (SpawnData const* data = FindSpawnData(ref.Kind, SpawnIdOf(object)); data && SpawnIdOf(object))
+    {
+        response.Spawn = DescribePersistent(ref.Kind, *data, spawn.Where, &object);
         DescribeServerValue(*data, response);
     }
     else
     {
-        response.Spawn = ref.Kind == SpawnKind::Creature ? DescribeTemporary(ref.Kind, *object->ToCreature())
-            : DescribeTemporary(ref.Kind, *object->ToGameObject());
-        response.RespawnDelaySeconds = RespawnDelayOf(*object);
+        response.Spawn = ref.Kind == SpawnKind::Creature ? DescribeTemporary(ref.Kind, *object.ToCreature())
+            : DescribeTemporary(ref.Kind, *object.ToGameObject());
+        response.RespawnDelaySeconds = RespawnDelayOf(object);
     }
-    DescribeLiveObject(*object, response);
+    DescribeLiveObject(object, response);
     return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
 }
 }

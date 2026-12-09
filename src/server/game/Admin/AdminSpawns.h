@@ -19,6 +19,11 @@
 #define TRINITYCORE_ADMIN_SPAWNS_H
 
 #include "AdminApi.h"
+#include <variant>
+
+class Map;
+class WorldObject;
+struct SpawnData;
 
 namespace Trinity::Admin
 {
@@ -27,6 +32,15 @@ AdminResponse HandleDeleteSpawn(AdminRequest const& request);
 AdminResponse HandleMoveSpawn(AdminRequest const& request);
 AdminResponse HandleListSpawnsNear(AdminRequest const& request);
 AdminResponse HandleGetLiveObject(AdminRequest const& request);
+
+struct LocatedSpawn
+{
+    SpawnData const* Data = nullptr;
+    Map* Where = nullptr;
+    WorldObject* Object = nullptr;
+};
+
+std::variant<LocatedSpawn, AdminResponse> LocateSpawn(AdminRequest const& request, std::string_view field, std::string_view spawnField, SpawnRef const& ref);
 }
 
 #endif
