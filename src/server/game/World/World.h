@@ -972,6 +972,7 @@ class TC_GAME_API World
 
         bool _guidWarn;
         bool _guidAlert;
+        std::atomic<bool> _guidAlertRestartPending;
         uint32 _warnDiff;
         time_t _warnShutdownTime;
 

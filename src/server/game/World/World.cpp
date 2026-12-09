@@ -196,6 +196,7 @@ World::World() : _coroutineExecutor(Trinity::make_unique_trackable<Trinity::Coro
 
     _guidWarn = false;
     _guidAlert = false;
+    _guidAlertRestartPending = false;
     _warnDiff = 0;
     _warnShutdownTime = GameTime::GetGameTime();
 }
@@ -318,7 +319,7 @@ void World::TriggerGuidAlert()
     // Lock this only to prevent multiple maps triggering at the same time
     std::scoped_lock lock(_guidAlertLock);
 
-    DoGuidAlertRestart();
+    _guidAlertRestartPending = true;
     _guidAlert = true;
     _guidWarn = false;
 }
@@ -2700,6 +2701,9 @@ void World::Update(uint32 diff)
         m_timers[WUPDATE_GUILDSAVE].Reset();
         sGuildMgr->SaveGuilds();
     }
+
+    if (_guidAlertRestartPending.exchange(false))
+        DoGuidAlertRestart();
 
     // Check for shutdown warning
     if (_guidWarn && !_guidAlert)
