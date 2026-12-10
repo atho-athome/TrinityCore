@@ -38,8 +38,8 @@
     "password": ""
   },
   "staff_min_level": 2,
+  "panel_url": "https://panel.example.com",
   "unstuck_cooldown_minutes": 15,
-  "notify_by_mail": true,
   "news_html": "",
   "faq": [
     [
