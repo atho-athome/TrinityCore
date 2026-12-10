@@ -62,7 +62,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 22 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 23 };
 
 struct HandshakeResponse
 {

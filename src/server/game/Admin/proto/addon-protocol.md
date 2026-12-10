@@ -80,23 +80,24 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
 - Per session at most **20 frames per second** on average with bursts of up to **40** (token bucket, 40 tokens,
   20 per second). Frames over the limit are dropped. The first dropped frame of a burst is answered with
   `ERR code=rate_limited` (id of that frame); the next ones get no answer until the bucket has tokens again.
-- `ITEMSEARCH`, `NPCSEARCH` and `NEARBY` search on the game thread, so they share their own, stricter limit on top
-  of that: at most **2 searches per second** on average with bursts of up to **8** per session (token bucket, 8
-  tokens, 2 per second, one bucket for all three). A search over it is answered with `ERR code=rate_limited` (id of that request) every time and searches
+- `ITEMSEARCH`, `NPCSEARCH`, `NEARBY`, `QUESTSEARCH`, `SPELLSEARCH` and `INSPECTNEAR` search on the game thread, so
+  they share their own, stricter limit on top of that: at most **2 searches per second** on average with bursts of up
+  to **8** per session (token bucket, 8 tokens, 2 per second, one bucket for all of them). A search over it is answered with `ERR code=rate_limited` (id of that request) every time and searches
   nothing; a request refused with `permission_denied` or `invalid` takes no search token. A `SPAWN` clicked on the
   world map of another map than the sender's loads that map's terrain on the game thread, so it takes a token from
   the same bucket and is answered with `ERR code=rate_limited` (not audited, nothing spawned) when the bucket is
   empty; every other `SPAWN` takes none.
-  `INSPECT` reads the object, its auras and quests on the game thread and makes the Admin service look up its matrix
-  and findings, so it takes a token from the same bucket too and is answered with `ERR code=rate_limited` (nothing
+  `INSPECT` reads the object, its auras and quests (or the quest or spell) on the game thread and makes the Admin
+  service look up its matrix and findings, so it takes a token from the same bucket too and is answered with `ERR code=rate_limited` (nothing
   read, no event) when the bucket is empty.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
   its id is among the stored ones (a different op or payload, or later than 30 seconds).
-- Answers to `ITEMSEARCH`, `NPCSEARCH`, `NEARBY` and `INSPECT` are not stored and do not count towards the 16, so
-  searching or inspecting cannot push the answer to a `GIVEITEM` or another action out before its retry; a repeated
-  search is searched again and a repeated `INSPECT` reads the object again.
+- Answers to `ITEMSEARCH`, `NPCSEARCH`, `NEARBY`, `QUESTSEARCH`, `SPELLSEARCH`, `INSPECT` and `INSPECTNEAR` are not
+  stored and do not count towards the 16, so searching or inspecting cannot push the answer to a `GIVEITEM` or another
+  action out before its retry; a repeated search is searched again and a repeated `INSPECT` reads the object, quest or
+  spell again.
   An `ERR code=rate_limited` answer is not stored either, so the retry of a `SPAWN` refused that way is run once the
   bucket has tokens again.
 - An exact repeat (same id, op and payload) of a request whose answer is still pending (`CHARINFO` and the target
@@ -132,6 +133,8 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `grid_not_loaded` | `SPAWN`: a temporary spawn into a grid that is not loaded                    |
 | `map_not_persistent` | `SPAWN`: a persistent spawn on a map that cannot hold one                 |
 | `no_target`    | `INSPECT`: no creature selected, or no gameobject within 30 yards               |
+| `quest_not_found` | `INSPECT kind=quest`: no quest has that id                                   |
+| `spell_not_found` | `INSPECT kind=spell`: no spell has that id                                   |
 | `unavailable`  | the worldserver cannot run or audit the action now (no audit stream, Admin service stopped or failing) |
 
 ## Operations
@@ -150,13 +153,20 @@ up to 3 tries).
 
 | Field   | Value                                                                                                     |
 |---------|-----------------------------------------------------------------------------------------------------------|
-| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.22`   |
+| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.23`   |
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
+| `panel` | base URL of the web panel (`Admin.Addon.PanelUrl`), only when it is set and valid (Admin-API 1.23)       |
 
 The addon shows only the functions whose permissions are in `perms`. The worldserver checks every request anyway.
 `perms` is never stored in SavedVariables. A `HELLO` with `proto` lower than 1 or missing fields is answered with
 `ERR code=bad_payload`.
+
+`panel` comes from `Admin.Addon.PanelUrl` in `worldserver.conf` (default empty, reloaded with the config like
+`Admin.Addon.Enable`). A value that starts with `http://` or `https://`, has at most 128 bytes and contains no control
+byte, space or `|` is sent as the last field with trailing `/` removed; an empty value leaves the field out, an invalid
+one too and is logged as an error once per load. The addon builds a panel link as `<panel><path>`
+(`/inhalt/creatures|gameobjects|quests|spells/<realm id>/<entry>`); without `panel` it offers the path alone.
 
 ### Toolbar operations (addon -> worldserver)
 
@@ -361,22 +371,67 @@ Positions in `OK` (`x`, `y`, `z`) have two decimals.
 
 ### Inspector operations (addon -> worldserver)
 
-`INSPECT` needs `ADMIN_ADDON_USE` (1101) and `ADMIN_CONTENT_VIEW` (1117); without 1117 the answer is
-`ERR code=permission_denied;perm=1117` and nothing is read. A request must carry exactly the field `kind`, otherwise
+Each needs `ADMIN_ADDON_USE` (1101) and `ADMIN_CONTENT_VIEW` (1117); without 1117 the answer is
+`ERR code=permission_denied;perm=1117` and nothing is read. A request must carry exactly the fields listed, otherwise
 `ERR code=invalid`.
+
+| `op`          | Fields | Effect | `OK` fields |
+|---------------|--------|--------|-------------|
+| `INSPECT`     | `kind` = `creature` or `gameobject`; or `kind` = `quest` or `spell` and `id` | reads the object, quest or spell, see below | see below |
+| `QUESTSEARCH` | `q` | searches the quest templates like `ITEMSEARCH` the items (Admin-API 1.23) | see below |
+| `SPELLSEARCH` | `q` | searches the spells like `ITEMSEARCH` the items (Admin-API 1.23) | see below |
+| `INSPECTNEAR` | `radius` | Admin-API `ListSpawnsNear` for creatures and gameobjects around the sender's position, nearest first (Admin-API 1.23) | see below |
 
 | `kind`       | Inspected object                                                                              |
 |--------------|-----------------------------------------------------------------------------------------------|
 | `creature`   | the sender's current selection; it must be a creature in the world on the sender's map and not a pet of a player |
 | `gameobject` | the nearest gameobject in the world within 30 yards of the sender                             |
+| `quest`      | the quest template with that `id` and the sender's own progress (Admin-API 1.23)              |
+| `spell`      | the spell with that `id` and the sender's own cooldowns (Admin-API 1.23)                      |
 
-- It shares the search limit of `ITEMSEARCH` (2 per second, bursts of 8); over it the answer is
-  `ERR code=rate_limited`, nothing is read and no event is published. A request refused with `permission_denied` or
-  `invalid` takes no token.
-- Without such an object the answer is `ERR code=no_target`.
-- The values are read the same way as the Admin-API operations `GetTemplate`, `GetLiveObject` and `GetAuras`.
-- `INSPECT` is not audited. After an `OK` it publishes the event `addon_entity_inspected` (16) with the accounts,
-  the sender's guid, `kind` and `entry`; it needs no audit stream. The Admin service may answer with `INSPECTINFO`.
+- All of them share the search limit of `ITEMSEARCH` (2 per second, bursts of 8, one bucket for every search); over
+  it the answer is `ERR code=rate_limited`, nothing is read and no event is published. A request refused with
+  `permission_denied` or `invalid` takes no token. They are not audited, need no audit stream, and their answers are
+  not stored for repeats.
+- `kind=creature` and `kind=gameobject` carry no other field. `kind=quest` and `kind=spell` carry exactly `kind` and
+  `id`, digits only, no sign, `1`..`4294967295`.
+- Without such an object the answer is `ERR code=no_target`; an unknown quest `ERR code=quest_not_found`, an unknown
+  spell `ERR code=spell_not_found`.
+- The values of a creature or gameobject are read the same way as the Admin-API operations `GetTemplate`,
+  `GetLiveObject` and `GetAuras`; the quest objectives' progress the same way as `GetQuestHolders`; the spell's fields
+  the same way as `GetSpellInfo` and its cooldowns as `GetCooldowns`.
+- After an `OK` to `kind=creature`, `gameobject` or `quest`, `INSPECT` publishes the event `addon_entity_inspected` (16)
+  with the accounts, the sender's guid, `kind` (`INSPECT_KIND_QUEST` and the quest id as `entry` for a quest) and
+  `entry`; it needs no audit stream. The Admin service may answer with `INSPECTINFO`. A spell publishes no event.
+- `QUESTSEARCH`, `SPELLSEARCH`: `q` as for `ITEMSEARCH` (digits only: the quest or spell with that id, 0 or 1 hit;
+  otherwise at least 3 bytes, matched case-insensitively against the quest title or the spell name in the session's
+  locale, falling back to enUS), at most 20 hits by id ascending. Spells without a name are never found by name.
+- `INSPECTNEAR`: `radius` digits, `1` to `250` yards, like `NEARBY` but with 1117 instead of 1110 and for creatures
+  and gameobjects.
+
+### `OK` to `QUESTSEARCH`
+
+| Field              | Content                                                                                    |
+|--------------------|--------------------------------------------------------------------------------------------|
+| `count`            | number of hits sent, `0` when nothing matched                                              |
+| `more`             | `1`, only when more than 20 quests matched                                                 |
+| `q1`..`q<count>`   | hits by id ascending, at most 20: `id,level,name` with `level` the quest level of the template (`-1` for a quest that scales with the player); the name is the last item and may contain commas |
+
+### `OK` to `SPELLSEARCH`
+
+| Field              | Content                                                                                    |
+|--------------------|--------------------------------------------------------------------------------------------|
+| `count`            | number of hits sent, `0` when nothing matched                                              |
+| `more`             | `1`, only when more than 20 spells matched                                                 |
+| `s1`..`s<count>`   | hits by id ascending, at most 20: `id,name`; the name is the last item and may contain commas |
+
+### `OK` to `INSPECTNEAR`
+
+| Field              | Content                                                                                    |
+|--------------------|--------------------------------------------------------------------------------------------|
+| `count`            | number of spawns sent, `0` when none                                                       |
+| `more`             | `1`, only when more than 20 creature and gameobject spawns are in the radius               |
+| `s1`..`s<count>`   | nearest first, at most 20: `kind,spawnid,guid,entry,dist,state,name` with `kind` `c` (creature) or `g` (gameobject) and the other items as in the `OK` to `NEARBY`; the name is the last item and may contain commas |
 
 ### `OK` to `INSPECT`
 
@@ -405,6 +460,36 @@ than 32 parts even without auras is `ERR code=too_large` and publishes no event.
 | `auras`              | number of auras on the creature; `0` for a gameobject                                  |
 | `a1`..`a<n>`         | the auras by spell id ascending, all of them or the first ones that fit: `spell,stacks,remaining,max,flags,name`; durations in milliseconds, `-1` when permanent; `flags` `p` passive, `h` harmful, `ph` both, empty otherwise; the name is the last item and may contain commas |
 
+### `OK` to `INSPECT kind=quest`
+
+Fields in this order; fields that are empty are left out.
+
+| Field                | Value                                                                                  |
+|----------------------|----------------------------------------------------------------------------------------|
+| `kind`               | `quest`                                                                                |
+| `entry`, `name`      | quest id and title in the session's locale, falling back to enUS                       |
+| `level`              | quest level of the template, `-1` for a quest that scales with the player             |
+| `minlevel`           | minimum level of the template                                                          |
+| `status`             | the sender's own status: `none` (not in the quest log and never rewarded), `incomplete`, `complete`, `failed` or `rewarded` |
+| `timer`              | seconds left on the sender's quest timer, only while a timed quest is in the log       |
+| `objectives`         | number of objectives of the quest                                                      |
+| `o1`..`o<n>`         | the objectives in storage order: `done,required,description`; `done` is the sender's progress counted like `GetQuestHolders`, `0` unless `status` is `incomplete`, `complete` or `failed`; the description is the last item and may contain commas |
+
+### `OK` to `INSPECT kind=spell`
+
+Fields in this order; fields that are empty are left out. When the answer does not fit into 32 parts, trailing `f`
+fields are left out until it fits; it is never `too_large`.
+
+| Field                | Value                                                                                  |
+|----------------------|----------------------------------------------------------------------------------------|
+| `kind`               | `spell`                                                                                |
+| `entry`, `name`      | spell id and name                                                                      |
+| `provenance`         | `1` when the worldserver recorded where each value comes from (`Admin.Enable = 1`), else `0` |
+| `f1`..`f<n>`         | core values of `GetSpellInfo` under its field names, each only when `GetSpellInfo` lists it, in this order: `castTimeMs`, `durationMs`, `recoveryTime`, `categoryRecoveryTime`, `categoryId`, `chargeCategoryId`, `rangeMin`, `rangeMax`, `schoolMask`, `powerCosts[0].powerType`, `powerCosts[0].manaCost`, `manaCost`, `manaCostPct`, then for the effects 0..2 that exist `effects[<i>].effect`, `effects[<i>].applyAuraName`, `effects[<i>].basePoints` and `effects[<i>].triggerSpell`. Each `name,layer,source,value`: `layer` `db2`, `hotfix`, `serverside`, `correction`, `classic`, or empty without provenance; `source` as in `GetSpellInfo` (e.g. `spell_misc`), possibly empty; the value is the last item and may contain commas |
+| `cooldown`           | the sender's remaining cooldown on the spell in milliseconds, `-1` while it is on hold; left out without one |
+| `catcooldown`        | the sender's remaining category cooldown in milliseconds; left out without one         |
+| `charges`            | `consumed,max,nextms` of the spell's charge category for the sender; left out when the spell has none or no charge is consumed |
+
 ### `OK` (worldserver -> addon, answer to a toolbar, target panel, item grant, NPC spawner or inspector operation)
 
 Carries the id of the request and the fields of the tables above.
@@ -427,7 +512,7 @@ panel knows about that entry.
 
 | Field          | Value                                                                       |
 |----------------|-----------------------------------------------------------------------------|
-| `kind`, `entry` | as in the `OK` to `INSPECT`                                                |
+| `kind`, `entry` | as in the `OK` to `INSPECT`: `creature`, `gameobject` or `quest` (quest id as `entry`) |
 | `rows`         | matrix rows of the entry in the newest matrix run, `0` when it is not in the matrix |
 | `matrix`       | `status:cells` comma list in the order of the request, left out when empty |
 | `findings`, `open` | number of all and of open findings, left out when they are not known    |

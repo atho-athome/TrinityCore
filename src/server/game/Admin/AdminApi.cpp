@@ -28,6 +28,7 @@
 #include <limits>
 #include <map>
 #include <numeric>
+#include <span>
 #include <tuple>
 
 namespace Trinity::Admin
@@ -319,6 +320,21 @@ constexpr LiveStateName LiveStateNames[] =
     { "LIVE_STATE_NOT_SPAWNED", LiveState::NotSpawned }
 };
 
+constexpr SpawnKindName InspectKindNames[] =
+{
+    { "INSPECT_KIND_UNSPECIFIED", SpawnKind::Unspecified },
+    { "INSPECT_KIND_CREATURE", SpawnKind::Creature },
+    { "INSPECT_KIND_GAME_OBJECT", SpawnKind::GameObject }
+};
+
+std::string_view InspectKindNameOf(SpawnKind kind)
+{
+    for (SpawnKindName const& entry : InspectKindNames)
+        if (entry.Kind == kind)
+            return entry.Name;
+    return InspectKindNames[0].Name;
+}
+
 std::string_view LiveStateNameOf(LiveState state)
 {
     for (LiveStateName const& entry : LiveStateNames)
@@ -349,17 +365,27 @@ std::string_view QuestHolderStatusNameOf(QuestHolderStatus status)
     return QuestHolderStatusNames[0].Name;
 }
 
-Optional<SpawnKind> ReadSpawnKind(rapidjson::Value const* value)
+Optional<SpawnKind> ReadKindOf(rapidjson::Value const* value, std::span<SpawnKindName const> names)
 {
     if (!value)
         return {};
 
-    for (SpawnKindName const& entry : SpawnKindNames)
+    for (SpawnKindName const& entry : names)
         if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
             || (value->IsUint() && value->GetUint() == uint32(entry.Kind)))
             return entry.Kind;
 
     return {};
+}
+
+Optional<SpawnKind> ReadSpawnKind(rapidjson::Value const* value)
+{
+    return ReadKindOf(value, SpawnKindNames);
+}
+
+Optional<SpawnKind> ReadInspectKind(rapidjson::Value const* value)
+{
+    return ReadKindOf(value, InspectKindNames);
 }
 
 struct AccountPermissionStateName
@@ -1225,7 +1251,7 @@ void WriteKind(JsonWriter& writer, AddonEntityInspectedEvent const& event)
     writer.Key("battlenetAccountId"); writer.Uint(event.BattlenetAccountId);
     writer.Key("gameAccountId"); writer.Uint(event.GameAccountId);
     writer.Key("viewerGuid"); WriteUInt64(writer, event.ViewerGuid);
-    writer.Key("kind"); WriteString(writer, SpawnKindNameOf(event.Kind));
+    writer.Key("kind"); WriteString(writer, InspectKindNameOf(event.Kind));
     writer.Key("entry"); writer.Uint(event.Entry);
     writer.EndObject();
 }
@@ -1891,9 +1917,9 @@ Optional<std::string> ReadAddonInspect(rapidjson::Value const& body, AddonInspec
     if (!viewer)
         return invalid;
 
-    Optional<SpawnKind> kind = ReadSpawnKind(FindField(body, "kind", "kind"));
+    Optional<SpawnKind> kind = ReadInspectKind(FindField(body, "kind", "kind"));
     if (!kind || *kind == SpawnKind::Unspecified)
-        return std::string("addonInspect.kind must be SPAWN_KIND_CREATURE or SPAWN_KIND_GAME_OBJECT");
+        return std::string("addonInspect.kind must be INSPECT_KIND_CREATURE or INSPECT_KIND_GAME_OBJECT");
 
     Optional<uint32> entry = ReadUInt32(FindField(body, "entry", "entry"));
     if (!entry || !*entry)
