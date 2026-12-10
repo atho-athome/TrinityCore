@@ -83,7 +83,10 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
 - `ITEMSEARCH`, `NPCSEARCH` and `NEARBY` search on the game thread, so they share their own, stricter limit on top
   of that: at most **2 searches per second** on average with bursts of up to **8** per session (token bucket, 8
   tokens, 2 per second, one bucket for all three). A search over it is answered with `ERR code=rate_limited` (id of that request) every time and searches
-  nothing; a request refused with `permission_denied` or `invalid` takes no search token.
+  nothing; a request refused with `permission_denied` or `invalid` takes no search token. A `SPAWN` clicked on the
+  world map of another map than the sender's loads that map's terrain on the game thread, so it takes a token from
+  the same bucket and is answered with `ERR code=rate_limited` (not audited, nothing spawned) when the bucket is
+  empty; every other `SPAWN` takes none.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when

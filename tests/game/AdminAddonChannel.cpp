@@ -2230,6 +2230,28 @@ TEST_CASE("SPAWN answers the Admin-API refusals with the spawner error codes and
     CHECK(refused({ .Code = RejectionCode::PermissionDenied, .RequiredPermission = 1121 }) == "permission_denied");
 }
 
+TEST_CASE("Security: a SPAWN on the world map of another map shares the search bucket, one on the sender's map does not", "[admin][addon][security]")
+{
+    FakeSession session = Spawner();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 6; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|SPAWN|entry=448;persistent=0;reason=Test;map=1;x=1600.5;y=-4400.25", Start);
+    channel.Receive("v1|7|1/1|NPCSEARCH|q=Hogger", Start);
+    channel.Receive("v1|8|1/1|SPAWN|entry=448;persistent=0;reason=Test;map=1;x=1600.5;y=-4400.25", Start);
+    channel.Receive("v1|9|1/1|SPAWN|entry=448;persistent=0;reason=Test;map=1;x=1600.5;y=-4400.25", Start);
+    channel.Receive("v1|10|1/1|SPAWN|entry=448;persistent=0;reason=Test;map=0;x=-9460.5;y=62.25", Start);
+    channel.Receive("v1|11|1/1|SPAWN|entry=448;persistent=0;reason=Test;front=5;right=0", Start);
+    channel.Receive("v1|12|1/1|NPCSEARCH|q=Hogger", Start);
+
+    REQUIRE(session.Submitted.size() == 9);
+    CHECK(session.Submitted[7].Spawn.MapId == 0);
+    REQUIRE(session.Sent.size() == 3);
+    CHECK(session.Sent[0] == "v1|7|1/1|OK|count=0");
+    CHECK(session.Sent[1] == "v1|9|1/1|ERR|code=rate_limited");
+    CHECK(session.Sent[2] == "v1|12|1/1|ERR|code=rate_limited");
+}
+
 TEST_CASE("A SPAWN still running when the session ends is audited when it finishes", "[admin][addon][audit]")
 {
     using namespace Trinity::Admin;

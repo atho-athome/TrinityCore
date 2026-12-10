@@ -1368,7 +1368,7 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
         return RunNearby(request, now);
 
     if (request.Op == "SPAWN")
-        return RunSpawn(request);
+        return RunSpawn(request, now);
 
     if (request.Op == "MOVESPAWN")
         return RunMoveSpawn(request);
@@ -1630,7 +1630,7 @@ Message Channel::DenyPersistent(Message const& request, std::string_view action,
     return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT);
 }
 
-Optional<Message> Channel::RunSpawn(Message const& request)
+Optional<Message> Channel::RunSpawn(Message const& request, Clock::time_point now)
 {
     constexpr std::string_view Action = "spawn";
     Optional<SpawnOrder> order = ParseSpawnOrder(request.Payload);
@@ -1639,6 +1639,13 @@ Optional<Message> Channel::RunSpawn(Message const& request)
 
     if (order->Persistent && !_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
         return DenyPersistent(request, Action, SpawnParameters(*order, nullptr, nullptr), order->Reason);
+
+    if (order->Place.Position == SpawnPosition::Map)
+    {
+        Optional<Location> here = _session.Whereabouts();
+        if (here && here->MapId != order->Place.MapId && !TakeSearchToken(now))
+            return ErrorMessage(ErrorCode::RateLimited, request.Id);
+    }
 
     std::variant<Location, ErrorCode> found = _session.SpawnSpot(order->Place);
     if (ErrorCode const* code = std::get_if<ErrorCode>(&found))
