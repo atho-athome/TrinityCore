@@ -158,6 +158,16 @@ class DiscordSayTest(unittest.TestCase):
         self.assertLessEqual(len(command.encode()), 255)
 
 
+class RegisterInputTest(unittest.TestCase):
+    def test_a_trailing_line_break_is_not_a_valid_email_or_password(self):
+        self.assertIsNone(forever_bot.EMAIL_RE.match('new@example.com\n'))
+        self.assertIsNone(forever_bot.PASSWORD_RE.match('secret12\n'))
+
+    def test_plain_email_and_password_are_valid(self):
+        self.assertIsNotNone(forever_bot.EMAIL_RE.match('new@example.com'))
+        self.assertIsNotNone(forever_bot.PASSWORD_RE.match('secret12'))
+
+
 class RegisterTest(PanelTestCase):
     CREATED = (200, command_run(True, 'Battle.net account created: NEW@EXAMPLE.COM with game account 5#1'))
     DOWN = (502, {'error': 'worldserver_unavailable'})
