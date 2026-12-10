@@ -181,7 +181,7 @@ Player counts, `/register` and Discord → game chat go through the admin panel 
    ```
    rbac account grant 4#1 1196 -1      <- the game account name printed by the line above
    ```
-   The role (from `sql/custom/auth/2026_12_10_00_auth_admin_rbac_discord_bot.sql`) holds exactly what the bot needs: 1102 (read the realm status), 1112 (run console commands), 208 (`bnetaccount create`) and 462 (`.discord say`).
+   The role (from `sql/custom/auth/2026_12_10_00_auth_admin_rbac_discord_bot.sql`) holds exactly what the bot needs: 1102 (read the realm status), 1112 (run console commands), 208 (`bnetaccount create`) and 1009 (`.discord say`, its own permission, so the token cannot run `.announce`).
 3. **The token.** Log in to the panel as an Admin (needs 1116, role management), open API tokens, create a token for the bot's Battle.net account with role **1196 Admin Discord Bot**, and copy it: the panel shows it only once.
 4. **Put it in the config:**
    ```json
@@ -349,7 +349,7 @@ To let someone register again (they forgot the e-mail, or you deleted their acco
 | `/register` says "not available right now" | No `panel` token configured, or the panel refused it (the console says why): the token, role 1196 or the `bnetaccount create` permission (208) is missing (§7). |
 | `/register` says the servers are offline | The panel could not run the command on any realm (`worldserver_unavailable`), or the panel itself is unreachable: at least one worldserver and the panel must run. |
 | `/register` says "could not be created" | The console window shows the server's answer. |
-| Discord messages don't reach the game | The console shows `Discord -> <realm>: ...`. `command_not_permitted`: the bot's game account lacks 462 (role 1196). `Discord channel is off`: `Discord.Channel.Enable = 1` (step 5). |
+| Discord messages don't reach the game | The console shows `Discord -> <realm>: ...`. `command_not_permitted`: the bot's game account lacks 1009 (role 1196). `Discord channel is off`: `Discord.Channel.Enable = 1` (step 5). |
 | Launcher's Stop kills the bot instead of stopping it | It gets 20 seconds after Ctrl+C. If Discord is unreachable at that moment, the last status post can take longer. Nothing is lost except that last post. |
 
 The bot's console (or the launcher-started console window, minimized) prints every status change, every account created, and every error with details.

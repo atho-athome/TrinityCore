@@ -36,7 +36,7 @@ public:
     {
         static ChatCommandTable discordCommandTable =
         {
-            { "say", HandleSayCommand, rbac::RBAC_PERM_COMMAND_ANNOUNCE, Console::Yes },
+            { "say", HandleSayCommand, rbac::RBAC_PERM_COMMAND_DISCORD_SAY, Console::Yes },
         };
         static ChatCommandTable commandTable =
         {
