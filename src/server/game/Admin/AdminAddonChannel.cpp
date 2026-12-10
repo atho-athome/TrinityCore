@@ -2258,6 +2258,9 @@ Optional<Message> Channel::RunTicket(Message const& request, Clock::time_point n
         return ErrorMessage(ErrorCode::Unavailable, request.Id);
     }
 
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
     Actor const actor = _session.Operator();
     _session.Publish(Trinity::Admin::AddonTicketRequestedEvent{ .BattlenetAccountId = actor.BattlenetAccountId,
         .GameAccountId = actor.GameAccountId, .ViewerGuid = actor.CharacterGuid, .Action = action, .TicketId = ticketId, .MessageId = request.Id });

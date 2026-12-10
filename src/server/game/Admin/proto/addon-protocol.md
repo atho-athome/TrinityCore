@@ -90,6 +90,9 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
   `INSPECT` reads the object, its auras and quests (or the quest or spell) on the game thread and makes the Admin
   service look up its matrix and findings, so it takes a token from the same bucket too and is answered with `ERR code=rate_limited` (nothing
   read, no event) when the bucket is empty.
+  `TICKETS`, `TICKETTAKE`, `TICKETGOTO` and `TICKETCLOSE` make the admin-server read or write the ticket database and
+  wait up to 10 seconds for its answer, so each takes a token from the same bucket too and is answered with
+  `ERR code=rate_limited` (no event, nothing waits) when the bucket is empty.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
@@ -522,7 +525,8 @@ for `TICKETS`) and the message id, and sends no answer itself. The admin-server 
   (`permission_denied` with `perm`, `failed`, `not_online`), and `unavailable` when the admin-server has no ticket
   database or cannot read or write it.
 - Without an audit stream (no subscriber to the Admin-API events) the worldserver answers `ERR code=unavailable`
-  at once and publishes nothing. When no `AddonTicketAnswer` arrives within **10 seconds**, the worldserver answers
+  at once and publishes nothing. Each ticket request takes a token from the search bucket (see Rate limits); over it the
+  answer is `ERR code=rate_limited` and nothing is published. When no `AddonTicketAnswer` arrives within **10 seconds**, the worldserver answers
   `ERR code=unavailable` itself; a later `AddonTicketAnswer` for that id is rejected (`CONFLICT`
   `ADDON_REQUEST_NOT_PENDING`).
 - An exact repeat of a ticket request whose answer is still pending is dropped without an answer, like `CHARINFO`.

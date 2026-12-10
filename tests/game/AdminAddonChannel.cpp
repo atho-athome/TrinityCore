@@ -3742,6 +3742,26 @@ TEST_CASE("Security: ticket operations need ADMIN_TICKETS, exactly their fields 
     CHECK(unaudited.Sent == std::vector<std::string>{ "v1|3|1/1|ERR|code=unavailable", "v1|4|1/1|ERR|code=unavailable" });
 }
 
+TEST_CASE("Security: ticket requests share the search bucket of 8 and 2 per second, and one over it is rate_limited and publishes nothing", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 10; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|TICKETTAKE|id=" + std::to_string(id), Start);
+    CHECK(session.Events.size() == SearchBurst);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=rate_limited", "v1|10|1/1|ERR|code=rate_limited" });
+
+    channel.Receive("v1|11|1/1|TICKETS|", Start + std::chrono::milliseconds(499));
+    CHECK(session.Sent.back() == "v1|11|1/1|ERR|code=rate_limited");
+    channel.Receive("v1|12|1/1|TICKETGOTO|id=4", Start + std::chrono::milliseconds(500));
+    CHECK(session.Events.size() == SearchBurst + 1);
+    CHECK(session.Sent.size() == 3);
+
+    channel.Receive("v1|13|1/1|QUESTSEARCH|q=Donnerzorn", Start + std::chrono::milliseconds(500));
+    CHECK(session.Sent.back() == "v1|13|1/1|ERR|code=rate_limited");
+}
+
 TEST_CASE("The admin-server's answer to a pending ticket request is sent with the request's id, and only once", "[admin][addon]")
 {
     FakeSession session = TicketHandler();
