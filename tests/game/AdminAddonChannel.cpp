@@ -112,7 +112,11 @@ struct FakeSession : Channel::Session
     std::vector<CreatureHit> FindCreatures(SearchQuery const& query) override
     {
         CreatureSearches.push_back(query);
-        return Creatures;
+        std::vector<CreatureHit> hits;
+        for (CreatureHit const& creature : Creatures)
+            if (query.Entry ? creature.Entry == query.Entry : NameMatches(creature.Name, query))
+                KeepCreatureHit(hits, creature);
+        return hits;
     }
 
     Optional<Location> Here = Location{ .MapId = 0, .InstanceId = 0, .X = -9460.0f, .Y = 62.5f, .Z = 56.8f, .Orientation = 1.5f, .PhaseId = 0 };
@@ -1641,15 +1645,17 @@ TEST_CASE("Security: NPCSEARCH with a missing, extra, empty, too short, too long
 TEST_CASE("NPCSEARCH looks up digits as a creature entry and other text as part of a name", "[admin][addon]")
 {
     FakeSession session = Spawner();
+    session.Creatures = { { .Entry = 448, .MinLevel = 11, .MaxLevel = 11, .Name = "Hogger" },
+        { .Entry = 4480, .MinLevel = 30, .MaxLevel = 30, .Name = "Kodo 448" },
+        { .Entry = 11502, .MinLevel = 63, .MaxLevel = 63, .Name = "Ragnaros" },
+        { .Entry = 46254, .MinLevel = 24, .MaxLevel = 24, .Name = "Hogger, der Ausbrecher" } };
     Channel channel(session);
 
     channel.Receive("v1|1|1/1|NPCSEARCH|q=448", Start);
-    channel.Receive("v1|2|1/1|NPCSEARCH|q=%20Hogger%20", Start);
+    channel.Receive("v1|2|1/1|NPCSEARCH|q=%20hOGGER%20", Start);
 
-    REQUIRE(session.CreatureSearches.size() == 2);
-    CHECK(session.CreatureSearches[0].Entry == 448);
-    CHECK(session.CreatureSearches[1].Entry == 0);
-    CHECK(session.CreatureSearches[1].Text == "Hogger");
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|count=1;c1=448,11,11,Hogger",
+        "v1|2|1/1|OK|count=2;c1=448,11,11,Hogger;c2=46254,24,24,Hogger, der Ausbrecher" });
 }
 
 TEST_CASE("NPCSEARCH answers the hits by entry ascending as entry, levels and name, at most 20 with more=1 beyond that, and needs no audit stream", "[admin][addon]")
@@ -1664,7 +1670,7 @@ TEST_CASE("NPCSEARCH answers the hits by entry ascending as entry, levels and na
 
     session.Creatures.clear();
     for (uint32 entry = 30; entry > 9; --entry)
-        session.Creatures.push_back({ .Entry = entry, .MinLevel = 1, .MaxLevel = 2, .Name = "N" });
+        session.Creatures.push_back({ .Entry = entry, .MinLevel = 1, .MaxLevel = 2, .Name = "Nnn" });
     channel.Receive("v1|52|1/1|NPCSEARCH|q=NNN", Start);
 
     CHECK(session.Events.empty());
@@ -1683,8 +1689,8 @@ TEST_CASE("NPCSEARCH answers the hits by entry ascending as entry, levels and na
     REQUIRE(more->Payload.size() == 22);
     CHECK(more->Payload[0] == Trinity::Admin::Addon::Field{ "count", "20" });
     CHECK(more->Payload[1] == Trinity::Admin::Addon::Field{ "more", "1" });
-    CHECK(more->Payload[2] == Trinity::Admin::Addon::Field{ "c1", "10,1,2,N" });
-    CHECK(more->Payload[21] == Trinity::Admin::Addon::Field{ "c20", "29,1,2,N" });
+    CHECK(more->Payload[2] == Trinity::Admin::Addon::Field{ "c1", "10,1,2,Nnn" });
+    CHECK(more->Payload[21] == Trinity::Admin::Addon::Field{ "c20", "29,1,2,Nnn" });
 }
 
 TEST_CASE("Security: a creature search keeps only the 21 lowest entries however many creatures match", "[admin][addon][security]")
