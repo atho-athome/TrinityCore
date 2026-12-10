@@ -1779,7 +1779,7 @@ TEST_CASE("NEARBY lists the creature spawns around the sender nearest first as s
         "s2=0,Creature-0-1-0-12-448-0000000042,448,11.0,alive,Hogger;s3=80211,,46254,27.9,grid_not_loaded,Hogger, der Ausbrecher");
 }
 
-TEST_CASE("NEARBY names every live state and sends more=1 when more than 20 spawns are in the radius", "[admin][addon]")
+TEST_CASE("NEARBY names every live state", "[admin][addon]")
 {
     using namespace Trinity::Admin;
 
@@ -1793,12 +1793,53 @@ TEST_CASE("NEARBY names every live state and sends more=1 when more than 20 spaw
         { .Entry = 2, .Name = "B", .Persistent = true, .SpawnId = 2, .Distance = 2.0f, .State = LiveState::Respawning },
         { .Entry = 3, .Name = "C", .Persistent = true, .SpawnId = 3, .Distance = 3.0f, .State = LiveState::NotSpawned },
         { .Entry = 4, .Name = "D", .Persistent = true, .SpawnId = 4, .Distance = 4.0f, .State = LiveState::Unspecified } },
-        .TotalFound = 21, .Truncated = true });
+        .TotalFound = 4 });
     channel.Update(Start);
 
     REQUIRE(session.Sent.size() == 1);
-    CHECK(session.Sent[0] == "v1|3|1/1|OK|count=4;more=1;s1=1,,1,1.0,dead,A;s2=2,,2,2.0,respawning,B;s3=3,,3,3.0,not_spawned,C;"
+    CHECK(session.Sent[0] == "v1|3|1/1|OK|count=4;s1=1,,1,1.0,dead,A;s2=2,,2,2.0,respawning,B;s3=3,,3,3.0,not_spawned,C;"
         "s4=4,,4,4.0,not_spawned,D");
+}
+
+TEST_CASE("NEARBY sends more=1 when ListSpawnsNear cut the list at 20 spawns, not when exactly 20 are in the radius", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+
+    auto answer = [](uint32 totalFound)
+    {
+        FakeSession session = Spawner();
+        Channel channel(session);
+        channel.Receive("v1|3|1/1|NEARBY|radius=250", Start);
+        REQUIRE(session.Submitted.size() == 1);
+
+        ListSpawnsNearResponse list{ .TotalFound = totalFound, .Truncated = totalFound > session.Submitted[0].ListSpawnsNear.Limit };
+        for (uint32 i = 1; i <= session.Submitted[0].ListSpawnsNear.Limit; ++i)
+            list.Spawns.push_back({ .Entry = i, .Name = "N", .Persistent = true, .SpawnId = i, .Distance = float(i), .State = LiveState::Alive });
+        session.Answer(0, std::move(list));
+        channel.Update(Start);
+
+        Reassembler reassembler;
+        Optional<Message> answered;
+        for (std::string const& frame : session.Sent)
+        {
+            Reassembler::Result result = reassembler.Add(frame, Start);
+            if (Message const* message = std::get_if<Message>(&result))
+                answered = *message;
+        }
+        REQUIRE(answered.has_value());
+        return answered->Payload;
+    };
+
+    Fields const cut = answer(57);
+    REQUIRE(cut.size() == 22);
+    CHECK(cut[0] == Trinity::Admin::Addon::Field{ "count", "20" });
+    CHECK(cut[1] == Trinity::Admin::Addon::Field{ "more", "1" });
+    CHECK(cut[21] == Trinity::Admin::Addon::Field{ "s20", "20,,20,20.0,alive,N" });
+
+    Fields const all = answer(20);
+    REQUIRE(all.size() == 21);
+    CHECK(all[0] == Trinity::Admin::Addon::Field{ "count", "20" });
+    CHECK(all[1] == Trinity::Admin::Addon::Field{ "s1", "1,,1,1.0,alive,N" });
 }
 
 TEST_CASE("NEARBY fails when the sender is not in the world and is not run", "[admin][addon]")
