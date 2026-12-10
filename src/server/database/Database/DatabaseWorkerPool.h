@@ -106,6 +106,8 @@ class DatabaseWorkerPool
         //! Statement must be prepared with the CONNECTION_SYNCH flag.
         void DirectExecute(PreparedStatement<T>* stmt);
 
+        uint64 DirectExecuteAffectedRows(PreparedStatement<T>* stmt);
+
         /**
             Synchronous query (with resultset) methods.
         */

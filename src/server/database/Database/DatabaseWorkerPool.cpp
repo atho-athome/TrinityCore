@@ -626,6 +626,18 @@ void DatabaseWorkerPool<T>::DirectExecute(PreparedStatement<T>* stmt)
 }
 
 template <class T>
+uint64 DatabaseWorkerPool<T>::DirectExecuteAffectedRows(PreparedStatement<T>* stmt)
+{
+    std::unique_ptr<PreparedStatement<T>> owned(stmt);
+    uint64 affectedRows = 0;
+    T* connection = GetFreeConnection();
+    if (!connection->Execute(stmt, &affectedRows))
+        affectedRows = 0;
+    connection->Unlock();
+    return affectedRows;
+}
+
+template <class T>
 void DatabaseWorkerPool<T>::ExecuteOrAppend(SQLTransaction<T>& trans, char const* sql)
 {
     if (!trans)

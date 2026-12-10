@@ -218,7 +218,7 @@ bool MySQLConnection::Execute(char const* sql)
     return true;
 }
 
-bool MySQLConnection::Execute(PreparedStatementBase* stmt)
+bool MySQLConnection::Execute(PreparedStatementBase* stmt, uint64* affectedRows /*= nullptr*/)
 {
     if (!m_Mysql)
         return false;
@@ -244,7 +244,7 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
         {
             if (_LostOpenTransaction())
                 return false;           // m_mStmt went with the old connection's statements: don't touch it
-            return Execute(stmt);       // Try again
+            return Execute(stmt, affectedRows);       // Try again
         }
 
         m_mStmt->ClearParameters();
@@ -260,7 +260,7 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
         {
             if (_LostOpenTransaction())
                 return false;           // m_mStmt went with the old connection's statements: don't touch it
-            return Execute(stmt);       // Try again
+            return Execute(stmt, affectedRows);       // Try again
         }
 
         m_mStmt->ClearParameters();
@@ -268,6 +268,9 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
     }
 
     TC_LOG_DEBUG("sql.sql", "[{} ms] SQL(p): {}", getMSTimeDiff(_s, getMSTime()), m_mStmt->getQueryString());
+
+    if (affectedRows)
+        *affectedRows = mysql_stmt_affected_rows(msql_STMT);
 
     m_mStmt->ClearParameters();
     return true;

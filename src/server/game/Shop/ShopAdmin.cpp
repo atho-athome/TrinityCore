@@ -34,16 +34,20 @@ ShopCounts ReloadShop()
 
 Optional<CancelledGoldListing> CancelGoldListing(uint32 listingId)
 {
-    QueryResult result = CharacterDatabase.PQuery("SELECT SellerAccount, SellerGuid, Gold FROM shop_gold_listing WHERE ID = {}", listingId);
+    CharacterDatabasePreparedStatement* select = CharacterDatabase.GetPreparedStatement(CHAR_SEL_SHOP_GOLD_LISTING);
+    select->setUInt32(0, listingId);
+    PreparedQueryResult result = CharacterDatabase.Query(select);
     if (!result)
         return {};
 
     CancelledGoldListing cancelled{ .ListingId = listingId, .SellerAccount = (*result)[0].GetUInt32(), .SellerGuid = (*result)[1].GetUInt64(),
         .Gold = (*result)[2].GetUInt32() };
 
-    // the listing goes first (synchronously), so a second cancel or a purchase can not pay the gold out twice; the mail uses prepared
-    // statements and goes through the async connection
-    CharacterDatabase.DirectPExecute("DELETE FROM shop_gold_listing WHERE ID = {}", listingId);
+    CharacterDatabasePreparedStatement* remove = CharacterDatabase.GetPreparedStatement(CHAR_DEL_SHOP_GOLD_LISTING);
+    remove->setUInt32(0, listingId);
+    if (CharacterDatabase.DirectExecuteAffectedRows(remove) != 1)
+        return {};
+
     if (cancelled.SellerGuid)
     {
         ObjectGuid seller = ObjectGuid::Create<HighGuid::Player>(cancelled.SellerGuid);
