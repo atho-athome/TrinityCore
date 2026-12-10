@@ -24,7 +24,7 @@ It runs on the same PC as the servers. You can start and stop it by hand or from
 4. [Install Python and discord.py](#4-install-python-and-discordpy)
 5. [Turn on the chat log in each worldserver](#5-turn-on-the-chat-log-in-each-worldserver)
 6. [Write the config file](#6-write-the-config-file)
-7. [The Remote Access account](#7-the-remote-access-account)
+7. [The panel API token](#7-the-panel-api-token)
 8. [Run it](#8-run-it)
 9. [Config reference](#9-config-reference)
 10. [Troubleshooting](#10-troubleshooting)
@@ -35,20 +35,23 @@ It runs on the same PC as the servers. You can start and stop it by hand or from
 ## 1. How it works
 
 ```
- worldserver Normal   :8085  RA :3443  Chat.log ─┐
- worldserver PvP      :8095  RA :3444  logs_pvp\Chat.log ─┤
- worldserver Roleplay :8105  RA :3445  logs_rp\Chat.log ──┼──> forever_bot.py ──> Discord
- worldserver Hardcore :8115  RA :3446  logs_hc\Chat.log ──┤        ^
- bnetserver           :1119                              │        │ 127.0.0.1:8190
- support website      :443                               │     launcher (finds it, stops it with Ctrl+C)
- MySQL                :3307 ─────────────────────────────┘
+ worldserver Normal   :8085  Chat.log ──────────┐
+ worldserver PvP      :8095  logs_pvp\Chat.log ─┤
+ worldserver Roleplay :8105  logs_rp\Chat.log ──┼──> forever_bot.py ──> Discord
+ worldserver Hardcore :8115  logs_hc\Chat.log ──┤        │           ^
+ bnetserver           :1119                     │        │           │ 127.0.0.1:8190
+ support website      :443                      │        │        launcher (finds it, stops it with Ctrl+C)
+ MySQL                :3307 ────────────────────┘        │
+                                                         │
+ admin panel API      :8443 <────────────────────────────┘ API token: player counts, uptime,
+   └─> worldservers (realms 70–73)                          /register, Discord -> game chat
 ```
 
 - **Status:** every 10 seconds the bot tries to open a TCP connection to each port. A worldserver opens its port only once it has finished loading, so "up" means players can log in. "Down" is reported after 2 missed checks in a row, so a busy moment does not set it off.
-- **Player counts and uptime** come from the console command `server info`, which the bot runs on each realm through Remote Access (RA) once a minute.
+- **Player counts and uptime** come from the admin panel's realm overview (`GET /api/overview/realms/<realm_id>`), read for each realm once a minute with the bot's API token.
 - **Alliance / Horde** counts come from each realm's characters database (online characters by race; Skyborne 95 is Alliance, 96 Horde), read at the same time. "Down since" is the time the bot saw the realm or service go down.
 - **Chat:** TrinityCore's `chat_log` script writes every message in a system channel (General, Trade, LookingForGroup, LocalDefense, city channels) to the log. One logger line in `worldserver.conf` sends those lines to `Chat.log`. The bot reads new lines every second and posts them every 2 seconds, several lines per Discord message. Item links become `[Linen Cloth]`. `@everyone` and role pings typed in game are neutralised. Whispers, party, guild, say and player-made channels are **never** relayed.
-- **`/register`** runs `bnetaccount create <email> <password>` through RA on the first realm that is up. Accounts live in the shared `auth` database, so the account works on every realm. The bot remembers which Discord user made which account (in `discord_bot_state.json`) and allows one account per Discord user by default.
+- **`/register`** runs `bnetaccount create <email> <password>` through the admin panel (`POST /api/realms/<realm_id>/commands`) on the first realm that is up. The panel writes it to its audit log with the bot's account as operator and the password hidden. Accounts live in the shared `auth` database, so the account works on every realm. The bot remembers which Discord user made which account (in `discord_bot_state.json`) and allows one account per Discord user by default.
 
 ---
 
@@ -159,30 +162,34 @@ Restart the worldservers. Then say something in General in game. A line like `Pl
    - Optional: `accounts.channel_id`, `accounts.log_channel_id`.
 3. Check the realm and service names. They are exactly what Discord shows: `Normal realm`, `Roleplay realm`, `Auth server`...
 
-The example file already has the right ports for this server (worlds 8085/8095/8105/8115, RA 3443–3446, bnet 1119, website 443, MySQL 3307). For the repack, set MySQL to **3317**, use `"chat_log": "../server/logs/Chat.log"` and so on, and set `"localservers": "../localservers.json"`.
+The example file already has the right ports and realm IDs for this server (worlds 8085/8095/8105/8115, realms 70–73, bnet 1119, website 443, MySQL 3307, admin panel 8443). For the repack, set MySQL to **3317** and use `"chat_log": "../server/logs/Chat.log"` and so on. The `panel` token comes from [§7](#7-the-panel-api-token).
 
 Every key is explained in [§9](#9-config-reference).
 
 ---
 
-## 7. The Remote Access account
+## 7. The panel API token
 
-Player counts and `/register` use the worldservers' Remote Access console (`Ra.Enable = 1` in each worldserver config, ports 3443–3446). The account needs GM level 3 on all realms (`RealmID -1`).
+Player counts, `/register` and Discord → game chat go through the admin panel API (TrinityAdmin), with an API token of the bot's own. Everything the bot does shows up in the panel's audit log with the bot's Battle.net account as operator. Remote Access is not needed.
 
-You normally need nothing new. The launcher already has such an account, the **console account** (`consoleUser` / `consolePassword` in `localservers.json`). The repack's `Setup.bat` creates it. The bot reads it from there:
+1. **A Battle.net account for the bot.** Create one only the bot uses, e.g. in a worldserver console:
+   ```
+   bnetaccount create discord-bot@forever.local SomeLongPassword
+   ```
+   Nobody logs in with it; it only owns the token.
+2. **Role 1196 "Admin Discord Bot" for its game account, on all realms.** In the panel, on the Roles page, or in a worldserver console:
+   ```
+   rbac account grant 4#1 1196 -1      <- the game account name printed by the line above
+   ```
+   The role (from `sql/custom/auth/2026_12_10_00_auth_admin_rbac_discord_bot.sql`) holds exactly what the bot needs: 1102 (read the realm status), 1112 (run console commands), 208 (`bnetaccount create`) and 462 (`.discord say`).
+3. **The token.** Log in to the panel as an Admin (needs 1116, role management), open API tokens, create a token for the bot's Battle.net account with role **1196 Admin Discord Bot**, and copy it: the panel shows it only once.
+4. **Put it in the config:**
+   ```json
+   "panel": { "url": "https://127.0.0.1:8443", "token": "tat_...", "ca_file": "" }
+   ```
+   `ca_file` is the certificate (PEM) the panel's TLS certificate is signed with, when it is not one Windows/Python already trusts (a self-signed panel). Each realm needs its `realm_id` (the `realmlist` ID: 70–73 here).
 
-```json
-"ra": { "host": "127.0.0.1", "user": "", "password": "", "localservers": "%APPDATA%/ForeverLauncher/localservers.json" }
-```
-
-To give the bot its own account instead, create one in a worldserver console and put it in `ra.user` / `ra.password`. That value wins over `localservers`:
-
-```
-bnetaccount create discordbot@local SomeLongPassword
-account set seclevel 4#1 3 -1       <- the game account name printed by the line above
-```
-
-Without an RA account, status and chat still work. Player counts are left out, and `/register` answers "not available".
+A token only gets what its role allows, even if the account holds more. To take the bot's rights away, revoke the token in the panel. Without a `panel` section, status and chat still work. Player counts are left out, Discord → game is off, and `/register` answers "not available".
 
 ---
 
@@ -252,7 +259,7 @@ Restart the launcher. The **Local server** tab then shows a **Discord bot** row 
 | `interval_seconds` | `10` | Time between checks (minimum 5). |
 | `timeout_seconds` | `3` | How long a check waits for a connection. |
 | `fails_before_down` | `2` | Missed checks in a row before something counts as down. Coming up is reported at once. |
-| `players_interval_seconds` | `60` | How often player counts, uptime (over RA) and Alliance / Horde counts (database) are read. `0` = never. |
+| `players_interval_seconds` | `60` | How often player counts, uptime (admin panel) and Alliance / Horde counts (database) are read. `0` = never. |
 | `mention_role_id` | `0` | A role pinged when something goes **down** (e.g. `@Staff`). The role must be "mentionable", or the bot needs the Mention @everyone permission. |
 | `announce` | `true` | Post up/down messages at all. With `false`, only the board changes. |
 | `announce_on_start` | `false` | Also post the state found when the bot starts. Normally the bot starts before the servers, so it reports them coming up anyway. |
@@ -267,7 +274,7 @@ Restart the launcher. The **Local server** tab then shows a **Discord bot** row 
 |---|---|
 | `name` | Shown in Discord: `Normal realm`, `PvP realm`, `Roleplay realm`, `Hardcore realm`. |
 | `host`, `port` | The worldserver's `WorldServerPort` (8085, 8095, 8105, 8115). |
-| `ra_port` | The worldserver's `Ra.Port` (3443–3446). Used for player counts, uptime and `/register`. |
+| `realm_id` | The realm's ID in the `realmlist` table and the admin panel (70–73). Used for player counts, uptime, Discord → game and `/register`. Leave it out and the bot uses no panel for this realm. |
 | `characters_db` | The realm's characters database (`characters`, `characters_pvp`, `characters_rp`, `characters_hc`). Used for the Alliance / Horde counts, with the login from `db`. Leave it out for no faction counts. |
 | `chat_log` | Path to that realm's `Chat.log` (step 5). Leave it out for no chat relay. |
 | `chat_channel_id` | Discord channel for that realm's chat. `0` = no chat relay. Several realms may share a channel; then add `{realm}` to `chat.format`. With `chat.from_discord` on, messages written in this channel go to the realm's in-game Discord channel. |
@@ -287,7 +294,7 @@ A list of `{ "name": "...", "host": "...", "port": N }`. The example has Auth se
 | `channels` | General, Trade, LookingForGroup, LocalDefense | Which in-game channels to relay, and the label each gets in Discord: `{"General": "General", "LookingForGroup": "LFG"}` shows `[LFG]`. An empty `{}` relays every system channel. |
 | `game_channel` | `Discord` | The in-game Discord channel (same name as `Discord.Channel.Name` in the worldserver configs). Always relayed, even when `channels` leaves it out. In-game to Discord needs the worldserver from 2026-10-09 or newer (it writes this channel to `Chat.log`). |
 | `format` | `{faction}[{channel}] <{player}> {message}` | Line format. Placeholders: `{faction}` (`[A] ` or `[H] `), `{channel}`, `{player}`, `{message}`, `{zone}` (e.g. Durotar for General; empty for LFG), `{realm}`. Example: `**[{channel}]** <{player}> {message}`. |
-| `from_discord` | `false` | Discord to game: messages in a realm's `chat_channel_id` go to its in-game Discord channel (`.discord say` over RA). Needs the Message Content intent (step 2) and `Discord.Channel.Enable = 1` (step 5). Text only: attachments, embeds, stickers and reactions are dropped, mentions become names, line breaks become spaces, `|` becomes `/`, the server cuts it to 255 characters. Messages of bots (this one included) are ignored, so nothing echoes. |
+| `from_discord` | `false` | Discord to game: messages in a realm's `chat_channel_id` go to its in-game Discord channel (`.discord say` through the admin panel). Needs the Message Content intent (step 2) and `Discord.Channel.Enable = 1` (step 5). Text only: attachments, embeds, stickers and reactions are dropped, mentions become names, line breaks become spaces, `|` becomes `/`, the whole `.discord say` command is cut to 255 bytes (the panel's limit). Messages of bots (this one included) are ignored, so nothing echoes. |
 | `poll_seconds` | `1` | How often the logs are read. |
 | `flush_seconds` | `2` | How often waiting lines are posted. Lines are grouped, which keeps Discord's rate limits happy in a busy Trade chat. |
 
@@ -300,13 +307,14 @@ A list of `{ "name": "...", "host": "...", "port": N }`. The example has Auth se
 
 Without a `db` section the board leaves the faction line out. Needs the `pymysql` package (in `requirements.txt`; the repack's Python already has it).
 
-### `ra`
+### `panel` (admin panel API)
 
 | Key | Default | Meaning |
 |---|---|---|
-| `host` | `127.0.0.1` | Where the worldservers' RA listens. |
-| `user`, `password` | empty | Account for RA (see [§7](#7-the-remote-access-account)). Empty = take it from `localservers`. |
-| `localservers` | – | Path to the launcher's `localservers.json`, which holds the console account. `%APPDATA%` and other variables are expanded; a relative path starts from the config's folder. |
+| `url` | – | The admin panel, e.g. `https://127.0.0.1:8443`. |
+| `token` | – | The bot's API token (see [§7](#7-the-panel-api-token)). Empty = no player counts, no Discord → game, no `/register`. |
+| `ca_file` | empty | PEM file with the certificate that signed the panel's TLS certificate. Empty = the system's trusted certificates. A relative path starts from the config's folder. |
+| `timeout_seconds` | `15` | How long one panel request may take. |
 
 ### `accounts` (`/register`)
 
@@ -337,10 +345,11 @@ To let someone register again (they forgot the e-mail, or you deleted their acco
 | Status messages don't appear | Check `status.channel_id`, and that the bot can see and write in that channel. The bot's console prints a warning for channels it can't use. |
 | A realm shows down although it runs | The `port` must be that worldserver's `WorldServerPort`. A worldserver still loading counts as down until it opens its port. |
 | No chat in Discord | 1) Is there a `Chat.log` in that realm's log folder, and does it grow when you talk in General? If not, see step 5 and restart that worldserver. 2) Check `chat_log` path and `chat_channel_id`. 3) Only General, Trade, LookingForGroup and LocalDefense are relayed by default (`chat.channels`). Player-made channels never are. |
-| No player counts | The bot has no working RA account (console shows `RA login failed`): see [§7](#7-the-remote-access-account). |
-| `/register` says "not available right now" | No RA account configured (§7). |
-| `/register` says the servers are offline | No realm's RA port answered: at least one worldserver must run. |
-| `/register` says "could not be created" | The console window shows the server's answer. Usually the RA account lacks the `bnetaccount create` permission: it needs GM level 3 on realm `-1`. |
+| No player counts | The console shows `player count from ... (panel realm N): <error>`. `not_authenticated`: the token is wrong or revoked, create a new one (§7). `permission_denied`: the bot's game account lacks role 1196 on that realm. `unreachable`: check `panel.url` and `panel.ca_file`. Also check each realm's `realm_id`. |
+| `/register` says "not available right now" | No `panel` token configured, or the panel refused it (the console says why): the token, role 1196 or the `bnetaccount create` permission (208) is missing (§7). |
+| `/register` says the servers are offline | The panel could not run the command on any realm (`worldserver_unavailable`), or the panel itself is unreachable: at least one worldserver and the panel must run. |
+| `/register` says "could not be created" | The console window shows the server's answer. |
+| Discord messages don't reach the game | The console shows `Discord -> <realm>: ...`. `command_not_permitted`: the bot's game account lacks 462 (role 1196). `Discord channel is off`: `Discord.Channel.Enable = 1` (step 5). |
 | Launcher's Stop kills the bot instead of stopping it | It gets 20 seconds after Ctrl+C. If Discord is unreachable at that moment, the last status post can take longer. Nothing is lost except that last post. |
 
 The bot's console (or the launcher-started console window, minimized) prints every status change, every account created, and every error with details.
@@ -349,8 +358,9 @@ The bot's console (or the launcher-started console window, minimized) prints eve
 
 ## 11. Security notes
 
+- The **panel API token** can run console commands as the bot's account, limited to role 1196. Keep it as private as the bot token; revoke it in the panel if it leaks.
 - The **token** controls your bot. Keep `discord_bot.json` private (it is git-ignored). If the token leaks, reset it in the Developer Portal.
-- `/register` passwords go from Discord to the bot, then over a local RA connection (127.0.0.1) to the worldserver. They are **not** stored or logged by the bot. The Discord form doesn't hide the characters while typing, but only the person filling it in can see it.
+- `/register` passwords go from Discord to the bot, then over TLS to the admin panel and from there to the worldserver. They are **not** stored or logged by the bot, and the panel's audit log hides them. The Discord form doesn't hide the characters while typing, but only the person filling it in can see it.
 - The e-mail and password are checked (letters, digits and symbols only; no spaces or quotes) before they are sent to the console, so nobody can slip a second console command in.
 - In-game chat is shown as plain text in Discord: markdown is escaped, and `@everyone`, `@here`, user and role pings can't trigger.
 - Up/down checks are plain TCP connects from this PC. With network logging at trace level (`Logger.network=1`), worldservers log those connections. Set it to 3 if the extra lines bother you.

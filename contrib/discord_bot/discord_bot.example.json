@@ -24,7 +24,7 @@
       "port": 8085,
       "show": true,
       "announce": true,
-      "ra_port": 3443,
+      "realm_id": 70,
       "characters_db": "characters",
       "chat_log": "../../build/bin/RelWithDebInfo/Chat.log",
       "chat_channel_id": 0,
@@ -37,7 +37,7 @@
       "port": 8095,
       "show": true,
       "announce": true,
-      "ra_port": 3444,
+      "realm_id": 71,
       "characters_db": "characters_pvp",
       "chat_log": "../../build/bin/RelWithDebInfo/logs_pvp/Chat.log",
       "chat_channel_id": 0,
@@ -50,7 +50,7 @@
       "port": 8105,
       "show": true,
       "announce": true,
-      "ra_port": 3445,
+      "realm_id": 72,
       "characters_db": "characters_rp",
       "chat_log": "../../build/bin/RelWithDebInfo/logs_rp/Chat.log",
       "chat_channel_id": 0,
@@ -63,7 +63,7 @@
       "port": 8115,
       "show": true,
       "announce": true,
-      "ra_port": 3446,
+      "realm_id": 73,
       "characters_db": "characters_hc",
       "chat_log": "../../build/bin/RelWithDebInfo/logs_hc/Chat.log",
       "chat_channel_id": 0,
@@ -113,11 +113,10 @@
     "user": "trinity",
     "password": "trinity"
   },
-  "ra": {
-    "host": "127.0.0.1",
-    "user": "",
-    "password": "",
-    "localservers": "%APPDATA%/ForeverLauncher/localservers.json"
+  "panel": {
+    "url": "https://127.0.0.1:8443",
+    "token": "",
+    "ca_file": ""
   },
   "accounts": {
     "enabled": true,
