@@ -54,6 +54,7 @@ constexpr uint64 SearchBurst = 8;
 constexpr uint64 SearchPerSecond = 2;
 constexpr std::size_t MaxNearbySpawns = 20;
 constexpr uint32 MaxNearbyRadius = 250;
+constexpr float InspectGameObjectRange = 30.0f;
 
 enum class Route : uint8
 {
@@ -243,6 +244,19 @@ struct DetachedAction
     std::function<AddonActionEvent(AdminResponse const&)> Audit;
 };
 
+struct InspectedEntity
+{
+    SpawnKind Kind = SpawnKind::Unspecified;
+    uint64 GuidCounter = 0;
+    GetLiveObjectResponse Live;
+    std::vector<TemplateField> Template;
+    uint32 MinLevel = 0;
+    uint32 MaxLevel = 0;
+    std::vector<uint32> QuestStarts;
+    std::vector<uint32> QuestEnds;
+    std::vector<ActiveAura> Auras;
+};
+
 struct RestartNotice
 {
     uint32 InSeconds = 0;
@@ -287,6 +301,8 @@ TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool s
 
 TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);
 
+TC_GAME_API Message InspectMessage(uint16 id, InspectedEntity const& entity);
+
 TC_GAME_API ErrorCode RejectionError(Rejection const& rejection);
 
 TC_GAME_API std::string_view PushKindName(AddonPushKind kind);
@@ -329,6 +345,7 @@ public:
         virtual std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) = 0;
         virtual Optional<uint32> CreatureSpawnMap(uint64 spawnId) = 0;
         virtual bool IsAdminTemporary(ObjectGuid guid) = 0;
+        virtual std::variant<InspectedEntity, ErrorCode> Inspect(SpawnKind kind) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -362,6 +379,7 @@ private:
     Optional<Message> RunSpawn(Message const& request, Clock::time_point now);
     Optional<Message> RunMoveSpawn(Message const& request);
     Optional<Message> RunDeleteSpawn(Message const& request);
+    Message RunInspect(Message const& request);
     void AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
@@ -442,6 +460,7 @@ public:
     std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) override;
     Optional<uint32> CreatureSpawnMap(uint64 spawnId) override;
     bool IsAdminTemporary(ObjectGuid guid) override;
+    std::variant<InspectedEntity, ErrorCode> Inspect(SpawnKind kind) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

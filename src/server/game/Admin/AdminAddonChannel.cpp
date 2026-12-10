@@ -21,11 +21,14 @@
 #include "AdminJson.h"
 #include "AdminService.h"
 #include "AdminSpawns.h"
+#include "AdminTemplates.h"
+#include "AdminUnits.h"
 #include "CharacterCache.h"
 #include "ChatPackets.h"
 #include "CreatureData.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
+#include "GameObject.h"
 #include "GameTime.h"
 #include "Group.h"
 #include "Language.h"
@@ -634,6 +637,100 @@ Message NotesMessage(AddonNotesRequest const& notes)
     {
         AddonNote const& note = notes.Notes[i];
         message.Payload.emplace_back("n" + std::to_string(i + 1), Trinity::StringFormat("{},{},{}", note.CreatedAtUnix, ListedName(note.Author), note.Body));
+    }
+    return message;
+}
+
+namespace
+{
+void AddText(Fields& fields, std::string_view key, std::string_view value)
+{
+    if (!value.empty())
+        fields.emplace_back(key, value);
+}
+
+std::string TemplateValue(std::vector<Trinity::Admin::TemplateField> const& fields, std::string_view name)
+{
+    auto itr = std::ranges::find(fields, name, &Trinity::Admin::TemplateField::Name);
+    return itr != fields.end() ? itr->Value : std::string();
+}
+
+std::string IdList(std::vector<uint32> ids)
+{
+    std::ranges::sort(ids);
+    std::string list;
+    for (uint32 id : ids)
+    {
+        if (!list.empty())
+            list += ',';
+        list += std::to_string(id);
+    }
+    return list;
+}
+
+std::string AuraFlags(Trinity::Admin::ActiveAura const& aura)
+{
+    std::string flags;
+    if (aura.Passive)
+        flags += 'p';
+    if (!aura.Positive)
+        flags += 'h';
+    return flags;
+}
+}
+
+Message InspectMessage(uint16 id, InspectedEntity const& entity)
+{
+    Trinity::Admin::GetLiveObjectResponse const& live = entity.Live;
+    Trinity::Admin::SpawnInfo const& spawn = live.Spawn;
+    bool const creature = entity.Kind == Trinity::Admin::SpawnKind::Creature;
+    uint64 const spawnId = spawn.Persistent ? spawn.SpawnId : 0;
+
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", creature ? "creature" : "gameobject" }, { "entry", std::to_string(spawn.Entry) } } };
+    AddText(message.Payload, "name", spawn.Name);
+    message.Payload.emplace_back("guid", std::to_string(entity.GuidCounter));
+    message.Payload.emplace_back("spawnid", std::to_string(spawnId));
+    message.Payload.emplace_back("map", std::to_string(spawn.MapId));
+    message.Payload.emplace_back("x", Trinity::StringFormat("{:.2f}", spawn.PositionX));
+    message.Payload.emplace_back("y", Trinity::StringFormat("{:.2f}", spawn.PositionY));
+    message.Payload.emplace_back("z", Trinity::StringFormat("{:.2f}", spawn.PositionZ));
+    message.Payload.emplace_back("state", LiveStateName(spawn.State));
+    if (creature)
+    {
+        message.Payload.emplace_back("hp", std::to_string(live.Health));
+        message.Payload.emplace_back("maxhp", std::to_string(live.MaxHealth));
+        message.Payload.emplace_back("level", entity.MinLevel == entity.MaxLevel ? std::to_string(entity.MinLevel)
+            : Trinity::StringFormat("{}-{}", entity.MinLevel, entity.MaxLevel));
+        AddText(message.Payload, "faction", TemplateValue(entity.Template, "faction"));
+        AddText(message.Payload, "npcflag", TemplateValue(entity.Template, "npcFlags"));
+    }
+    else
+    {
+        AddText(message.Payload, "type", TemplateValue(entity.Template, "type"));
+        AddText(message.Payload, "display", TemplateValue(entity.Template, "displayId"));
+    }
+    if (spawnId)
+    {
+        message.Payload.emplace_back("dbpos", Trinity::StringFormat("{},{:.2f},{:.2f},{:.2f}", spawn.MapId, live.LoadedPositionX, live.LoadedPositionY,
+            live.LoadedPositionZ));
+        message.Payload.emplace_back("respawn", std::to_string(live.RespawnDelaySeconds));
+    }
+    AddText(message.Payload, "phase", IdList(live.PhaseIds));
+    if (!creature)
+    {
+        message.Payload.emplace_back("gostate", std::to_string(live.GameObjectState));
+        message.Payload.emplace_back("lootstate", std::to_string(live.LootState));
+    }
+    AddText(message.Payload, "ai", live.AiName);
+    AddText(message.Payload, "script", live.ScriptName);
+    AddText(message.Payload, "qstart", IdList(entity.QuestStarts));
+    AddText(message.Payload, "qend", IdList(entity.QuestEnds));
+    message.Payload.emplace_back("auras", std::to_string(entity.Auras.size()));
+    for (std::size_t i = 0; i < entity.Auras.size(); ++i)
+    {
+        Trinity::Admin::ActiveAura const& aura = entity.Auras[i];
+        message.Payload.emplace_back("a" + std::to_string(i + 1), Trinity::StringFormat("{},{},{},{},{},{}", aura.SpellId, aura.Stacks, aura.DurationMs,
+            aura.MaxDurationMs, AuraFlags(aura), aura.SpellName));
     }
     return message;
 }
@@ -1376,6 +1473,9 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
     if (request.Op == "DELSPAWN")
         return RunDeleteSpawn(request);
 
+    if (request.Op == "INSPECT")
+        return RunInspect(request);
+
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
         if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CHAR_MODIFY))
@@ -1814,6 +1914,37 @@ Optional<Message> Channel::RunNearby(Message const& request, Clock::time_point n
         return { ErrorMessage(ErrorCode::Failed, id), {} };
     }, .Response = _session.Submit(admin) });
     return {};
+}
+
+Message Channel::RunInspect(Message const& request)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+
+    if (request.Payload.size() != 1 || request.Payload[0].first != "kind")
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    Trinity::Admin::SpawnKind kind = Trinity::Admin::SpawnKind::Unspecified;
+    if (request.Payload[0].second == "creature")
+        kind = Trinity::Admin::SpawnKind::Creature;
+    else if (request.Payload[0].second == "gameobject")
+        kind = Trinity::Admin::SpawnKind::GameObject;
+    else
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    std::variant<InspectedEntity, ErrorCode> inspected = _session.Inspect(kind);
+    if (ErrorCode const* error = std::get_if<ErrorCode>(&inspected))
+        return ErrorMessage(*error, request.Id);
+
+    InspectedEntity const& entity = std::get<InspectedEntity>(inspected);
+    Message answer = InspectMessage(request.Id, entity);
+    if (Encode(answer))
+    {
+        Actor const actor = _session.Operator();
+        _session.Publish(Trinity::Admin::AddonEntityInspectedEvent{ .BattlenetAccountId = actor.BattlenetAccountId,
+            .GameAccountId = actor.GameAccountId, .ViewerGuid = actor.CharacterGuid, .Kind = kind, .Entry = entity.Live.Spawn.Entry });
+    }
+    return answer;
 }
 
 void Channel::Update(Clock::time_point now)
@@ -2553,5 +2684,49 @@ void WorldSessionChannel::LoadCharacterInfo(CharacterRef const& character, std::
 
             done(std::move(*info));
         }));
+}
+
+std::variant<InspectedEntity, ErrorCode> WorldSessionChannel::Inspect(SpawnKind kind)
+{
+    Player* player = _worldSession.GetPlayer();
+    if (!player || !player->IsInWorld())
+        return ErrorCode::NoTarget;
+
+    WorldObject* object = nullptr;
+    if (kind == SpawnKind::Creature)
+    {
+        Creature* creature = ObjectAccessor::GetCreature(*player, player->GetTarget());
+        if (creature && creature->IsInWorld() && !creature->IsPet() && !creature->GetOwnerGUID().IsPlayer())
+            object = creature;
+    }
+    else if (kind == SpawnKind::GameObject)
+        object = player->FindNearestGameObjectWithOptions(InspectGameObjectRange, {});
+
+    if (!object)
+        return ErrorCode::NoTarget;
+
+    InspectedEntity entity{ .Kind = kind, .GuidCounter = object->GetGUID().GetCounter(), .Live = LiveObjectOf(kind, *object, player->GetMap()) };
+    if (Creature* creature = object->ToCreature())
+    {
+        CreatureTemplate const* info = creature->GetCreatureTemplate();
+        entity.Template = CreatureTemplateFields(*info, sObjectMgr->GetScriptName(info->ScriptID));
+        std::tie(entity.MinLevel, entity.MaxLevel) = TemplateLevels(*info);
+        for (uint32 questId : sObjectMgr->GetCreatureQuestRelations(info->Entry))
+            entity.QuestStarts.push_back(questId);
+        for (uint32 questId : sObjectMgr->GetCreatureQuestInvolvedRelations(info->Entry))
+            entity.QuestEnds.push_back(questId);
+        if (IsLiveCreature(creature->IsInWorld(), creature->IsAlive()))
+            entity.Auras = DescribeAuras(*creature);
+    }
+    else if (GameObject* gameObject = object->ToGameObject())
+    {
+        GameObjectTemplate const* info = gameObject->GetGOInfo();
+        entity.Template = GameObjectTemplateFields(*info, sObjectMgr->GetGameObjectTemplateAddon(info->entry), sObjectMgr->GetScriptName(info->ScriptId));
+        for (uint32 questId : sObjectMgr->GetGOQuestRelations(info->entry))
+            entity.QuestStarts.push_back(questId);
+        for (uint32 questId : sObjectMgr->GetGOQuestInvolvedRelations(info->entry))
+            entity.QuestEnds.push_back(questId);
+    }
+    return entity;
 }
 }

@@ -163,6 +163,15 @@ struct FakeSession : Channel::Session
 
     bool IsAdminTemporary(ObjectGuid guid) override { return !NotAdminMade.contains(guid); }
 
+    std::variant<InspectedEntity, ErrorCode> Inspected = ErrorCode::NoTarget;
+    std::vector<Trinity::Admin::SpawnKind> Inspects;
+
+    std::variant<InspectedEntity, ErrorCode> Inspect(Trinity::Admin::SpawnKind kind) override
+    {
+        Inspects.push_back(kind);
+        return Inspected;
+    }
+
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
     {
         Answers.at(index).set_value(AdminResponse{ .RequestId = Submitted.at(index).Context.RequestId, .Result = std::move(result) });
@@ -234,6 +243,47 @@ CharacterInfo FullRecord()
     for (int i = 0; i < 3; ++i)
         info.Mutes.push_back({ .Start = 1795000000 + i, .Minutes = 60, .By = "Bo", .Reason = "caps, again" });
     return info;
+}
+
+InspectedEntity YoungWolf()
+{
+    using namespace Trinity::Admin;
+    InspectedEntity wolf{ .Kind = SpawnKind::Creature, .GuidCounter = 12345, .MinLevel = 2, .MaxLevel = 3, .QuestEnds = { 33 } };
+    wolf.Live.Spawn = { .Kind = SpawnKind::Creature, .Entry = 299, .Name = "Junger Wolf", .Persistent = true, .SpawnId = 48012,
+        .Guid = "Creature-0-1-0-12-299-0000003039", .MapId = 0, .PositionX = -8913.25f, .PositionY = -133.5f, .PositionZ = 80.53f, .InWorld = true,
+        .State = LiveState::Alive };
+    wolf.Live.Health = 42;
+    wolf.Live.MaxHealth = 55;
+    wolf.Live.PhaseIds = { 0 };
+    wolf.Live.AiName = "SmartAI";
+    wolf.Live.ScriptName = "npc_young_wolf";
+    wolf.Live.RespawnDelaySeconds = 120;
+    wolf.Live.LoadedPositionX = -8910.0f;
+    wolf.Live.LoadedPositionY = -130.0f;
+    wolf.Live.LoadedPositionZ = 80.5f;
+    wolf.Template = { { "entry", "299" }, { "name", "Junger Wolf" }, { "faction", "32" }, { "npcFlags", "0" }, { "type", "1" } };
+    wolf.Auras = {
+        { .SpellId = 6788, .SpellName = "Passive Aura; Test", .DurationMs = -1, .MaxDurationMs = -1, .Stacks = 1, .Passive = true, .Positive = true },
+        { .SpellId = 7353, .SpellName = "Gemütliches Feuer", .DurationMs = 1500, .MaxDurationMs = 30000, .Stacks = 1, .Positive = true },
+        { .SpellId = 11971, .SpellName = "Rüstung zerreißen, Stufe 1", .DurationMs = 24500, .MaxDurationMs = 30000, .Stacks = 5, .Positive = false } };
+    return wolf;
+}
+
+InspectedEntity CopperVein()
+{
+    using namespace Trinity::Admin;
+    InspectedEntity vein{ .Kind = SpawnKind::GameObject, .GuidCounter = 900, .QuestStarts = { 5 } };
+    vein.Live.Spawn = { .Kind = SpawnKind::GameObject, .Entry = 1731, .Name = "Kupferader", .Persistent = true, .SpawnId = 5021,
+        .MapId = 0, .PositionX = -9001.1f, .PositionY = -80.0f, .PositionZ = 88.0f, .InWorld = true, .State = LiveState::Alive };
+    vein.Live.PhaseIds = { 0 };
+    vein.Live.RespawnDelaySeconds = 300;
+    vein.Live.GameObjectState = 1;
+    vein.Live.LootState = 1;
+    vein.Live.LoadedPositionX = -9001.1f;
+    vein.Live.LoadedPositionY = -80.0f;
+    vein.Live.LoadedPositionZ = 88.0f;
+    vein.Template = { { "entry", "1731" }, { "type", "3" }, { "displayId", "310" }, { "name", "Kupferader" } };
+    return vein;
 }
 
 std::vector<std::string> Garbage()
@@ -2654,4 +2704,128 @@ TEST_CASE("A DELSPAWN still running when the session ends is audited when it fin
     CHECK(event.Action == "delete_spawn");
     CHECK(event.ParametersJson == R"({"kind":"creature","spawnId":3110567,"entry":448,"objectsRemoved":2})");
     CHECK(event.Result == "success");
+}
+
+TEST_CASE("The OK to INSPECT for a creature carries its spawn, live and server values, quests and auras as in the test vector", "[admin][addon]")
+{
+    Optional<std::vector<std::string>> frames = Encode(InspectMessage(30, YoungWolf()));
+
+    REQUIRE(frames.has_value());
+    CHECK(*frames == std::vector<std::string>{
+        "v1|30|1/2|OK|kind=creature;entry=299;name=Junger Wolf;guid=12345;spawnid=48012;map=0;x=-8913.25;y=-133.50;z=80.53;state=alive;hp=42;"
+        "maxhp=55;level=2-3;faction=32;npcflag=0;dbpos=0,-8910.00,-130.00,80.50;respawn=120;phase=0;ai=SmartAI;script=npc_young_wolf",
+        "v1|30|2/2|OK|;qend=33;auras=3;a1=6788,1,-1,-1,p,Passive Aura%3B Test;a2=7353,1,1500,30000,,Gemütliches Feuer;"
+        "a3=11971,5,24500,30000,h,Rüstung zerreißen, Stufe 1" });
+}
+
+TEST_CASE("The OK to INSPECT for a gameobject carries type, display, its state and loot state and no creature values", "[admin][addon]")
+{
+    Optional<std::vector<std::string>> frames = Encode(InspectMessage(31, CopperVein()));
+
+    REQUIRE(frames.has_value());
+    CHECK(*frames == std::vector<std::string>{ "v1|31|1/1|OK|kind=gameobject;entry=1731;name=Kupferader;guid=900;spawnid=5021;map=0;x=-9001.10;"
+        "y=-80.00;z=88.00;state=alive;type=3;display=310;dbpos=0,-9001.10,-80.00,88.00;respawn=300;phase=0;gostate=1;lootstate=1;qstart=5;auras=0" });
+}
+
+TEST_CASE("The OK to INSPECT for a temporary spawn has spawnid 0 and no DB position or respawn time; equal levels are one number", "[admin][addon]")
+{
+    InspectedEntity wolf = YoungWolf();
+    wolf.Live.Spawn.Persistent = false;
+    wolf.Live.Spawn.SpawnId = 0;
+    wolf.Live.Spawn.State = Trinity::Admin::LiveState::Dead;
+    wolf.Live.PhaseIds = { 169, 170 };
+    wolf.Live.AiName.clear();
+    wolf.Live.ScriptName.clear();
+    wolf.MinLevel = 60;
+    wolf.MaxLevel = 60;
+    wolf.QuestStarts = { 7, 3 };
+    wolf.QuestEnds.clear();
+    wolf.Auras.clear();
+
+    Message const message = InspectMessage(30, wolf);
+
+    CHECK(EncodePayload(message.Payload) == "kind=creature;entry=299;name=Junger Wolf;guid=12345;spawnid=0;map=0;x=-8913.25;y=-133.50;z=80.53;"
+        "state=dead;hp=42;maxhp=55;level=60;faction=32;npcflag=0;phase=169,170;qstart=3,7;auras=0");
+}
+
+TEST_CASE("INSPECT without ADMIN_CONTENT_VIEW is answered with permission_denied and perm 1117 and inspects nothing", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    session.Inspected = YoungWolf();
+    Channel channel(session);
+
+    channel.Receive("v1|30|1/1|INSPECT|kind=creature", Start);
+
+    CHECK(session.Inspects.empty());
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|30|1/1|ERR|code=permission_denied;perm=1117" });
+}
+
+TEST_CASE("Security: INSPECT with a missing, unknown, empty or extra field is answered with invalid and inspects nothing", "[admin][addon][security]")
+{
+    for (std::string_view payload : { "", "kind=", "kind=npc", "kind=Creature", "kind=player", "type=creature",
+        "kind=gameobject;entry=1731" })
+    {
+        INFO(payload);
+        FakeSession session = Gm();
+        session.Inspected = YoungWolf();
+        Channel channel(session);
+
+        channel.Receive("v1|30|1/1|INSPECT|" + std::string(payload), Start);
+
+        CHECK(session.Inspects.empty());
+        CHECK(session.Events.empty());
+        CHECK(session.Sent == std::vector<std::string>{ "v1|30|1/1|ERR|code=invalid" });
+    }
+}
+
+TEST_CASE("INSPECT without a creature target or a gameobject nearby is answered with no_target and tells the Admin API nothing", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|30|1/1|INSPECT|kind=creature", Start);
+    channel.Receive("v1|31|1/1|INSPECT|kind=gameobject", Start);
+
+    CHECK(session.Inspects == std::vector<Trinity::Admin::SpawnKind>{ Trinity::Admin::SpawnKind::Creature, Trinity::Admin::SpawnKind::GameObject });
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|30|1/1|ERR|code=no_target", "v1|31|1/1|ERR|code=no_target" });
+}
+
+TEST_CASE("INSPECT is answered with the inspected entity and tells the Admin API who inspected which entity", "[admin][addon]")
+{
+    using Trinity::Admin::SpawnKind;
+
+    FakeSession session = Gm();
+    session.Inspected = CopperVein();
+    Channel channel(session);
+
+    channel.Receive("v1|31|1/1|INSPECT|kind=gameobject", Start);
+
+    CHECK(session.Inspects == std::vector<SpawnKind>{ SpawnKind::GameObject });
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0].starts_with("v1|31|1/1|OK|kind=gameobject;entry=1731;name=Kupferader;guid=900;"));
+    REQUIRE(session.Events.size() == 1);
+    auto const* inspected = std::get_if<Trinity::Admin::AddonEntityInspectedEvent>(&session.Events[0]);
+    REQUIRE(inspected);
+    CHECK(inspected->BattlenetAccountId == 3);
+    CHECK(inspected->GameAccountId == 5);
+    CHECK(inspected->ViewerGuid == 9);
+    CHECK(inspected->Kind == SpawnKind::GameObject);
+    CHECK(inspected->Entry == 1731);
+}
+
+TEST_CASE("An INSPECT answer that does not fit into 32 parts is answered with too_large and tells the Admin API nothing", "[admin][addon]")
+{
+    InspectedEntity wolf = YoungWolf();
+    wolf.Auras.assign(300, { .SpellId = 6788, .SpellName = std::string(200, 'x'), .DurationMs = -1, .MaxDurationMs = -1, .Stacks = 1 });
+    FakeSession session = Gm();
+    session.Inspected = wolf;
+    Channel channel(session);
+
+    channel.Receive("v1|30|1/1|INSPECT|kind=creature", Start);
+
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|30|1/1|ERR|code=too_large" });
 }

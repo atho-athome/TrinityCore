@@ -1002,8 +1002,17 @@ struct AddonCharacterViewedEvent
     uint64 CharacterGuid = 0;
 };
 
+struct AddonEntityInspectedEvent
+{
+    uint32 BattlenetAccountId = 0;
+    uint32 GameAccountId = 0;
+    uint64 ViewerGuid = 0;
+    SpawnKind Kind = SpawnKind::Unspecified;
+    uint32 Entry = 0;
+};
+
 using EventKind = std::variant<PlayerLoginEvent, PlayerLogoutEvent, ShutdownCountdownEvent, ShutdownCancelledEvent, AddonActionEvent,
-    AddonCharacterViewedEvent>;
+    AddonCharacterViewedEvent, AddonEntityInspectedEvent>;
 
 struct Event
 {

@@ -1371,6 +1371,15 @@ TEST_CASE("An addon character viewed event names the viewing accounts and charac
         R"("viewerGuid":"7","characterGuid":"18446744073709551615"}})");
 }
 
+TEST_CASE("An addon entity inspected event names the viewing accounts and character and the inspected kind and entry", "[admin]")
+{
+    Event event{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = AddonEntityInspectedEvent{ .BattlenetAccountId = 3, .GameAccountId = 5,
+        .ViewerGuid = 18446744073709551615ull, .Kind = SpawnKind::GameObject, .Entry = 1731 } };
+
+    CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022000","addonEntityInspected":{"battlenetAccountId":3,"gameAccountId":5,)"
+        R"("viewerGuid":"18446744073709551615","kind":"SPAWN_KIND_GAME_OBJECT","entry":1731}})");
+}
+
 TEST_CASE("The HTTP status follows the outcome", "[admin]")
 {
     auto rejected = [](RejectionCode code) { return AdminResponse{ .RequestId = "r", .Result = Rejection{ .Code = code } }; };
@@ -1581,7 +1590,7 @@ TEST_CASE("The JSON written for each event matches the field names of admin_api.
 {
     std::string proto = ReadAdminProto();
     std::vector<std::string> eventFields = ProtoJsonNames(ProtoBlock(proto, "message", "Event"));
-    REQUIRE(eventFields.size() == 8);
+    REQUIRE(eventFields.size() == 9);
 
     auto check = [&](Event const& event, std::size_t kindField, std::string const& message)
     {
@@ -1598,8 +1607,7 @@ TEST_CASE("The JSON written for each event matches the field names of admin_api.
     check(Event{ .Kind = ShutdownCancelledEvent{} }, 5, "ShutdownCancelledEvent");
     check(Event{ .Kind = AddonActionEvent{} }, 6, "AddonActionEvent");
     check(Event{ .Kind = AddonCharacterViewedEvent{} }, 7, "AddonCharacterViewedEvent");
-    check(Event{ .Kind = AddonActionEvent{} }, 6, "AddonActionEvent");
-    check(Event{ .Kind = AddonCharacterViewedEvent{} }, 7, "AddonCharacterViewedEvent");
+    check(Event{ .Kind = AddonEntityInspectedEvent{} }, 8, "AddonEntityInspectedEvent");
 }
 
 TEST_CASE("Rejection codes are written with the enum names of admin_api.proto", "[admin]")

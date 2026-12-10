@@ -1208,6 +1208,18 @@ void WriteKind(JsonWriter& writer, AddonCharacterViewedEvent const& event)
     writer.Key("characterGuid"); WriteUInt64(writer, event.CharacterGuid);
     writer.EndObject();
 }
+
+void WriteKind(JsonWriter& writer, AddonEntityInspectedEvent const& event)
+{
+    writer.Key("addonEntityInspected");
+    writer.StartObject();
+    writer.Key("battlenetAccountId"); writer.Uint(event.BattlenetAccountId);
+    writer.Key("gameAccountId"); writer.Uint(event.GameAccountId);
+    writer.Key("viewerGuid"); WriteUInt64(writer, event.ViewerGuid);
+    writer.Key("kind"); WriteString(writer, SpawnKindNameOf(event.Kind));
+    writer.Key("entry"); writer.Uint(event.Entry);
+    writer.EndObject();
+}
 }
 
 std::string ToJson(Event const& event)
