@@ -677,6 +677,20 @@ std::string AuraFlags(Trinity::Admin::ActiveAura const& aura)
         flags += 'h';
     return flags;
 }
+
+std::string InspectKindName(Trinity::Admin::SpawnKind kind)
+{
+    return kind == Trinity::Admin::SpawnKind::GameObject ? "gameobject" : "creature";
+}
+
+Optional<Trinity::Admin::SpawnKind> InspectKindFromName(std::string_view name)
+{
+    if (name == "creature")
+        return Trinity::Admin::SpawnKind::Creature;
+    if (name == "gameobject")
+        return Trinity::Admin::SpawnKind::GameObject;
+    return {};
+}
 }
 
 Message InspectMessage(uint16 id, InspectedEntity const& entity)
@@ -686,7 +700,7 @@ Message InspectMessage(uint16 id, InspectedEntity const& entity)
     bool const creature = entity.Kind == Trinity::Admin::SpawnKind::Creature;
     uint64 const spawnId = spawn.Persistent ? spawn.SpawnId : 0;
 
-    Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", creature ? "creature" : "gameobject" }, { "entry", std::to_string(spawn.Entry) } } };
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", InspectKindName(entity.Kind) }, { "entry", std::to_string(spawn.Entry) } } };
     AddText(message.Payload, "name", spawn.Name);
     message.Payload.emplace_back("guid", std::to_string(entity.GuidCounter));
     message.Payload.emplace_back("spawnid", std::to_string(spawnId));
@@ -738,7 +752,7 @@ Message InspectMessage(uint16 id, InspectedEntity const& entity)
 Message InspectInfoMessage(AddonInspectRequest const& inspect)
 {
     Message message{ .Id = 0, .Op = "INSPECTINFO", .Payload = {
-        { "kind", inspect.Kind == Trinity::Admin::SpawnKind::GameObject ? "gameobject" : "creature" },
+        { "kind", InspectKindName(inspect.Kind) },
         { "entry", std::to_string(inspect.Entry) },
         { "rows", std::to_string(inspect.MatrixRows) } } };
     std::string matrix;
@@ -1942,15 +1956,11 @@ Message Channel::RunInspect(Message const& request)
     if (request.Payload.size() != 1 || request.Payload[0].first != "kind")
         return ErrorMessage(ErrorCode::Invalid, request.Id);
 
-    Trinity::Admin::SpawnKind kind = Trinity::Admin::SpawnKind::Unspecified;
-    if (request.Payload[0].second == "creature")
-        kind = Trinity::Admin::SpawnKind::Creature;
-    else if (request.Payload[0].second == "gameobject")
-        kind = Trinity::Admin::SpawnKind::GameObject;
-    else
+    Optional<Trinity::Admin::SpawnKind> kind = InspectKindFromName(request.Payload[0].second);
+    if (!kind)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
 
-    std::variant<InspectedEntity, ErrorCode> inspected = _session.Inspect(kind);
+    std::variant<InspectedEntity, ErrorCode> inspected = _session.Inspect(*kind);
     if (ErrorCode const* error = std::get_if<ErrorCode>(&inspected))
         return ErrorMessage(*error, request.Id);
 
@@ -1960,7 +1970,7 @@ Message Channel::RunInspect(Message const& request)
     {
         Actor const actor = _session.Operator();
         _session.Publish(Trinity::Admin::AddonEntityInspectedEvent{ .BattlenetAccountId = actor.BattlenetAccountId,
-            .GameAccountId = actor.GameAccountId, .ViewerGuid = actor.CharacterGuid, .Kind = kind, .Entry = entity.Live.Spawn.Entry });
+            .GameAccountId = actor.GameAccountId, .ViewerGuid = actor.CharacterGuid, .Kind = *kind, .Entry = entity.Live.Spawn.Entry });
     }
     return answer;
 }
