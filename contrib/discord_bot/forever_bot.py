@@ -81,19 +81,14 @@ def channel_id(value):
 # ---------------------------------------------------------------- admin panel API
 
 class PanelError(Exception):
-    """The panel refused a request: code is its error code ("permission_denied", "worldserver_unavailable"...), or
-    "unreachable" when the panel did not answer at all."""
-
     def __init__(self, code, detail=''):
         super().__init__('%s%s' % (code, ': ' + detail if detail else ''))
         self.code = code
 
 
-# the realm did not run the command: another realm may still do it
 REALM_DOWN_ERRORS = {'worldserver_unavailable', 'realm_stopping', 'realm_not_found', 'unreachable'}
-# the token or its game account lacks a right: the panel admin has to fix it, no other realm will do better
 NOT_ALLOWED_ERRORS = {'not_authenticated', 'session_expired', 'permission_denied', 'command_not_permitted'}
-PANEL_COMMAND_BYTES = 255       # the panel refuses longer console commands
+PANEL_COMMAND_BYTES = 255
 
 
 def panel_configured():
@@ -102,7 +97,6 @@ def panel_configured():
 
 
 def panel_request_sync(method, path, body=None):
-    """One request to the admin panel API with the bot's API token; returns the JSON answer or raises PanelError."""
     panel = CFG['panel']
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(panel['url'].rstrip('/') + path, data=data, method=method, headers={
@@ -127,8 +121,6 @@ async def panel_request(method, path, body=None):
 
 
 async def panel_realm_status(realm_id):
-    """(players online, uptime like "3h 12m") of a realm from the panel overview; (None, None) when the panel has no
-    status for it (worldserver not reachable)."""
     status = (await panel_request('GET', '/api/overview/realms/%d' % int(realm_id))).get('status')
     if not status:
         return None, None
@@ -136,21 +128,16 @@ async def panel_realm_status(realm_id):
 
 
 async def panel_command(realm_id, text):
-    """Runs one console command on a realm through the panel; (success, output lines). Audited in the panel with the
-    bot's account as operator."""
     run = await panel_request('POST', '/api/realms/%d/commands' % int(realm_id), {'text': text})
     return bool(run.get('success')), list(run.get('output') or [])
 
 
 def discord_say_command(sender, text):
-    """The ".discord say" command for a Discord message, cut to the panel's 255 bytes per command."""
     command = 'discord say %s %s' % (sender, text)
     return command.encode()[:PANEL_COMMAND_BYTES].decode(errors='ignore')
 
 
 async def register_account(realm_ids, email, password):
-    """Creates a Battle.net account with "bnetaccount create" on the first realm that runs it. Returns "created",
-    "exists", "offline" (no realm answered), "unavailable" (no panel token or it lacks a right) or "failed"."""
     if not panel_configured():
         log.error('/register: no panel API token configured ("panel" in the config)')
         return 'unavailable'

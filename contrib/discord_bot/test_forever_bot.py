@@ -1,7 +1,3 @@
-"""Tests for the bot's admin panel API client. Run next to the bot: python -m unittest test_forever_bot
-
-No Discord connection is made; if discord.py is not installed a small stand-in is used.
-"""
 import http.server
 import json
 import logging
@@ -39,7 +35,6 @@ TOKEN = 'tat_secret'
 
 
 class FakePanel:
-    """A local HTTP server answering like the admin panel API; replies are queued per (method, path)."""
 
     def __init__(self):
         self.replies = {}
