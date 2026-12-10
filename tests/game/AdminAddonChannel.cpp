@@ -24,6 +24,8 @@
 #include "RBAC.h"
 #include "Ruleset.h"
 #include "StringFormat.h"
+#include <filesystem>
+#include <fstream>
 
 using Trinity::Admin::AdminRequest;
 using Trinity::Admin::AdminResponse;
@@ -171,6 +173,54 @@ struct FakeSession : Channel::Session
         Inspects.push_back(kind);
         return Inspected;
     }
+
+    std::vector<QuestHit> Quests;
+    std::vector<SearchQuery> QuestSearches;
+
+    std::vector<QuestHit> FindQuests(SearchQuery const& query) override
+    {
+        QuestSearches.push_back(query);
+        std::vector<QuestHit> hits;
+        for (QuestHit const& quest : Quests)
+            if (query.Entry ? quest.Entry == query.Entry : NameMatches(quest.Name, query))
+                KeepQuestHit(hits, quest);
+        return hits;
+    }
+
+    std::vector<SpellHit> Spells;
+    std::vector<SearchQuery> SpellSearches;
+
+    std::vector<SpellHit> FindSpells(SearchQuery const& query) override
+    {
+        SpellSearches.push_back(query);
+        std::vector<SpellHit> hits;
+        for (SpellHit const& spell : Spells)
+            if (query.Entry ? spell.Entry == query.Entry : NameMatches(spell.Name, query))
+                KeepSpellHit(hits, spell);
+        return hits;
+    }
+
+    Optional<InspectedQuest> Quest;
+    std::vector<uint32> QuestInspects;
+
+    Optional<InspectedQuest> InspectQuest(uint32 questId) override
+    {
+        QuestInspects.push_back(questId);
+        return Quest;
+    }
+
+    Optional<InspectedSpell> Spell;
+    std::vector<uint32> SpellInspects;
+
+    Optional<InspectedSpell> InspectSpell(uint32 spellId) override
+    {
+        SpellInspects.push_back(spellId);
+        return Spell;
+    }
+
+    std::string Panel;
+
+    std::string PanelUrl() override { return Panel; }
 
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
     {
@@ -2812,7 +2862,7 @@ TEST_CASE("INSPECT is answered with the inspected entity and tells the Admin API
     CHECK(inspected->BattlenetAccountId == 3);
     CHECK(inspected->GameAccountId == 5);
     CHECK(inspected->ViewerGuid == 9);
-    CHECK(inspected->Kind == SpawnKind::GameObject);
+    CHECK(inspected->Kind == Trinity::Admin::InspectKind::GameObject);
     CHECK(inspected->Entry == 1731);
 }
 
@@ -2836,9 +2886,9 @@ TEST_CASE("INSPECTINFO is a server message with id 0: kind, entry, matrix rows a
 {
     using namespace Trinity::Admin;
 
-    AddonInspectRequest known{ .ViewerGuid = 9, .Kind = SpawnKind::Creature, .Entry = 299, .MatrixRows = 2,
+    AddonInspectRequest known{ .ViewerGuid = 9, .Kind = InspectKind::Creature, .Entry = 299, .MatrixRows = 2,
         .MatrixStatuses = { { .Status = "ok", .Cells = 5 }, { .Status = "diff", .Cells = 1 } }, .FindingsKnown = true, .Findings = 4, .OpenFindings = 1 };
-    AddonInspectRequest unknown{ .ViewerGuid = 9, .Kind = SpawnKind::GameObject, .Entry = 1731 };
+    AddonInspectRequest unknown{ .ViewerGuid = 9, .Kind = InspectKind::GameObject, .Entry = 1731 };
 
     Message const message = InspectInfoMessage(known);
 
@@ -2857,7 +2907,7 @@ TEST_CASE("INSPECTINFO reaches only a session that completed HELLO and still hol
 {
     FakeSession session = Gm();
     Channel channel(session);
-    Message const info = InspectInfoMessage({ .ViewerGuid = 9, .Kind = Trinity::Admin::SpawnKind::GameObject, .Entry = 1731 });
+    Message const info = InspectInfoMessage({ .ViewerGuid = 9, .Kind = Trinity::Admin::InspectKind::GameObject, .Entry = 1731 });
 
     CHECK_FALSE(channel.Push(info));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
@@ -2984,4 +3034,594 @@ TEST_CASE("Security: an INSPECT answer with more auras than fit into 32 parts co
     CHECK_FALSE(Encode(InspectMessage(30, wolf, shown + 1)).has_value());
     REQUIRE(session.Events.size() == 1);
     CHECK(std::holds_alternative<Trinity::Admin::AddonEntityInspectedEvent>(session.Events[0]));
+}
+
+namespace
+{
+InspectedQuest WantedHogger()
+{
+    InspectedQuest quest{ .Entry = 176, .Name = "Gesucht: Hogger", .Level = 10, .MinLevel = 7, .Status = QuestProgress::Incomplete };
+    quest.Objectives = {
+        { .ObjectiveId = 1, .StorageIndex = 0, .Amount = 1, .Count = 0, .Description = "Hoggers Klaue" },
+        { .ObjectiveId = 2, .StorageIndex = 1, .Amount = 5, .Count = 3, .Description = "Gnolle getötet; Westfall, Elwynn" } };
+    return quest;
+}
+
+InspectedSpell Fireball()
+{
+    InspectedSpell spell{ .Entry = 133, .Name = "Feuerball", .Provenance = true };
+    spell.Fields = {
+        { .Name = "effects[1].applyAuraName", .Value = "3", .Layer = SpellLayer::Serverside, .Source = "serverside_spell_effect" },
+        { .Name = "castTimeMs", .Value = "3500", .Layer = SpellLayer::Classic, .Source = "classic_spell_info" },
+        { .Name = "spellIconId", .Value = "185", .Layer = SpellLayer::Db2 },
+        { .Name = "durationMs", .Value = "8000", .Layer = SpellLayer::Db2 },
+        { .Name = "recoveryTime", .Value = "0", .Layer = SpellLayer::Hotfix, .Source = "hotfix_data" },
+        { .Name = "rangeMax", .Value = "35", .Layer = SpellLayer::Db2 },
+        { .Name = "schoolMask", .Value = "4", .Layer = SpellLayer::Db2 },
+        { .Name = "powerCosts[0].powerType", .Value = "0", .Layer = SpellLayer::Db2 },
+        { .Name = "manaCost", .Value = "30", .Layer = SpellLayer::Classic, .Source = "classic_spell_cost" },
+        { .Name = "effects[0].effect", .Value = "2", .Layer = SpellLayer::Db2 },
+        { .Name = "effects[0].basePoints", .Value = "13", .Layer = SpellLayer::Correction, .Source = "spell_misc" } };
+    spell.Cooldown = Trinity::Admin::SpellCooldown{ .SpellId = 133, .RemainingMs = 1500 };
+    spell.Charges = Trinity::Admin::SpellChargeCooldown{ .CategoryId = 1, .ConsumedCharges = 1, .MaxCharges = 2, .NextChargeMs = 9000 };
+    return spell;
+}
+
+Fields Reassembled(std::vector<std::string> const& frames)
+{
+    std::string data;
+    for (std::string const& frame : frames)
+    {
+        std::size_t start = 0;
+        for (int bar = 0; bar < 4; ++bar)
+            start = frame.find('|', start) + 1;
+        data += frame.substr(start);
+    }
+    Optional<Fields> fields = DecodePayload(data);
+    REQUIRE(fields.has_value());
+    return *fields;
+}
+
+std::vector<std::string> VectorFrames(std::string_view name)
+{
+    std::ifstream in((std::filesystem::path(TC_SOURCE_DIR) / "src" / "server" / "game" / "Admin" / "proto" / "addon-protocol-vectors.txt").string(),
+        std::ios::binary);
+    std::vector<std::string> frames;
+    std::string line;
+    bool inside = false;
+    while (std::getline(in, line))
+    {
+        if (line == "encode " + std::string(name))
+            inside = true;
+        else if (inside && line == "end")
+            break;
+        else if (inside && line.starts_with("frame "))
+            frames.push_back(line.substr(6));
+    }
+    return frames;
+}
+}
+
+TEST_CASE("HELLO is answered with CAPS that carries panel only when Admin.Addon.PanelUrl is set", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    session.Panel = "https://admin.forever.lan";
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Panel.clear();
+    channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.23;proto=1;perms=1100,1101,1106,1117;panel=https://admin.forever.lan",
+        "v1|2|1/1|CAPS|api=1.23;proto=1;perms=1100,1101,1106,1117" });
+}
+
+TEST_CASE("Security: Admin.Addon.PanelUrl must be an http or https URL of at most 128 bytes without control bytes, spaces or bars", "[admin][addon][security]")
+{
+    CHECK(PanelBaseUrl("") == std::string());
+    CHECK(PanelBaseUrl("https://admin.forever.lan") == std::string("https://admin.forever.lan"));
+    CHECK(PanelBaseUrl("http://10.0.0.5:8080/admin//") == std::string("http://10.0.0.5:8080/admin"));
+    std::string const longest = "https://" + std::string(MaxPanelUrlBytes - 8, 'a');
+    CHECK(PanelBaseUrl(longest) == longest);
+
+    for (std::string const& invalid : { std::string("admin.forever.lan"), std::string("ftp://admin.forever.lan"), std::string("javascript:alert(1)"),
+        std::string("HTTPS://admin.forever.lan"), std::string("https://"), std::string("https:///"), longest + "a",
+        std::string("https://admin forever.lan"), std::string("https://admin.forever.lan|x"), std::string("https://admin\x7F.lan"),
+        std::string("https://admin\n.lan"), std::string("https://admin\t.lan") })
+    {
+        INFO(invalid);
+        CHECK_FALSE(PanelBaseUrl(invalid).has_value());
+    }
+}
+
+TEST_CASE("The QUESTSEARCH, SPELLSEARCH, INSPECT kind=quest/spell and INSPECTNEAR answers match the test vectors", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+
+    Optional<std::vector<std::string>> quests = Encode(QuestSearchMessage(60, { { .Entry = 26510, .Level = -1, .Name = "Hogger, der Ausbrecher" },
+        { .Entry = 176, .Level = 10, .Name = "Gesucht: Hogger" } }));
+    Optional<std::vector<std::string>> spells = Encode(SpellSearchMessage(61, { { .Entry = 143, .Name = "Feuerball, Rang 2" },
+        { .Entry = 133, .Name = "Feuerball" } }));
+    Optional<std::vector<std::string>> quest = Encode(InspectQuestMessage(62, WantedHogger()));
+    Optional<std::vector<std::string>> spell = Encode(InspectSpellMessage(63, Fireball()));
+    Optional<std::vector<std::string>> near = Encode(InspectNearMessage(64, ListSpawnsNearResponse{ .Spawns = {
+        { .Kind = SpawnKind::Creature, .Entry = 448, .Name = "Hogger", .Persistent = true, .SpawnId = 3110567,
+            .Guid = "Creature-0-1-0-12-448-0000000017", .InWorld = true, .Distance = 4.2f, .State = LiveState::Alive },
+        { .Kind = SpawnKind::GameObject, .Entry = 1731, .Name = "Kupferader, Ader", .Persistent = true, .SpawnId = 5021,
+            .Guid = "GameObject-0-1-0-12-1731-0000000384", .InWorld = true, .Distance = 9.8f, .State = LiveState::Alive } }, .TotalFound = 2 }));
+
+    REQUIRE(quests.has_value());
+    REQUIRE(spells.has_value());
+    REQUIRE(quest.has_value());
+    REQUIRE(spell.has_value());
+    REQUIRE(near.has_value());
+    CHECK(*quests == VectorFrames("questsearch_answer"));
+    CHECK(*spells == VectorFrames("spellsearch_answer"));
+    CHECK(*quest == VectorFrames("ok_inspect_quest"));
+    CHECK(*spell == VectorFrames("ok_inspect_spell"));
+    CHECK(*near == VectorFrames("inspectnear_answer"));
+    CHECK_FALSE(VectorFrames("ok_inspect_spell").empty());
+}
+
+TEST_CASE("The OK to INSPECT kind=quest carries the timer while one runs and no progress unless the quest is in the log", "[admin][addon]")
+{
+    InspectedQuest quest = WantedHogger();
+    quest.Name.clear();
+    quest.Level = -1;
+    quest.TimerSeconds = 95;
+    quest.Status = QuestProgress::Failed;
+    Optional<std::vector<std::string>> failed = Encode(InspectQuestMessage(5, quest));
+    quest.TimerSeconds.reset();
+    quest.Status = QuestProgress::Rewarded;
+    Optional<std::vector<std::string>> rewarded = Encode(InspectQuestMessage(6, quest));
+    quest.Status = QuestProgress::None;
+    quest.Objectives.clear();
+    Optional<std::vector<std::string>> none = Encode(InspectQuestMessage(7, quest));
+
+    REQUIRE(failed.has_value());
+    REQUIRE(rewarded.has_value());
+    REQUIRE(none.has_value());
+    CHECK(*failed == std::vector<std::string>{ "v1|5|1/1|OK|kind=quest;entry=176;level=-1;minlevel=7;status=failed;timer=95;objectives=2;"
+        "o1=0,1,Hoggers Klaue;o2=3,5,Gnolle getötet%3B Westfall, Elwynn" });
+    CHECK(*rewarded == std::vector<std::string>{ "v1|6|1/1|OK|kind=quest;entry=176;level=-1;minlevel=7;status=rewarded;objectives=2;"
+        "o1=0,1,Hoggers Klaue;o2=0,5,Gnolle getötet%3B Westfall, Elwynn" });
+    CHECK(*none == std::vector<std::string>{ "v1|7|1/1|OK|kind=quest;entry=176;level=-1;minlevel=7;status=none;objectives=0" });
+}
+
+TEST_CASE("The OK to INSPECT kind=spell leaves out empty layers, sends -1 for a cooldown on hold and the category cooldown", "[admin][addon]")
+{
+    InspectedSpell spell{ .Entry = 6788, .Name = "Geschwächte Seele" };
+    spell.Fields = { { .Name = "durationMs", .Value = "15000" }, { .Name = "effects[0].triggerSpell", .Value = "0" } };
+    spell.Cooldown = Trinity::Admin::SpellCooldown{ .SpellId = 6788, .RemainingMs = 4000, .OnHold = true };
+    spell.CategoryRemainingMs = 2500;
+    Optional<std::vector<std::string>> onHold = Encode(InspectSpellMessage(8, spell));
+    spell.Cooldown = Trinity::Admin::SpellCooldown{ .SpellId = 6788 };
+    spell.CategoryRemainingMs = 0;
+    Optional<std::vector<std::string>> ready = Encode(InspectSpellMessage(9, spell));
+
+    REQUIRE(onHold.has_value());
+    REQUIRE(ready.has_value());
+    CHECK(*onHold == std::vector<std::string>{ "v1|8|1/1|OK|kind=spell;entry=6788;name=Geschwächte Seele;provenance=0;f1=durationMs,,,15000;"
+        "f2=effects[0].triggerSpell,,,0;cooldown=-1;catcooldown=2500" });
+    CHECK(*ready == std::vector<std::string>{ "v1|9|1/1|OK|kind=spell;entry=6788;name=Geschwächte Seele;provenance=0;f1=durationMs,,,15000;"
+        "f2=effects[0].triggerSpell,,,0" });
+}
+
+TEST_CASE("QUESTSEARCH and SPELLSEARCH need ADMIN_CONTENT_VIEW and search nothing without it", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    session.Quests = { { .Entry = 176, .Level = 10, .Name = "Gesucht: Hogger" } };
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|QUESTSEARCH|q=Hogger", Start);
+    channel.Receive("v1|2|1/1|SPELLSEARCH|q=Feuerball", Start);
+
+    CHECK(session.QuestSearches.empty());
+    CHECK(session.SpellSearches.empty());
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=permission_denied;perm=1117",
+        "v1|2|1/1|ERR|code=permission_denied;perm=1117" });
+}
+
+TEST_CASE("Security: QUESTSEARCH and SPELLSEARCH with a missing, extra, empty, too short, too long or out-of-range query or a control byte are answered with invalid and search nothing", "[admin][addon][security]")
+{
+    for (std::string_view op : { "QUESTSEARCH", "SPELLSEARCH" })
+        for (std::string_view payload : { "", "q=", "q=ab", "q=%20%20ab%20%20", "q=Hogger;x=1", "name=Hogger", "q=4294967296", "q=0",
+            "q=Hog%01ger" })
+        {
+            INFO(op << " " << payload);
+            FakeSession session = Gm();
+            Channel channel(session);
+
+            channel.Receive("v1|3|1/1|" + std::string(op) + "|" + std::string(payload), Start);
+
+            CHECK(session.QuestSearches.empty());
+            CHECK(session.SpellSearches.empty());
+            CHECK(session.Sent == std::vector<std::string>{ "v1|3|1/1|ERR|code=invalid" });
+        }
+
+    FakeSession session = Gm();
+    Channel channel(session);
+    channel.Receive("v1|4|1/1|QUESTSEARCH|q=" + std::string(65, 'a'), Start);
+    channel.Receive("v1|5|1/1|SPELLSEARCH|q=" + std::string(64, 'a'), Start);
+    CHECK(session.QuestSearches.empty());
+    CHECK(session.SpellSearches.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|4|1/1|ERR|code=invalid", "v1|5|1/1|OK|count=0" });
+}
+
+TEST_CASE("QUESTSEARCH answers quest hits by id ascending as id, level and name, at most 20 with more=1 beyond that", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    for (uint32 entry = 30; entry >= 1; --entry)
+        session.Quests.push_back({ .Entry = entry, .Level = entry == 3 ? -1 : int32(entry), .Name = "Hogger " + std::to_string(entry) });
+    Channel channel(session);
+
+    channel.Receive("v1|6|1/1|QUESTSEARCH|q=%20%20hogger%20", Start);
+    channel.Receive("v1|7|1/1|QUESTSEARCH|q=3", Start);
+
+    REQUIRE(session.QuestSearches.size() == 2);
+    CHECK(session.QuestSearches[0].Text == "hogger");
+    CHECK(session.QuestSearches[1].Entry == 3);
+    REQUIRE(session.Sent.size() > 2);
+    CHECK(session.Sent.back() == "v1|7|1/1|OK|count=1;q1=3,-1,Hogger 3");
+    session.Sent.pop_back();
+    CHECK(session.Sent[0].starts_with("v1|6|1/"));
+    Fields const fields = Reassembled(session.Sent);
+    CHECK(FindField(fields, "count") == std::string_view("20"));
+    CHECK(FindField(fields, "more") == std::string_view("1"));
+    CHECK(FindField(fields, "q1") == std::string_view("1,1,Hogger 1"));
+    CHECK(FindField(fields, "q3") == std::string_view("3,-1,Hogger 3"));
+    CHECK(FindField(fields, "q20") == std::string_view("20,20,Hogger 20"));
+    CHECK_FALSE(FindField(fields, "q21"));
+    CHECK(session.Events.empty());
+}
+
+TEST_CASE("SPELLSEARCH answers spell hits by id ascending as id and name, at most 20 with more=1 beyond that", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    for (uint32 entry = 21; entry >= 1; --entry)
+        session.Spells.push_back({ .Entry = entry * 100, .Name = "Feuerball, Rang " + std::to_string(entry) });
+    Channel channel(session);
+
+    channel.Receive("v1|8|1/1|SPELLSEARCH|q=FEUERBALL", Start);
+    channel.Receive("v1|9|1/1|SPELLSEARCH|q=133", Start);
+
+    REQUIRE(session.Sent.size() > 2);
+    CHECK(session.Sent.back() == "v1|9|1/1|OK|count=0");
+    session.Sent.pop_back();
+    CHECK(session.Sent[0].starts_with("v1|8|1/"));
+    Fields const fields = Reassembled(session.Sent);
+    CHECK(FindField(fields, "count") == std::string_view("20"));
+    CHECK(FindField(fields, "more") == std::string_view("1"));
+    CHECK(FindField(fields, "s1") == std::string_view("100,Feuerball, Rang 1"));
+    CHECK(FindField(fields, "s20") == std::string_view("2000,Feuerball, Rang 20"));
+    CHECK_FALSE(FindField(fields, "s21"));
+}
+
+TEST_CASE("Security: QUESTSEARCH, SPELLSEARCH, INSPECTNEAR and INSPECT kind=quest/spell share the search bucket of 8 with ITEMSEARCH", "[admin][addon][security]")
+{
+    FakeSession session = Granter();
+    session.Quest = WantedHogger();
+    session.Spell = Fireball();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+    channel.Receive("v1|2|1/1|QUESTSEARCH|q=Hogger", Start);
+    channel.Receive("v1|3|1/1|SPELLSEARCH|q=Feuerball", Start);
+    channel.Receive("v1|4|1/1|INSPECT|kind=quest;id=176", Start);
+    channel.Receive("v1|5|1/1|INSPECT|kind=spell;id=133", Start);
+    channel.Receive("v1|6|1/1|INSPECTNEAR|radius=30", Start);
+    channel.Receive("v1|7|1/1|QUESTSEARCH|q=Hogger", Start);
+    channel.Receive("v1|8|1/1|SPELLSEARCH|q=Feuerball", Start);
+
+    for (std::string_view request : { "QUESTSEARCH|q=Hogger", "SPELLSEARCH|q=Feuerball", "INSPECT|kind=quest;id=176",
+        "INSPECT|kind=spell;id=133", "INSPECTNEAR|radius=30", "ITEMSEARCH|q=Donnerzorn" })
+    {
+        session.Sent.clear();
+        channel.Receive("v1|9|1/1|" + std::string(request), Start);
+        CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=rate_limited" });
+    }
+
+    CHECK(session.Searches.size() == 1);
+    CHECK(session.QuestSearches.size() == 2);
+    CHECK(session.SpellSearches.size() == 2);
+    CHECK(session.QuestInspects == std::vector<uint32>{ 176 });
+    CHECK(session.SpellInspects == std::vector<uint32>{ 133 });
+    CHECK(session.Submitted.size() == 1);
+    CHECK(session.Events.size() == 1);
+
+    session.Sent.clear();
+    channel.Receive("v1|10|1/1|SPELLSEARCH|q=Feuerball", Start + std::chrono::milliseconds(500));
+    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|OK|count=0" });
+}
+
+TEST_CASE("Security: QUESTSEARCH, SPELLSEARCH, INSPECTNEAR and INSPECT kind=quest/spell refused with permission_denied or invalid take no search token", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 4; ++id)
+    {
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|QUESTSEARCH|q=Hogger", Start);
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECTNEAR|radius=30", Start);
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECT|kind=spell;id=133", Start);
+    }
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    for (uint16 id = 5; id <= 8; ++id)
+    {
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|SPELLSEARCH|q=ab", Start);
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECTNEAR|radius=0", Start);
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECT|kind=quest;id=0", Start);
+    }
+    for (uint16 id = 11; id <= 18; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|QUESTSEARCH|q=Hogger", Start);
+
+    CHECK(session.QuestSearches.size() == SearchBurst);
+    CHECK(session.Sent.back() == "v1|18|1/1|OK|count=0");
+}
+
+TEST_CASE("Security: QUESTSEARCH, SPELLSEARCH and INSPECTNEAR answers are not stored, so a retried GIVEITEM gets its stored answer and is not run twice", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start);
+    session.Answer(0, GiveItemResponse{ .Delivery = ItemDelivery::Bags, .Online = true, .CountInBags = 1, .CountMailed = 0 });
+    channel.Update(Start);
+    REQUIRE(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+
+    std::size_t const nearby = 6;
+    for (uint16 id = 2; id < 2 + RememberedAnswers; ++id)
+    {
+        Clock::time_point const at = Start + std::chrono::seconds(id);
+        if (id % 3 == 0)
+            channel.Receive("v1|" + std::to_string(id) + "|1/1|QUESTSEARCH|q=Hogger", at);
+        else if (id % 3 == 1)
+            channel.Receive("v1|" + std::to_string(id) + "|1/1|SPELLSEARCH|q=Feuerball", at);
+        else
+        {
+            channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECTNEAR|radius=30", at);
+            session.Answer(session.Submitted.size() - 1, ListSpawnsNearResponse{});
+            channel.Update(at);
+        }
+    }
+    CHECK(session.QuestSearches.size() + session.SpellSearches.size() + (session.Submitted.size() - 1) == RememberedAnswers);
+    CHECK(session.Submitted.size() - 1 == nearby);
+
+    session.Sent.clear();
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start + std::chrono::seconds(25));
+
+    CHECK(session.Submitted.size() == 1 + nearby);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+}
+
+TEST_CASE("A repeated QUESTSEARCH, SPELLSEARCH or INSPECT kind=quest is run again and answers the current state", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|30|1/1|QUESTSEARCH|q=Hogger", Start);
+    channel.Receive("v1|31|1/1|INSPECT|kind=quest;id=176", Start);
+    session.Quests = { { .Entry = 176, .Level = 10, .Name = "Gesucht: Hogger" } };
+    session.Quest = WantedHogger();
+    channel.Receive("v1|30|1/1|QUESTSEARCH|q=Hogger", Start + std::chrono::seconds(1));
+    channel.Receive("v1|31|1/1|INSPECT|kind=quest;id=176", Start + std::chrono::seconds(1));
+    channel.Receive("v1|32|1/1|SPELLSEARCH|q=Feuerball", Start + std::chrono::seconds(1));
+    channel.Receive("v1|32|1/1|SPELLSEARCH|q=Feuerball", Start + std::chrono::seconds(1));
+
+    CHECK(session.QuestSearches.size() == 2);
+    CHECK(session.QuestInspects.size() == 2);
+    CHECK(session.SpellSearches.size() == 2);
+    REQUIRE(session.Sent.size() == 6);
+    CHECK(session.Sent[0] == "v1|30|1/1|OK|count=0");
+    CHECK(session.Sent[1] == "v1|31|1/1|ERR|code=quest_not_found");
+    CHECK(session.Sent[2] == "v1|30|1/1|OK|count=1;q1=176,10,Gesucht: Hogger");
+    CHECK(session.Sent[3].starts_with("v1|31|1/1|OK|kind=quest;entry=176;"));
+}
+
+TEST_CASE("Security: INSPECT kind=quest or spell without exactly an id of 1 to 4294967295 is answered with invalid and reads nothing", "[admin][addon][security]")
+{
+    for (std::string_view payload : { "kind=quest", "kind=spell", "kind=quest;id=", "kind=quest;id=0", "kind=spell;id=-1", "kind=spell;id=+5",
+        "kind=quest;id=4294967296", "kind=quest;id=1e3", "kind=quest;id= 176", "kind=quest;id=176;x=1", "kind=spell;entry=133", "id=176",
+        "kind=creature;id=299", "kind=gameobject;id=1731", "kind=Quest;id=176", "kind=item;id=19019" })
+    {
+        INFO(payload);
+        FakeSession session = Gm();
+        session.Quest = WantedHogger();
+        session.Spell = Fireball();
+        session.Inspected = YoungWolf();
+        Channel channel(session);
+
+        channel.Receive("v1|40|1/1|INSPECT|" + std::string(payload), Start);
+
+        CHECK(session.QuestInspects.empty());
+        CHECK(session.SpellInspects.empty());
+        CHECK(session.Inspects.empty());
+        CHECK(session.Events.empty());
+        CHECK(session.Sent == std::vector<std::string>{ "v1|40|1/1|ERR|code=invalid" });
+    }
+
+    FakeSession session = Gm();
+    Channel channel(session);
+    channel.Receive("v1|41|1/1|INSPECT|kind=spell;id=4294967295", Start);
+    CHECK(session.SpellInspects == std::vector<uint32>{ 4294967295u });
+}
+
+TEST_CASE("INSPECT kind=quest or spell without ADMIN_CONTENT_VIEW is answered with permission_denied and perm 1117 and reads nothing", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    session.Quest = WantedHogger();
+    session.Spell = Fireball();
+    Channel channel(session);
+
+    channel.Receive("v1|42|1/1|INSPECT|kind=quest;id=176", Start);
+    channel.Receive("v1|43|1/1|INSPECT|kind=spell;id=133", Start);
+
+    CHECK(session.QuestInspects.empty());
+    CHECK(session.SpellInspects.empty());
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|42|1/1|ERR|code=permission_denied;perm=1117",
+        "v1|43|1/1|ERR|code=permission_denied;perm=1117" });
+}
+
+TEST_CASE("INSPECT of an unknown quest or spell is answered with quest_not_found or spell_not_found and tells the Admin API nothing", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|44|1/1|INSPECT|kind=quest;id=999999", Start);
+    channel.Receive("v1|45|1/1|INSPECT|kind=spell;id=999999", Start);
+
+    CHECK(session.QuestInspects == std::vector<uint32>{ 999999 });
+    CHECK(session.SpellInspects == std::vector<uint32>{ 999999 });
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|44|1/1|ERR|code=quest_not_found", "v1|45|1/1|ERR|code=spell_not_found" });
+}
+
+TEST_CASE("INSPECT kind=quest answers the quest and tells the Admin API who inspected it as INSPECT_KIND_QUEST with the quest id", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    session.Quest = WantedHogger();
+    Channel channel(session);
+
+    channel.Receive("v1|62|1/1|INSPECT|kind=quest;id=176", Start);
+
+    CHECK(session.QuestInspects == std::vector<uint32>{ 176 });
+    CHECK(session.Sent == VectorFrames("ok_inspect_quest"));
+    REQUIRE(session.Events.size() == 1);
+    auto const* inspected = std::get_if<Trinity::Admin::AddonEntityInspectedEvent>(&session.Events[0]);
+    REQUIRE(inspected);
+    CHECK(inspected->BattlenetAccountId == 3);
+    CHECK(inspected->GameAccountId == 5);
+    CHECK(inspected->ViewerGuid == 9);
+    CHECK(inspected->Kind == Trinity::Admin::InspectKind::Quest);
+    CHECK(inspected->Entry == 176);
+}
+
+TEST_CASE("INSPECT kind=spell answers the spell and publishes no event", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    session.Spell = Fireball();
+    Channel channel(session);
+
+    channel.Receive("v1|63|1/1|INSPECT|kind=spell;id=133", Start);
+
+    CHECK(session.SpellInspects == std::vector<uint32>{ 133 });
+    CHECK(session.Sent == VectorFrames("ok_inspect_spell"));
+    CHECK(session.Events.empty());
+}
+
+TEST_CASE("Security: an INSPECT kind=spell answer that does not fit into 32 parts leaves out trailing f fields until it fits and is never too_large", "[admin][addon][security]")
+{
+    InspectedSpell spell = Fireball();
+    for (SpellInfoField& field : spell.Fields)
+        field.Value = std::string(800, 'v');
+    FakeSession session = Gm();
+    session.Spell = spell;
+    Channel channel(session);
+
+    channel.Receive("v1|63|1/1|INSPECT|kind=spell;id=133", Start);
+
+    REQUIRE(session.Sent.size() > 1);
+    CHECK(session.Sent.size() <= MaxParts);
+    CHECK(session.Sent[0].starts_with("v1|63|1/"));
+    Fields const fields = Reassembled(session.Sent);
+    std::size_t shown = 0;
+    while (FindField(fields, "f" + std::to_string(shown + 1)))
+        ++shown;
+    CHECK(shown > 0);
+    CHECK(shown < 10);
+    std::string const first = "castTimeMs,classic,classic_spell_info," + std::string(800, 'v');
+    CHECK(FindField(fields, "f1") == std::string_view(first));
+    CHECK(FindField(fields, "charges") == std::string_view("1,2,9000"));
+    CHECK(Encode(InspectSpellMessage(63, spell, shown)).has_value());
+    CHECK_FALSE(Encode(InspectSpellMessage(63, spell, shown + 1)).has_value());
+    CHECK(session.Events.empty());
+}
+
+TEST_CASE("INSPECTINFO for a quest names kind quest and the quest id as entry", "[admin][addon]")
+{
+    Optional<std::vector<std::string>> frames = Encode(InspectInfoMessage({ .ViewerGuid = 9, .Kind = Trinity::Admin::InspectKind::Quest,
+        .Entry = 176, .MatrixRows = 1, .FindingsKnown = true, .Findings = 0, .OpenFindings = 0 }));
+
+    REQUIRE(frames.has_value());
+    CHECK(*frames == std::vector<std::string>{ "v1|0|1/1|INSPECTINFO|kind=quest;entry=176;rows=1;findings=0;open=0" });
+}
+
+TEST_CASE("INSPECTNEAR needs ADMIN_CONTENT_VIEW, not ADMIN_WORLD_SPAWN, and a radius of 1 to 250 yards as its only field", "[admin][addon][security]")
+{
+    FakeSession denied = Spawner();
+    denied.Granted.erase(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    Channel deniedChannel(denied);
+    deniedChannel.Receive("v1|1|1/1|INSPECTNEAR|radius=30", Start);
+    CHECK(denied.Submitted.empty());
+    CHECK(denied.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=permission_denied;perm=1117" });
+
+    FakeSession session = Gm();
+    Channel channel(session);
+    for (std::string_view payload : { "radius=0", "radius=251", "radius=-5", "radius=2.5", "radius=", "radius=30;kind=c", "" })
+        channel.Receive("v1|2|1/1|INSPECTNEAR|" + std::string(payload), Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 7);
+    for (std::string const& sent : session.Sent)
+        CHECK(sent == "v1|2|1/1|ERR|code=invalid");
+}
+
+TEST_CASE("INSPECTNEAR lists creature and gameobject spawns around the sender nearest first with c or g in front", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Gm();
+    session.Here = Location{ .MapId = 0, .InstanceId = 0, .X = -9000.0f, .Y = -80.0f, .Z = 88.0f };
+    Channel channel(session);
+
+    channel.Receive("v1|64|1/1|INSPECTNEAR|radius=30", Start);
+    REQUIRE(session.Submitted.size() == 1);
+    ListSpawnsNearRequest const& list = session.Submitted[0].ListSpawnsNear;
+    CHECK(session.Submitted[0].Op == Operation::ListSpawnsNear);
+    CHECK(list.MapId == 0);
+    CHECK(list.PositionX == -9000.0f);
+    CHECK(list.Radius == 30.0f);
+    CHECK(list.Kind == SpawnKind::Unspecified);
+    CHECK(list.Limit == 20);
+    CHECK(list.Entry == 0);
+
+    session.Answer(0, ListSpawnsNearResponse{ .Spawns = {
+        { .Kind = SpawnKind::Creature, .Entry = 448, .Name = "Hogger", .Persistent = true, .SpawnId = 3110567,
+            .Guid = "Creature-0-1-0-12-448-0000000017", .InWorld = true, .Distance = 4.2f, .State = LiveState::Alive },
+        { .Kind = SpawnKind::GameObject, .Entry = 1731, .Name = "Kupferader, Ader", .Persistent = true, .SpawnId = 5021,
+            .Guid = "GameObject-0-1-0-12-1731-0000000384", .InWorld = true, .Distance = 9.8f, .State = LiveState::Alive } },
+        .TotalFound = 2 });
+    channel.Update(Start);
+
+    CHECK(session.Events.empty());
+    CHECK(session.Sent == VectorFrames("inspectnear_answer"));
+}
+
+TEST_CASE("INSPECTNEAR sends more=1 when ListSpawnsNear cut the list at 20 spawns", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|65|1/1|INSPECTNEAR|radius=250", Start);
+    ListSpawnsNearResponse response{ .TotalFound = 21, .Truncated = true };
+    for (uint32 i = 0; i < 20; ++i)
+        response.Spawns.push_back({ .Kind = i % 2 ? SpawnKind::GameObject : SpawnKind::Creature, .Entry = 100 + i, .Name = "N",
+            .Persistent = true, .SpawnId = 1 + i, .Distance = float(i), .State = LiveState::Alive });
+    session.Answer(0, response);
+    channel.Update(Start);
+
+    Fields const fields = Reassembled(session.Sent);
+    CHECK(FindField(fields, "count") == std::string_view("20"));
+    CHECK(FindField(fields, "more") == std::string_view("1"));
+    CHECK(FindField(fields, "s1") == std::string_view("c,1,,100,0.0,alive,N"));
+    CHECK(FindField(fields, "s2") == std::string_view("g,2,,101,1.0,alive,N"));
+    CHECK(FindField(fields, "s20") == std::string_view("g,20,,119,19.0,alive,N"));
 }

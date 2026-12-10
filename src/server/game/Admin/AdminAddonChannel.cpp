@@ -19,8 +19,10 @@
 #include "AccountMgr.h"
 #include "AdminApi.h"
 #include "AdminJson.h"
+#include "AdminQuests.h"
 #include "AdminService.h"
 #include "AdminSpawns.h"
+#include "AdminSpells.h"
 #include "AdminTemplates.h"
 #include "AdminUnits.h"
 #include "CharacterCache.h"
@@ -40,8 +42,12 @@
 #include "PhasingHandler.h"
 #include "Player.h"
 #include "RBAC.h"
+#include "QuestDef.h"
 #include "RealmList.h"
 #include "Ruleset.h"
+#include "SpellHistory.h"
+#include "SpellInfo.h"
+#include "SpellMgr.h"
 #include "StringConvert.h"
 #include "StringFormat.h"
 #include "TerrainMgr.h"
@@ -438,21 +444,22 @@ bool NameMatches(std::string_view name, SearchQuery const& query)
     return Utf8FitTo(name, query.Needle);
 }
 
-Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
+namespace
 {
-    std::ranges::sort(hits, {}, &ItemHit::Entry);
+template <typename Hit, typename Format>
+Message SearchMessage(uint16 id, std::vector<Hit> hits, char prefix, Format format)
+{
+    std::ranges::sort(hits, {}, &Hit::Entry);
     std::size_t const count = std::min(hits.size(), MaxSearchHits);
 
     Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
     if (hits.size() > MaxSearchHits)
         message.Payload.emplace_back("more", "1");
     for (std::size_t i = 0; i < count; ++i)
-        message.Payload.emplace_back("i" + std::to_string(i + 1), Trinity::StringFormat("{},{},{}", hits[i].Entry, hits[i].Quality, hits[i].Name));
+        message.Payload.emplace_back(prefix + std::to_string(i + 1), format(hits[i]));
     return message;
 }
 
-namespace
-{
 template <typename Hit>
 void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
 {
@@ -473,6 +480,11 @@ void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
 }
 }
 
+Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
+{
+    return SearchMessage(id, std::move(hits), 'i', [](ItemHit const& hit) { return Trinity::StringFormat("{},{},{}", hit.Entry, hit.Quality, hit.Name); });
+}
+
 void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
 {
     KeepLowestHit(hits, std::move(hit));
@@ -480,19 +492,33 @@ void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
 
 Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits)
 {
-    std::ranges::sort(hits, {}, &CreatureHit::Entry);
-    std::size_t const count = std::min(hits.size(), MaxSearchHits);
-
-    Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
-    if (hits.size() > MaxSearchHits)
-        message.Payload.emplace_back("more", "1");
-    for (std::size_t i = 0; i < count; ++i)
-        message.Payload.emplace_back("c" + std::to_string(i + 1),
-            Trinity::StringFormat("{},{},{},{}", hits[i].Entry, hits[i].MinLevel, hits[i].MaxLevel, hits[i].Name));
-    return message;
+    return SearchMessage(id, std::move(hits), 'c', [](CreatureHit const& hit)
+    {
+        return Trinity::StringFormat("{},{},{},{}", hit.Entry, hit.MinLevel, hit.MaxLevel, hit.Name);
+    });
 }
 
 void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit)
+{
+    KeepLowestHit(hits, std::move(hit));
+}
+
+Message QuestSearchMessage(uint16 id, std::vector<QuestHit> hits)
+{
+    return SearchMessage(id, std::move(hits), 'q', [](QuestHit const& hit) { return Trinity::StringFormat("{},{},{}", hit.Entry, hit.Level, hit.Name); });
+}
+
+void KeepQuestHit(std::vector<QuestHit>& hits, QuestHit hit)
+{
+    KeepLowestHit(hits, std::move(hit));
+}
+
+Message SpellSearchMessage(uint16 id, std::vector<SpellHit> hits)
+{
+    return SearchMessage(id, std::move(hits), 's', [](SpellHit const& hit) { return Trinity::StringFormat("{},{}", hit.Entry, hit.Name); });
+}
+
+void KeepSpellHit(std::vector<SpellHit>& hits, SpellHit hit)
 {
     KeepLowestHit(hits, std::move(hit));
 }
@@ -543,7 +569,9 @@ Location ClickedSpot(Location const& here, SpawnPlace const& place, float z)
     return Location{ .MapId = place.MapId, .InstanceId = 0, .X = place.X, .Y = place.Y, .Z = z };
 }
 
-Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response)
+namespace
+{
+Message SpawnListMessage(uint16 id, ListSpawnsNearResponse const& response, bool withKind)
 {
     std::size_t const count = std::min(response.Spawns.size(), MaxNearbySpawns);
     Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
@@ -552,11 +580,42 @@ Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response)
     for (std::size_t i = 0; i < count; ++i)
     {
         Trinity::Admin::SpawnInfo const& spawn = response.Spawns[i];
-        message.Payload.emplace_back("s" + std::to_string(i + 1), Trinity::StringFormat("{},{},{},{:.1f},{},{}",
-            spawn.Persistent ? spawn.SpawnId : 0, spawn.InWorld ? spawn.Guid : "", spawn.Entry, spawn.Distance, LiveStateName(spawn.State),
-            spawn.Name));
+        std::string item = Trinity::StringFormat("{},{},{},{:.1f},{},{}", spawn.Persistent ? spawn.SpawnId : 0, spawn.InWorld ? spawn.Guid : "",
+            spawn.Entry, spawn.Distance, LiveStateName(spawn.State), spawn.Name);
+        if (withKind)
+            item.insert(0, spawn.Kind == Trinity::Admin::SpawnKind::GameObject ? "g," : "c,");
+        message.Payload.emplace_back("s" + std::to_string(i + 1), std::move(item));
     }
     return message;
+}
+}
+
+Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response)
+{
+    return SpawnListMessage(id, response, false);
+}
+
+Message InspectNearMessage(uint16 id, ListSpawnsNearResponse const& response)
+{
+    return SpawnListMessage(id, response, true);
+}
+
+Optional<std::string> PanelBaseUrl(std::string_view configured)
+{
+    if (configured.empty())
+        return std::string();
+
+    std::size_t const scheme = configured.starts_with("https://") ? 8 : configured.starts_with("http://") ? 7 : 0;
+    if (!scheme || configured.size() > MaxPanelUrlBytes)
+        return {};
+    if (std::ranges::any_of(configured, [](char c) { return uint8(c) <= 0x20 || uint8(c) == 0x7F || c == '|'; }))
+        return {};
+
+    while (configured.ends_with('/'))
+        configured.remove_suffix(1);
+    if (configured.size() <= scheme)
+        return {};
+    return std::string(configured);
 }
 
 Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now)
@@ -678,12 +737,12 @@ std::string AuraFlags(Trinity::Admin::ActiveAura const& aura)
     return flags;
 }
 
-std::string InspectKindName(Trinity::Admin::SpawnKind kind)
+Trinity::Admin::InspectKind InspectKindOf(Trinity::Admin::SpawnKind kind)
 {
-    return kind == Trinity::Admin::SpawnKind::GameObject ? "gameobject" : "creature";
+    return kind == Trinity::Admin::SpawnKind::GameObject ? Trinity::Admin::InspectKind::GameObject : Trinity::Admin::InspectKind::Creature;
 }
 
-Optional<Trinity::Admin::SpawnKind> InspectKindFromName(std::string_view name)
+Optional<Trinity::Admin::SpawnKind> SpawnKindFromName(std::string_view name)
 {
     if (name == "creature")
         return Trinity::Admin::SpawnKind::Creature;
@@ -691,6 +750,65 @@ Optional<Trinity::Admin::SpawnKind> InspectKindFromName(std::string_view name)
         return Trinity::Admin::SpawnKind::GameObject;
     return {};
 }
+
+std::string_view QuestProgressName(QuestProgress status)
+{
+    switch (status)
+    {
+        case QuestProgress::Incomplete:
+            return "incomplete";
+        case QuestProgress::Complete:
+            return "complete";
+        case QuestProgress::Failed:
+            return "failed";
+        case QuestProgress::Rewarded:
+            return "rewarded";
+        default:
+            return "none";
+    }
+}
+
+std::string_view SpellLayerName(SpellLayer layer)
+{
+    switch (layer)
+    {
+        case SpellLayer::Db2:
+            return "db2";
+        case SpellLayer::Hotfix:
+            return "hotfix";
+        case SpellLayer::Serverside:
+            return "serverside";
+        case SpellLayer::Correction:
+            return "correction";
+        case SpellLayer::Classic:
+            return "classic";
+        default:
+            return "";
+    }
+}
+
+std::vector<std::string> InspectedSpellFieldNames()
+{
+    std::vector<std::string> names = { "castTimeMs", "durationMs", "recoveryTime", "categoryRecoveryTime", "categoryId", "chargeCategoryId", "rangeMin",
+        "rangeMax", "schoolMask", "powerCosts[0].powerType", "powerCosts[0].manaCost", "manaCost", "manaCostPct" };
+    for (uint32 effect = 0; effect < 3; ++effect)
+        for (std::string_view field : { "effect", "applyAuraName", "basePoints", "triggerSpell" })
+            names.push_back(Trinity::StringFormat("effects[{}].{}", effect, field));
+    return names;
+}
+}
+
+std::string_view InspectKindName(Trinity::Admin::InspectKind kind)
+{
+    switch (kind)
+    {
+        case Trinity::Admin::InspectKind::GameObject:
+            return "gameobject";
+        case Trinity::Admin::InspectKind::Quest:
+            return "quest";
+        default:
+            return "creature";
+    }
 }
 
 Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t shownAuras)
@@ -700,7 +818,8 @@ Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t sho
     bool const creature = entity.Kind == Trinity::Admin::SpawnKind::Creature;
     uint64 const spawnId = spawn.Persistent ? spawn.SpawnId : 0;
 
-    Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", InspectKindName(entity.Kind) }, { "entry", std::to_string(spawn.Entry) } } };
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", std::string(InspectKindName(InspectKindOf(entity.Kind))) },
+        { "entry", std::to_string(spawn.Entry) } } };
     AddText(message.Payload, "name", spawn.Name);
     message.Payload.emplace_back("guid", std::to_string(entity.GuidCounter));
     message.Payload.emplace_back("spawnid", std::to_string(spawnId));
@@ -749,10 +868,60 @@ Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t sho
     return message;
 }
 
+Message InspectQuestMessage(uint16 id, InspectedQuest const& quest)
+{
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", "quest" }, { "entry", std::to_string(quest.Entry) } } };
+    AddText(message.Payload, "name", quest.Name);
+    message.Payload.emplace_back("level", std::to_string(quest.Level));
+    message.Payload.emplace_back("minlevel", std::to_string(quest.MinLevel));
+    message.Payload.emplace_back("status", QuestProgressName(quest.Status));
+    if (quest.TimerSeconds)
+        message.Payload.emplace_back("timer", std::to_string(*quest.TimerSeconds));
+    message.Payload.emplace_back("objectives", std::to_string(quest.Objectives.size()));
+    bool const progressing = quest.Status == QuestProgress::Incomplete || quest.Status == QuestProgress::Complete
+        || quest.Status == QuestProgress::Failed;
+    for (std::size_t i = 0; i < quest.Objectives.size(); ++i)
+    {
+        Trinity::Admin::QuestObjectiveProgress const& objective = quest.Objectives[i];
+        message.Payload.emplace_back("o" + std::to_string(i + 1), Trinity::StringFormat("{},{},{}", progressing ? objective.Count : 0,
+            objective.Amount, objective.Description));
+    }
+    return message;
+}
+
+Message InspectSpellMessage(uint16 id, InspectedSpell const& spell, std::size_t shownFields)
+{
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", "spell" }, { "entry", std::to_string(spell.Entry) } } };
+    AddText(message.Payload, "name", spell.Name);
+    message.Payload.emplace_back("provenance", spell.Provenance ? "1" : "0");
+    std::size_t shown = 0;
+    for (std::string const& name : InspectedSpellFieldNames())
+    {
+        if (shown >= shownFields)
+            break;
+        auto field = std::ranges::find(spell.Fields, name, &SpellInfoField::Name);
+        if (field == spell.Fields.end())
+            continue;
+        ++shown;
+        message.Payload.emplace_back("f" + std::to_string(shown), Trinity::StringFormat("{},{},{},{}", field->Name, SpellLayerName(field->Layer),
+            field->Source, field->Value));
+    }
+    if (spell.Cooldown && spell.Cooldown->OnHold)
+        message.Payload.emplace_back("cooldown", "-1");
+    else if (spell.Cooldown && spell.Cooldown->RemainingMs > 0)
+        message.Payload.emplace_back("cooldown", std::to_string(spell.Cooldown->RemainingMs));
+    if (spell.CategoryRemainingMs > 0)
+        message.Payload.emplace_back("catcooldown", std::to_string(spell.CategoryRemainingMs));
+    if (spell.Charges)
+        message.Payload.emplace_back("charges", Trinity::StringFormat("{},{},{}", spell.Charges->ConsumedCharges, spell.Charges->MaxCharges,
+            spell.Charges->NextChargeMs));
+    return message;
+}
+
 Message InspectInfoMessage(AddonInspectRequest const& inspect)
 {
     Message message{ .Id = 0, .Op = "INSPECTINFO", .Payload = {
-        { "kind", InspectKindName(inspect.Kind) },
+        { "kind", std::string(InspectKindName(inspect.Kind)) },
         { "entry", std::to_string(inspect.Entry) },
         { "rows", std::to_string(inspect.MatrixRows) } } };
     std::string matrix;
@@ -1455,7 +1624,22 @@ bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefil
     return true;
 }
 
-constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY", "INSPECT" };
+constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY", "INSPECT", "QUESTSEARCH", "SPELLSEARCH", "INSPECTNEAR" };
+
+std::size_t LargestFitting(std::size_t all, std::function<Message(std::size_t)> const& build)
+{
+    std::size_t fitting = 0;
+    std::size_t tooMany = all;
+    while (tooMany - fitting > 1)
+    {
+        std::size_t const middle = fitting + (tooMany - fitting) / 2;
+        if (Encode(build(middle)))
+            fitting = middle;
+        else
+            tooMany = middle;
+    }
+    return fitting;
+}
 
 bool IsUnstoredSearch(std::string_view op)
 {
@@ -1478,10 +1662,12 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
             return ErrorMessage(ErrorCode::BadPayload, request.Id);
 
         _helloCompleted = true;
-        return Message{ .Id = request.Id, .Op = "CAPS", .Payload = {
+        Message caps{ .Id = request.Id, .Op = "CAPS", .Payload = {
             { "api", Trinity::StringFormat("{}.{}", CurrentApiVersion.Major, CurrentApiVersion.Minor) },
             { "proto", std::to_string(ProtocolVersion) },
             { "perms", AdminPermissionList(_session.Permissions()) } } };
+        AddText(caps.Payload, "panel", _session.PanelUrl());
+        return caps;
     }
 
     if (Optional<TargetOp> op = TargetOpFromName(request.Op))
@@ -1507,6 +1693,15 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
 
     if (request.Op == "INSPECT")
         return RunInspect(request, now);
+
+    if (request.Op == "QUESTSEARCH")
+        return RunQuestSearch(request, now);
+
+    if (request.Op == "SPELLSEARCH")
+        return RunSpellSearch(request, now);
+
+    if (request.Op == "INSPECTNEAR")
+        return RunInspectNear(request, now);
 
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
@@ -1709,6 +1904,36 @@ Message Channel::RunCreatureSearch(Message const& request, Clock::time_point now
         return ErrorMessage(ErrorCode::RateLimited, request.Id);
 
     return CreatureSearchMessage(request.Id, _session.FindCreatures(*query));
+}
+
+Message Channel::RunQuestSearch(Message const& request, Clock::time_point now)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+
+    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
+    if (!query)
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    return QuestSearchMessage(request.Id, _session.FindQuests(*query));
+}
+
+Message Channel::RunSpellSearch(Message const& request, Clock::time_point now)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+
+    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
+    if (!query)
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    return SpellSearchMessage(request.Id, _session.FindSpells(*query));
 }
 
 bool Channel::TakeSearchToken(Clock::time_point now)
@@ -1914,8 +2139,19 @@ Optional<Message> Channel::RunDeleteSpawn(Message const& request)
 
 Optional<Message> Channel::RunNearby(Message const& request, Clock::time_point now)
 {
-    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
-        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+    return ListNearby(request, now, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN, Trinity::Admin::SpawnKind::Creature, NearbyMessage);
+}
+
+Optional<Message> Channel::RunInspectNear(Message const& request, Clock::time_point now)
+{
+    return ListNearby(request, now, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW, Trinity::Admin::SpawnKind::Unspecified, InspectNearMessage);
+}
+
+Optional<Message> Channel::ListNearby(Message const& request, Clock::time_point now, uint32 permission, SpawnKind kind,
+    Message (*answer)(uint16, ListSpawnsNearResponse const&))
+{
+    if (!_session.HasPermission(permission))
+        return PermissionDenied(request.Id, permission);
 
     if (request.Payload.size() != 1 || request.Payload[0].first != "radius")
         return ErrorMessage(ErrorCode::Invalid, request.Id);
@@ -1934,15 +2170,15 @@ Optional<Message> Channel::RunNearby(Message const& request, Clock::time_point n
     AdminRequest admin = AdminRequestFor(request, _session.Operator());
     admin.Op = Trinity::Admin::Operation::ListSpawnsNear;
     admin.ListSpawnsNear = { .MapId = here->MapId, .InstanceId = here->InstanceId, .PositionX = here->X, .PositionY = here->Y,
-        .PositionZ = here->Z, .Radius = float(*radius), .Limit = uint32(MaxNearbySpawns), .Kind = Trinity::Admin::SpawnKind::Creature };
+        .PositionZ = here->Z, .Radius = float(*radius), .Limit = uint32(MaxNearbySpawns), .Kind = kind };
 
-    _inFlight.push_back({ .Request = request, .Conclude = [id = request.Id](AdminResponse const& response) -> Concluded
+    _inFlight.push_back({ .Request = request, .Conclude = [id = request.Id, permission, answer](AdminResponse const& response) -> Concluded
     {
         if (ListSpawnsNearResponse const* list = std::get_if<ListSpawnsNearResponse>(&response.Result))
-            return { NearbyMessage(id, *list), {} };
+            return { answer(id, *list), {} };
         if (Rejection const* rejection = std::get_if<Rejection>(&response.Result);
             rejection && rejection->Code == Trinity::Admin::RejectionCode::PermissionDenied)
-            return { PermissionDenied(id, rejection->RequiredPermission ? rejection->RequiredPermission : rbac::RBAC_PERM_ADMIN_WORLD_SPAWN), {} };
+            return { PermissionDenied(id, rejection->RequiredPermission ? rejection->RequiredPermission : permission), {} };
         return { ErrorMessage(ErrorCode::Failed, id), {} };
     }, .Response = _session.Submit(admin) });
     return {};
@@ -1953,15 +2189,32 @@ Message Channel::RunInspect(Message const& request, Clock::time_point now)
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
         return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
 
-    if (request.Payload.size() != 1 || request.Payload[0].first != "kind")
+    Optional<std::string_view> kindName = FindField(request.Payload, "kind");
+    if (!kindName)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
 
-    Optional<Trinity::Admin::SpawnKind> kind = InspectKindFromName(request.Payload[0].second);
-    if (!kind)
+    bool const byId = *kindName == "quest" || *kindName == "spell";
+    Optional<Trinity::Admin::SpawnKind> kind = SpawnKindFromName(*kindName);
+    if (!byId && (!kind || request.Payload.size() != 1))
         return ErrorMessage(ErrorCode::Invalid, request.Id);
+    if (byId && (request.Payload.size() != 2 || !FindField(request.Payload, "id")))
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    Optional<uint32> id;
+    if (byId)
+    {
+        id = ReadNumber(*FindField(request.Payload, "id"), std::numeric_limits<uint32>::max());
+        if (!id)
+            return ErrorMessage(ErrorCode::Invalid, request.Id);
+    }
 
     if (!TakeSearchToken(now))
         return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    if (*kindName == "quest")
+        return RunInspectQuest(request, *id);
+    if (*kindName == "spell")
+        return RunInspectSpell(request, *id);
 
     std::variant<InspectedEntity, ErrorCode> inspected = _session.Inspect(*kind);
     if (ErrorCode const* error = std::get_if<ErrorCode>(&inspected))
@@ -1970,26 +2223,47 @@ Message Channel::RunInspect(Message const& request, Clock::time_point now)
     InspectedEntity const& entity = std::get<InspectedEntity>(inspected);
     Message answer = InspectMessage(request.Id, entity);
     if (!Encode(answer) && Encode(InspectMessage(request.Id, entity, 0)))
-    {
-        std::size_t fitting = 0;
-        std::size_t tooMany = entity.Auras.size();
-        while (tooMany - fitting > 1)
+        answer = InspectMessage(request.Id, entity, LargestFitting(entity.Auras.size(), [&](std::size_t shown)
         {
-            std::size_t const middle = fitting + (tooMany - fitting) / 2;
-            if (Encode(InspectMessage(request.Id, entity, middle)))
-                fitting = middle;
-            else
-                tooMany = middle;
-        }
-        answer = InspectMessage(request.Id, entity, fitting);
-    }
+            return InspectMessage(request.Id, entity, shown);
+        }));
     if (Encode(answer))
-    {
-        Actor const actor = _session.Operator();
-        _session.Publish(Trinity::Admin::AddonEntityInspectedEvent{ .BattlenetAccountId = actor.BattlenetAccountId,
-            .GameAccountId = actor.GameAccountId, .ViewerGuid = actor.CharacterGuid, .Kind = *kind, .Entry = entity.Live.Spawn.Entry });
-    }
+        PublishInspected(InspectKindOf(*kind), entity.Live.Spawn.Entry);
     return answer;
+}
+
+Message Channel::RunInspectQuest(Message const& request, uint32 questId)
+{
+    Optional<InspectedQuest> quest = _session.InspectQuest(questId);
+    if (!quest)
+        return ErrorMessage(ErrorCode::QuestNotFound, request.Id);
+
+    Message answer = InspectQuestMessage(request.Id, *quest);
+    if (Encode(answer))
+        PublishInspected(Trinity::Admin::InspectKind::Quest, quest->Entry);
+    return answer;
+}
+
+Message Channel::RunInspectSpell(Message const& request, uint32 spellId)
+{
+    Optional<InspectedSpell> spell = _session.InspectSpell(spellId);
+    if (!spell)
+        return ErrorMessage(ErrorCode::SpellNotFound, request.Id);
+
+    Message answer = InspectSpellMessage(request.Id, *spell);
+    if (!Encode(answer))
+        answer = InspectSpellMessage(request.Id, *spell, LargestFitting(spell->Fields.size(), [&](std::size_t shown)
+        {
+            return InspectSpellMessage(request.Id, *spell, shown);
+        }));
+    return answer;
+}
+
+void Channel::PublishInspected(Trinity::Admin::InspectKind kind, uint32 entry)
+{
+    Actor const actor = _session.Operator();
+    _session.Publish(Trinity::Admin::AddonEntityInspectedEvent{ .BattlenetAccountId = actor.BattlenetAccountId,
+        .GameAccountId = actor.GameAccountId, .ViewerGuid = actor.CharacterGuid, .Kind = kind, .Entry = entry });
 }
 
 void Channel::Update(Clock::time_point now)
@@ -2773,5 +3047,171 @@ std::variant<InspectedEntity, ErrorCode> WorldSessionChannel::Inspect(SpawnKind 
             entity.QuestEnds.push_back(questId);
     }
     return entity;
+}
+
+namespace
+{
+int32 TemplateQuestLevel(Quest const& quest)
+{
+    return quest.GetClassicQuestLevel() > 0 ? quest.GetClassicQuestLevel() : -1;
+}
+
+uint32 TemplateQuestMinLevel(Quest const& quest)
+{
+    if (quest.GetClassicMinLevel() > 0)
+        return uint32(quest.GetClassicMinLevel());
+    if (Optional<ContentTuningLevels> levels = sDB2Manager.GetContentTuningData(quest.GetContentTuningId(), {}))
+        return uint32(std::max<int16>(levels->MinLevel, 0));
+    return 0;
+}
+
+std::string LocalizedText(std::string const& text, std::vector<std::string> const* localized, LocaleConstant locale)
+{
+    if (localized)
+        if (std::string_view value = ObjectMgr::GetLocaleString(*localized, locale); !value.empty())
+            return std::string(value);
+    return text;
+}
+
+std::string QuestTitle(Quest const& quest, LocaleConstant locale)
+{
+    QuestTemplateLocale const* localized = sObjectMgr->GetQuestLocale(quest.GetQuestId());
+    return LocalizedText(quest.GetLogTitle(), localized ? &localized->LogTitle : nullptr, locale);
+}
+
+std::string LocalizedSpellName(SpellInfo const& spell, LocaleConstant locale)
+{
+    if (!spell.SpellName)
+        return {};
+    if (char const* name = (*spell.SpellName)[locale]; name && *name)
+        return name;
+    return (*spell.SpellName)[DEFAULT_LOCALE];
+}
+
+QuestProgress QuestProgressOf(QuestStatus status)
+{
+    switch (status)
+    {
+        case QUEST_STATUS_INCOMPLETE:
+            return QuestProgress::Incomplete;
+        case QUEST_STATUS_COMPLETE:
+            return QuestProgress::Complete;
+        case QUEST_STATUS_FAILED:
+            return QuestProgress::Failed;
+        case QUEST_STATUS_REWARDED:
+            return QuestProgress::Rewarded;
+        default:
+            return QuestProgress::None;
+    }
+}
+}
+
+std::vector<QuestHit> WorldSessionChannel::FindQuests(SearchQuery const& query)
+{
+    LocaleConstant const locale = _worldSession.GetSessionDbLocaleIndex();
+    auto hit = [](Quest const& quest, std::string name)
+    {
+        return QuestHit{ .Entry = quest.GetQuestId(), .Level = TemplateQuestLevel(quest), .Name = std::move(name) };
+    };
+
+    std::vector<QuestHit> hits;
+    if (query.Entry)
+    {
+        if (Quest const* quest = sObjectMgr->GetQuestTemplate(query.Entry))
+            hits.push_back(hit(*quest, QuestTitle(*quest, locale)));
+        return hits;
+    }
+
+    for (auto const& [id, quest] : sObjectMgr->GetQuestTemplates())
+        if (std::string title = QuestTitle(*quest, locale); NameMatches(title, query))
+            KeepQuestHit(hits, hit(*quest, std::move(title)));
+    return hits;
+}
+
+std::vector<SpellHit> WorldSessionChannel::FindSpells(SearchQuery const& query)
+{
+    LocaleConstant const locale = _worldSession.GetSessionDbcLocale();
+    std::vector<SpellHit> hits;
+    if (query.Entry)
+    {
+        if (SpellInfo const* spell = sSpellMgr->GetSpellInfo(query.Entry, DIFFICULTY_NONE))
+            hits.push_back({ .Entry = spell->Id, .Name = LocalizedSpellName(*spell, locale) });
+        return hits;
+    }
+
+    sSpellMgr->ForEachSpellInfo([&](SpellInfo const* spell)
+    {
+        if (spell->Difficulty != DIFFICULTY_NONE)
+            return;
+        std::string name = LocalizedSpellName(*spell, locale);
+        if (!name.empty() && NameMatches(name, query))
+            KeepSpellHit(hits, { .Entry = spell->Id, .Name = std::move(name) });
+    });
+    return hits;
+}
+
+Optional<InspectedQuest> WorldSessionChannel::InspectQuest(uint32 questId)
+{
+    Quest const* quest = sObjectMgr->GetQuestTemplate(questId);
+    if (!quest)
+        return {};
+
+    LocaleConstant const locale = _worldSession.GetSessionDbLocaleIndex();
+    InspectedQuest inspected{ .Entry = questId, .Name = QuestTitle(*quest, locale), .Level = TemplateQuestLevel(*quest),
+        .MinLevel = TemplateQuestMinLevel(*quest) };
+
+    Player* player = _worldSession.GetPlayer();
+    if (player)
+    {
+        inspected.Status = QuestProgressOf(player->GetQuestStatus(questId));
+        QuestLogProgress progress = DescribeQuestProgress(*player, *quest);
+        inspected.Objectives = std::move(progress.Objectives);
+        if (progress.TimerEndsAtUnix)
+            inspected.TimerSeconds = std::max<int64>(progress.TimerEndsAtUnix - int64(GameTime::GetGameTime()), 0);
+    }
+    else
+        for (QuestObjective const& objective : quest->GetObjectives())
+            inspected.Objectives.push_back({ .ObjectiveId = objective.ID, .StorageIndex = objective.StorageIndex, .Type = objective.Type,
+                .ObjectId = objective.ObjectID, .Amount = objective.Amount, .Description = objective.Description });
+
+    for (QuestObjectiveProgress& objective : inspected.Objectives)
+    {
+        QuestObjectivesLocale const* localized = sObjectMgr->GetQuestObjectivesLocale(objective.ObjectiveId);
+        objective.Description = LocalizedText(objective.Description, localized ? &localized->Description : nullptr, locale);
+    }
+    return inspected;
+}
+
+Optional<InspectedSpell> WorldSessionChannel::InspectSpell(uint32 spellId)
+{
+    SpellInfo const* spell = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
+    if (!spell)
+        return {};
+
+    InspectedSpell inspected{ .Entry = spellId, .Name = LocalizedSpellName(*spell, _worldSession.GetSessionDbcLocale()), .Provenance = SpellProvenanceRecorded(),
+        .Fields = DescribeSpellFields(*spell) };
+
+    Player* player = _worldSession.GetPlayer();
+    if (!player)
+        return inspected;
+
+    SpellHistory const* history = player->GetSpellHistory();
+    SpellHistory::TimePoint now = time_point_cast<SpellHistory::Duration>(GameTime::GetTime<SpellHistory::Clock>());
+    auto const& cooldowns = history->GetSpellCooldowns();
+    if (auto cooldown = cooldowns.find(spellId); cooldown != cooldowns.end())
+        inspected.Cooldown = DescribeCooldown(cooldown->second, now);
+    inspected.CategoryRemainingMs = std::max<int64>(history->GetRemainingCategoryCooldown(spell).count(), 0);
+    if (spell->ChargeCategoryId)
+    {
+        auto const& charges = history->GetConsumedCharges();
+        if (auto consumed = charges.find(spell->ChargeCategoryId); consumed != charges.end())
+            inspected.Charges = DescribeCharges(spell->ChargeCategoryId, consumed->second, history->GetMaxCharges(spell->ChargeCategoryId), now);
+    }
+    return inspected;
+}
+
+std::string WorldSessionChannel::PanelUrl()
+{
+    return sWorld->GetAddonPanelUrl();
 }
 }

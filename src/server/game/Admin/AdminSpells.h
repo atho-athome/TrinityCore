@@ -21,8 +21,12 @@
 
 #include "AdminApi.h"
 
+class SpellInfo;
+
 namespace Trinity::Admin
 {
+TC_GAME_API bool SpellProvenanceRecorded();
+TC_GAME_API std::vector<SpellInfoField> DescribeSpellFields(SpellInfo const& spell);
 AdminResponse HandleGetSpellInfo(AdminRequest const& request);
 }
 

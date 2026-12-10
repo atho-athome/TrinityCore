@@ -320,16 +320,23 @@ constexpr LiveStateName LiveStateNames[] =
     { "LIVE_STATE_NOT_SPAWNED", LiveState::NotSpawned }
 };
 
-constexpr SpawnKindName InspectKindNames[] =
+struct InspectKindName
 {
-    { "INSPECT_KIND_UNSPECIFIED", SpawnKind::Unspecified },
-    { "INSPECT_KIND_CREATURE", SpawnKind::Creature },
-    { "INSPECT_KIND_GAME_OBJECT", SpawnKind::GameObject }
+    std::string_view Name;
+    InspectKind Kind;
 };
 
-std::string_view InspectKindNameOf(SpawnKind kind)
+constexpr InspectKindName InspectKindNames[] =
 {
-    for (SpawnKindName const& entry : InspectKindNames)
+    { "INSPECT_KIND_UNSPECIFIED", InspectKind::Unspecified },
+    { "INSPECT_KIND_CREATURE", InspectKind::Creature },
+    { "INSPECT_KIND_GAME_OBJECT", InspectKind::GameObject },
+    { "INSPECT_KIND_QUEST", InspectKind::Quest }
+};
+
+std::string_view InspectKindNameOf(InspectKind kind)
+{
+    for (InspectKindName const& entry : InspectKindNames)
         if (entry.Kind == kind)
             return entry.Name;
     return InspectKindNames[0].Name;
@@ -365,12 +372,13 @@ std::string_view QuestHolderStatusNameOf(QuestHolderStatus status)
     return QuestHolderStatusNames[0].Name;
 }
 
-Optional<SpawnKind> ReadKindOf(rapidjson::Value const* value, std::span<SpawnKindName const> names)
+template <typename Entry>
+Optional<decltype(Entry::Kind)> ReadKindOf(rapidjson::Value const* value, std::span<Entry const> names)
 {
     if (!value)
         return {};
 
-    for (SpawnKindName const& entry : names)
+    for (Entry const& entry : names)
         if ((value->IsString() && std::string_view(value->GetString(), value->GetStringLength()) == entry.Name)
             || (value->IsUint() && value->GetUint() == uint32(entry.Kind)))
             return entry.Kind;
@@ -380,12 +388,12 @@ Optional<SpawnKind> ReadKindOf(rapidjson::Value const* value, std::span<SpawnKin
 
 Optional<SpawnKind> ReadSpawnKind(rapidjson::Value const* value)
 {
-    return ReadKindOf(value, SpawnKindNames);
+    return ReadKindOf(value, std::span<SpawnKindName const>(SpawnKindNames));
 }
 
-Optional<SpawnKind> ReadInspectKind(rapidjson::Value const* value)
+Optional<InspectKind> ReadInspectKind(rapidjson::Value const* value)
 {
-    return ReadKindOf(value, InspectKindNames);
+    return ReadKindOf(value, std::span<InspectKindName const>(InspectKindNames));
 }
 
 struct AccountPermissionStateName
@@ -1917,13 +1925,13 @@ Optional<std::string> ReadAddonInspect(rapidjson::Value const& body, AddonInspec
     if (!viewer)
         return invalid;
 
-    Optional<SpawnKind> kind = ReadInspectKind(FindField(body, "kind", "kind"));
-    if (!kind || *kind == SpawnKind::Unspecified)
-        return std::string("addonInspect.kind must be INSPECT_KIND_CREATURE or INSPECT_KIND_GAME_OBJECT");
+    Optional<InspectKind> kind = ReadInspectKind(FindField(body, "kind", "kind"));
+    if (!kind || *kind == InspectKind::Unspecified)
+        return std::string("addonInspect.kind must be INSPECT_KIND_CREATURE, INSPECT_KIND_GAME_OBJECT or INSPECT_KIND_QUEST");
 
     Optional<uint32> entry = ReadUInt32(FindField(body, "entry", "entry"));
     if (!entry || !*entry)
-        return std::string("addonInspect.entry must be the template entry of the inspected entity");
+        return std::string("addonInspect.entry must be the template entry of the inspected entity or the quest id");
 
     AddonInspectRequest parsed{ .ViewerGuid = *viewer, .Kind = *kind, .Entry = *entry };
     if (Optional<std::string> error = ReadOptionalUInt32(body, "addonInspect", "matrixRows", "matrix_rows", parsed.MatrixRows))

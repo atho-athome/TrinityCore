@@ -143,6 +143,14 @@ enum class SpawnKind : uint32
     GameObject = 2
 };
 
+enum class InspectKind : uint32
+{
+    Unspecified = 0,
+    Creature = 1,
+    GameObject = 2,
+    Quest = 3
+};
+
 enum class AccountPermissionState : uint8
 {
     Unspecified = 0,
@@ -428,7 +436,7 @@ struct AddonMatrixStatus
 struct AddonInspectRequest
 {
     uint64 ViewerGuid = 0;
-    SpawnKind Kind = SpawnKind::Unspecified;
+    InspectKind Kind = InspectKind::Unspecified;
     uint32 Entry = 0;
     uint32 MatrixRows = 0;
     std::vector<AddonMatrixStatus> MatrixStatuses;
@@ -1034,7 +1042,7 @@ struct AddonEntityInspectedEvent
     uint32 BattlenetAccountId = 0;
     uint32 GameAccountId = 0;
     uint64 ViewerGuid = 0;
-    SpawnKind Kind = SpawnKind::Unspecified;
+    InspectKind Kind = InspectKind::Unspecified;
     uint32 Entry = 0;
 };
 

@@ -595,6 +595,12 @@ std::vector<World::GameRule> const& World::GetGameRules() const
 }
 
 /// Initialize config values
+std::string World::GetAddonPanelUrl() const
+{
+    std::lock_guard lock(_addonPanelUrlLock);
+    return _addonPanelUrl;
+}
+
 void World::LoadConfigSettings(bool reload)
 {
     if (reload)
@@ -1263,6 +1269,16 @@ void World::LoadConfigSettings(bool reload)
     {
        TC_LOG_ERROR("server.loading", "NoGrayAggro.Below ({}) cannot be greater than NoGrayAggro.Above ({}). Set to {}.", m_int_configs[CONFIG_NO_GRAY_AGGRO_BELOW], m_int_configs[CONFIG_NO_GRAY_AGGRO_ABOVE], m_int_configs[CONFIG_NO_GRAY_AGGRO_ABOVE]);
        m_int_configs[CONFIG_NO_GRAY_AGGRO_BELOW] = m_int_configs[CONFIG_NO_GRAY_AGGRO_ABOVE];
+    }
+
+    std::string const panelUrl = sConfigMgr->GetStringDefault("Admin.Addon.PanelUrl"sv, ""sv);
+    Optional<std::string> panelBaseUrl = Trinity::Admin::Addon::PanelBaseUrl(panelUrl);
+    if (!panelBaseUrl)
+        TC_LOG_ERROR("server.loading", "Admin.Addon.PanelUrl ({}) must start with http:// or https://, name a host, have at most {} bytes and contain no "
+            "control byte, space or |. The addon gets no panel link.", panelUrl, Trinity::Admin::Addon::MaxPanelUrlBytes);
+    {
+        std::lock_guard lock(_addonPanelUrlLock);
+        _addonPanelUrl = panelBaseUrl.value_or(std::string());
     }
 
     // Respawn Settings

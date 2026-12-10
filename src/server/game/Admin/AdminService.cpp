@@ -2198,7 +2198,7 @@ AdminResponse AdminService::AddonInspect(AdminRequest const& request)
             Trinity::StringFormat("addonInspect.viewerGuid {} has no admin addon connected", inspect.ViewerGuid));
 
     TC_LOG_INFO("server.admin", "Request {}: operator account {} sends the matrix and findings of {} {} to character {} ({})",
-        request.Context.RequestId, request.Context.OperatorAccountId, inspect.Kind == SpawnKind::GameObject ? "gameobject" : "creature", inspect.Entry,
+        request.Context.RequestId, request.Context.OperatorAccountId, Addon::InspectKindName(inspect.Kind), inspect.Entry,
         inspect.ViewerGuid, name);
     return { .RequestId = request.Context.RequestId, .Result = AddonInspectResponse{ .ViewerName = name } };
 }
