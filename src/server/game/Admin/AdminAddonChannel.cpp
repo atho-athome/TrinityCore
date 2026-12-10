@@ -2258,6 +2258,9 @@ Optional<Message> Channel::RunTicket(Message const& request, Clock::time_point n
         return ErrorMessage(ErrorCode::Unavailable, request.Id);
     }
 
+    if (std::ranges::any_of(_inFlight, [&](InFlight const& running) { return running.TicketDeadline && running.Request.Id == request.Id; }))
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
     if (!TakeSearchToken(now))
         return ErrorMessage(ErrorCode::RateLimited, request.Id);
 

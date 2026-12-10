@@ -3844,6 +3844,31 @@ TEST_CASE("Security: a repeat of a pending ticket request is dropped; answers to
     CHECK(TicketEvent(session, 2).Action == Trinity::Admin::AddonTicketAction::List);
 }
 
+TEST_CASE("Security: a ticket request reusing the id of another pending ticket request is invalid, so an answer reaches only the request it was meant for", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|70|1/1|TICKETTAKE|id=41", Start);
+    channel.Receive("v1|70|1/1|TICKETCLOSE|id=41", Start);
+    channel.Receive("v1|70|1/1|TICKETTAKE|id=42", Start);
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    REQUIRE(session.Events.size() == 1);
+    CHECK(TicketEvent(session, 0).Action == Trinity::Admin::AddonTicketAction::Take);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|70|1/1|ERR|code=invalid", "v1|70|1/1|ERR|code=invalid",
+        "v1|70|1/1|ERR|code=invalid" });
+
+    REQUIRE(channel.AnswerTicket(TicketAnswer(70, "", { { "id", "41" }, { "status", "open" }, { "assignee", "Ana" } }), Start)
+        == TicketAnswerOutcome::Sent);
+    CHECK(session.Sent.back() == "v1|70|1/1|OK|id=41;status=open;assignee=Ana");
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "id", "41" }, { "status", "closed" } }), Start) == TicketAnswerOutcome::NotPending);
+
+    channel.Receive("v1|70|1/1|TICKETGOTO|id=41", Start + std::chrono::seconds(1));
+    CHECK(session.Events.size() == 2);
+}
+
 TEST_CASE("An answer that the encoder cannot fit is answered too_large", "[admin][addon]")
 {
     FakeSession session = TicketHandler();

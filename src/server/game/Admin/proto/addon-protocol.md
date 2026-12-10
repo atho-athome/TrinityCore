@@ -530,6 +530,8 @@ for `TICKETS`) and the message id, and sends no answer itself. The admin-server 
   `ERR code=unavailable` itself; a later `AddonTicketAnswer` for that id is rejected (`CONFLICT`
   `ADDON_REQUEST_NOT_PENDING`).
 - An exact repeat of a ticket request whose answer is still pending is dropped without an answer, like `CHARINFO`.
+  Any other ticket request with the id of a ticket request whose answer is still pending is answered
+  `ERR code=invalid` and publishes nothing, because the admin-server's answer names only the id.
   Answers to `TICKETTAKE`, `TICKETGOTO` and `TICKETCLOSE` are stored for repeats like other actions; answers to
   `TICKETS` are not stored, like searches, so a repeated `TICKETS` lists again.
 - `TICKETS` is not audited. `TICKETTAKE`, `TICKETGOTO` and `TICKETCLOSE` are audited by the admin-server
