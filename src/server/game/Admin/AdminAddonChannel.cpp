@@ -1455,7 +1455,7 @@ bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefil
     return true;
 }
 
-constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY" };
+constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY", "INSPECT" };
 
 bool IsUnstoredSearch(std::string_view op)
 {

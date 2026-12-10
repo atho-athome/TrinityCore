@@ -2866,3 +2866,42 @@ TEST_CASE("INSPECTINFO reaches only a session that completed HELLO and still hol
     CHECK(session.Sent.size() == 2);
     CHECK(session.Sent[1] == "v1|0|1/1|INSPECTINFO|kind=gameobject;entry=1731;rows=0");
 }
+
+TEST_CASE("Security: INSPECT answers are not stored, so a retried GIVEITEM after 16 inspections gets its stored answer and is not run twice", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    session.Inspected = YoungWolf();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start);
+    session.Answer(0, GiveItemResponse{ .Delivery = ItemDelivery::Bags, .Online = true, .CountInBags = 1, .CountMailed = 0 });
+    channel.Update(Start);
+    REQUIRE(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+
+    for (uint16 id = 2; id < 2 + RememberedAnswers; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECT|kind=creature", Start + std::chrono::seconds(id));
+    CHECK(session.Inspects.size() == RememberedAnswers);
+
+    session.Sent.clear();
+    channel.Receive("v1|1|1/1|GIVEITEM|name=Thrall;item=19019;count=1;reason=Ersatz", Start + std::chrono::seconds(25));
+
+    CHECK(session.Submitted.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall;item=19019;count=1;bags=1;mailed=0" });
+}
+
+TEST_CASE("A repeated INSPECT is inspected again and answers the current state", "[admin][addon]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    channel.Receive("v1|30|1/1|INSPECT|kind=creature", Start);
+    session.Inspected = YoungWolf();
+    channel.Receive("v1|30|1/1|INSPECT|kind=creature", Start + std::chrono::seconds(1));
+
+    CHECK(session.Inspects.size() == 2);
+    REQUIRE(session.Sent.size() == 3);
+    CHECK(session.Sent[0] == "v1|30|1/1|ERR|code=no_target");
+    CHECK(session.Sent[1].starts_with("v1|30|1/2|OK|kind=creature;entry=299;"));
+    CHECK(session.Sent[2].starts_with("v1|30|2/2|"));
+}
