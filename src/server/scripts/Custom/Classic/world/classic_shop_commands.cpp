@@ -225,10 +225,16 @@ public:
 
     static bool HandleGoldCancelCommand(ChatHandler* handler, uint32 listingId)
     {
-        if (!Trinity::Shop::CancelGoldListing(listingId))
+        switch (Trinity::Shop::CancelGoldListing(listingId).Status)
         {
-            handler->SendSysMessage("ERROR no such listing (sold or removed already)");
-            return true;
+            case Trinity::Shop::CancelGoldListingStatus::Cancelled:
+                break;
+            case Trinity::Shop::CancelGoldListingStatus::Failed:
+                handler->SendSysMessage("ERROR database error, try again");
+                return true;
+            default:
+                handler->SendSysMessage("ERROR no such listing (sold or removed already)");
+                return true;
         }
 
         handler->PSendSysMessage("OK %u", listingId);

@@ -18,6 +18,7 @@
 #ifndef TRINITYCORE_SHOP_ADMIN_H
 #define TRINITYCORE_SHOP_ADMIN_H
 
+#include "DatabaseEnvFwd.h"
 #include "Define.h"
 #include "Optional.h"
 
@@ -37,8 +38,30 @@ struct CancelledGoldListing
     uint32 Gold = 0;
 };
 
+enum class CancelGoldListingStatus
+{
+    Cancelled,
+    NotFound,
+    Failed
+};
+
+struct CancelGoldListingResult
+{
+    CancelGoldListingStatus Status = CancelGoldListingStatus::NotFound;
+    CancelledGoldListing Listing;
+};
+
+class TC_GAME_API GoldListingStore
+{
+public:
+    virtual ~GoldListingStore() = default;
+    virtual Optional<CancelledGoldListing> Find(uint32 listingId) = 0;
+    virtual GuardedCommitResult RemoveAndRefund(CancelledGoldListing const& listing) = 0;
+};
+
 TC_GAME_API ShopCounts ReloadShop();
-TC_GAME_API Optional<CancelledGoldListing> CancelGoldListing(uint32 listingId);
+TC_GAME_API CancelGoldListingResult CancelGoldListing(GoldListingStore& store, uint32 listingId);
+TC_GAME_API CancelGoldListingResult CancelGoldListing(uint32 listingId);
 }
 
 #endif

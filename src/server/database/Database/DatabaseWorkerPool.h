@@ -106,8 +106,6 @@ class DatabaseWorkerPool
         //! Statement must be prepared with the CONNECTION_SYNCH flag.
         void DirectExecute(PreparedStatement<T>* stmt);
 
-        uint64 DirectExecuteAffectedRows(PreparedStatement<T>* stmt);
-
         /**
             Synchronous query (with resultset) methods.
         */
@@ -180,6 +178,8 @@ class DatabaseWorkerPool
         //! Directly executes a collection of one-way SQL operations (can be both adhoc and prepared). The order in which these operations
         //! were appended to the transaction will be respected during execution.
         void DirectCommitTransaction(SQLTransaction<T>& transaction);
+
+        GuardedCommitResult DirectCommitGuardedTransaction(PreparedStatement<T>* guard, SQLTransaction<T>& transaction);
 
         //! Method used to execute ad-hoc statements in a diverse context.
         //! Will be wrapped in a transaction if valid object is present, otherwise executed standalone.

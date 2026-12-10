@@ -21,6 +21,7 @@
 #include "Mail.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Player.h"
 #include "SharedDefines.h"
 #include "StringFormat.h"
 
@@ -32,33 +33,80 @@ ShopCounts ReloadShop()
     return { .Tabs = uint32(sObjectMgr->GetShopGroups().size()), .Products = uint32(sObjectMgr->GetShopProducts().size()) };
 }
 
-Optional<CancelledGoldListing> CancelGoldListing(uint32 listingId)
+namespace
 {
-    CharacterDatabasePreparedStatement* select = CharacterDatabase.GetPreparedStatement(CHAR_SEL_SHOP_GOLD_LISTING);
-    select->setUInt32(0, listingId);
-    PreparedQueryResult result = CharacterDatabase.Query(select);
-    if (!result)
-        return {};
-
-    CancelledGoldListing cancelled{ .ListingId = listingId, .SellerAccount = (*result)[0].GetUInt32(), .SellerGuid = (*result)[1].GetUInt64(),
-        .Gold = (*result)[2].GetUInt32() };
-
-    CharacterDatabasePreparedStatement* remove = CharacterDatabase.GetPreparedStatement(CHAR_DEL_SHOP_GOLD_LISTING);
-    remove->setUInt32(0, listingId);
-    if (CharacterDatabase.DirectExecuteAffectedRows(remove) != 1)
-        return {};
-
-    if (cancelled.SellerGuid)
+class DatabaseGoldListingStore final : public GoldListingStore
+{
+public:
+    Optional<CancelledGoldListing> Find(uint32 listingId) override
     {
-        ObjectGuid seller = ObjectGuid::Create<HighGuid::Player>(cancelled.SellerGuid);
-        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
-        MailDraft("Gold Market", Trinity::StringFormat("Your Gold Market listing of {} gold was removed. Here is your gold.", cancelled.Gold))
-            .AddMoney(uint64(cancelled.Gold) * GOLD)
-            .SendMailTo(trans, MailReceiver(ObjectAccessor::FindConnectedPlayer(seller), cancelled.SellerGuid), MailSender(MAIL_NORMAL, UI64LIT(0), MAIL_STATIONERY_GM), MAIL_CHECK_MASK_NOT_RETURNABLE);
-        CharacterDatabase.CommitTransaction(trans);
+        CharacterDatabasePreparedStatement* select = CharacterDatabase.GetPreparedStatement(CHAR_SEL_SHOP_GOLD_LISTING);
+        select->setUInt32(0, listingId);
+        PreparedQueryResult result = CharacterDatabase.Query(select);
+        if (!result)
+            return {};
+
+        return CancelledGoldListing{ .ListingId = listingId, .SellerAccount = (*result)[0].GetUInt32(), .SellerGuid = (*result)[1].GetUInt64(),
+            .Gold = (*result)[2].GetUInt32() };
     }
 
-    TC_LOG_INFO("entities.player", "Shop: Gold Market listing {} ({} gold) removed, gold mailed to {}", listingId, cancelled.Gold, cancelled.SellerGuid);
-    return cancelled;
+    GuardedCommitResult RemoveAndRefund(CancelledGoldListing const& listing) override
+    {
+        Player* online = ObjectAccessor::FindConnectedPlayer(ObjectGuid::Create<HighGuid::Player>(listing.SellerGuid));
+        uint8 unreadBefore = online ? online->unReadMails : 0;
+
+        CharacterDatabasePreparedStatement* remove = CharacterDatabase.GetPreparedStatement(CHAR_DEL_SHOP_GOLD_LISTING);
+        remove->setUInt32(0, listing.ListingId);
+
+        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
+        uint64 mailId = MailDraft("Gold Market", Trinity::StringFormat("Your Gold Market listing of {} gold was removed. Here is your gold.", listing.Gold))
+            .AddMoney(uint64(listing.Gold) * GOLD)
+            .SendMailTo(trans, MailReceiver(online, listing.SellerGuid), MailSender(MAIL_NORMAL, UI64LIT(0), MAIL_STATIONERY_GM), MAIL_CHECK_MASK_NOT_RETURNABLE);
+
+        GuardedCommitResult committed = CharacterDatabase.DirectCommitGuardedTransaction(remove, trans);
+        if (committed != GuardedCommitResult::Committed && online)
+        {
+            if (Mail* mail = online->GetMail(mailId))
+            {
+                online->RemoveMail(mailId);
+                delete mail;
+            }
+            online->unReadMails = unreadBefore;
+        }
+
+        return committed;
+    }
+};
+}
+
+CancelGoldListingResult CancelGoldListing(GoldListingStore& store, uint32 listingId)
+{
+    Optional<CancelledGoldListing> listing = store.Find(listingId);
+    if (!listing)
+        return { .Status = CancelGoldListingStatus::NotFound, .Listing = { .ListingId = listingId } };
+
+    switch (store.RemoveAndRefund(*listing))
+    {
+        case GuardedCommitResult::Committed:
+            return { .Status = CancelGoldListingStatus::Cancelled, .Listing = *listing };
+        case GuardedCommitResult::GuardMissed:
+            return { .Status = CancelGoldListingStatus::NotFound, .Listing = *listing };
+        case GuardedCommitResult::Failed:
+        default:
+            return { .Status = CancelGoldListingStatus::Failed, .Listing = *listing };
+    }
+}
+
+CancelGoldListingResult CancelGoldListing(uint32 listingId)
+{
+    DatabaseGoldListingStore store;
+    CancelGoldListingResult result = CancelGoldListing(store, listingId);
+    if (result.Status == CancelGoldListingStatus::Cancelled)
+        TC_LOG_INFO("entities.player", "Shop: Gold Market listing {} ({} gold) of account {} removed, gold mailed to {}", listingId, result.Listing.Gold,
+            result.Listing.SellerAccount, result.Listing.SellerGuid);
+    else if (result.Status == CancelGoldListingStatus::Failed)
+        TC_LOG_ERROR("entities.player", "Shop: Gold Market listing {} ({} gold) of account {} failed: the listing removal and the refund mail were committed together or not at all", listingId,
+            result.Listing.Gold, result.Listing.SellerAccount);
+    return result;
 }
 }

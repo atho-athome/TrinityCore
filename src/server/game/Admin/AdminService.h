@@ -29,6 +29,7 @@
 #include "HttpSslSocket.h"
 #include "Optional.h"
 #include "QueryCallback.h"
+#include "ShopAdmin.h"
 #include "Transaction.h"
 #include <boost/asio/ssl/context.hpp>
 #include <atomic>
@@ -200,6 +201,8 @@ private:
     QueryCallbackProcessor _queries;
     AsyncCallbackProcessor<TransactionCallback> _transactions;
 };
+
+TC_GAME_API AdminResponse CancelGoldListingAnswer(std::string requestId, Trinity::Shop::CancelGoldListingResult const& result);
 }
 
 #define sAdminService Trinity::Admin::AdminService::Instance()

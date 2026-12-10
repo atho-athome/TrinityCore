@@ -74,7 +74,7 @@ class TC_DATABASE_API MySQLConnection
         bool BeginTransaction();
         void RollbackTransaction();
         bool CommitTransaction();
-        int ExecuteTransaction(std::shared_ptr<TransactionBase> transaction);
+        int ExecuteTransaction(std::shared_ptr<TransactionBase> transaction, PreparedStatementBase* guard = nullptr, bool* guardMissed = nullptr);
         size_t EscapeString(char* to, const char* from, size_t length);
         void Ping();
 
@@ -104,7 +104,7 @@ class TC_DATABASE_API MySQLConnection
         bool                                 m_prepareError;  //!< Was there any error while preparing statements?
 
     private:
-        int TryExecuteTransaction(std::vector<TransactionData> const& queries);
+        int TryExecuteTransaction(std::vector<TransactionData> const& queries, PreparedStatementBase* guard, bool* guardMissed);
         int NonZeroLastError();
         bool _LostOpenTransaction();          // true (and the transaction marked lost) when a reconnect happened inside a transaction
         bool                  m_inTransaction = false;      //!< START TRANSACTION sent, no COMMIT/ROLLBACK yet
