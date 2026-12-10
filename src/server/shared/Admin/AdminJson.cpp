@@ -85,6 +85,7 @@ std::string_view RejectionDetailName(RejectionDetail detail)
         case RejectionDetail::CommandNeedsCharacter: return "REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER";
         case RejectionDetail::TableNotReloadable: return "REJECTION_DETAIL_TABLE_NOT_RELOADABLE";
         case RejectionDetail::AddonNotConnected: return "REJECTION_DETAIL_ADDON_NOT_CONNECTED";
+        case RejectionDetail::GoldListingNotFound: return "REJECTION_DETAIL_GOLD_LISTING_NOT_FOUND";
         default: return "REJECTION_DETAIL_UNSPECIFIED";
     }
 }

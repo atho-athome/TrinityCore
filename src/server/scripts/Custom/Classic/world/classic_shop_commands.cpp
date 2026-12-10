@@ -32,6 +32,7 @@
 #include "ObjectMgr.h"
 #include "Player.h"
 #include "RBAC.h"
+#include "ShopAdmin.h"
 #include "StringFormat.h"
 #include "WorldSession.h"
 
@@ -68,8 +69,8 @@ public:
 
     static bool HandleReloadCommand(ChatHandler* handler)
     {
-        sObjectMgr->LoadShop();
-        handler->PSendSysMessage("OK shop reloaded: %u tabs, %u products", uint32(sObjectMgr->GetShopGroups().size()), uint32(sObjectMgr->GetShopProducts().size()));
+        Trinity::Shop::ShopCounts counts = Trinity::Shop::ReloadShop();
+        handler->PSendSysMessage("OK shop reloaded: %u tabs, %u products", counts.Tabs, counts.Products);
         return true;
     }
 
@@ -224,30 +225,21 @@ public:
 
     static bool HandleGoldCancelCommand(ChatHandler* handler, uint32 listingId)
     {
-        QueryResult result = CharacterDatabase.PQuery("SELECT SellerGuid, Gold FROM shop_gold_listing WHERE ID = {}", listingId);
-        if (!result)
+        switch (Trinity::Shop::CancelGoldListing(listingId).Status)
         {
-            handler->SendSysMessage("ERROR no such listing (sold or removed already)");
-            return true;
+            case Trinity::Shop::CancelGoldListingStatus::Cancelled:
+                break;
+            case Trinity::Shop::CancelGoldListingStatus::SellerGone:
+                handler->SendSysMessage("ERROR the seller character no longer exists");
+                return true;
+            case Trinity::Shop::CancelGoldListingStatus::Failed:
+                handler->SendSysMessage("ERROR database error, try again");
+                return true;
+            default:
+                handler->SendSysMessage("ERROR no such listing (sold or removed already)");
+                return true;
         }
 
-        uint64 sellerGuid = (*result)[0].GetUInt64();
-        uint32 gold = (*result)[1].GetUInt32();
-
-        // the listing goes first (synchronously), so a second cancel or a purchase can not pay the gold out twice; the mail uses prepared
-        // statements and goes through the async connection
-        CharacterDatabase.DirectPExecute("DELETE FROM shop_gold_listing WHERE ID = {}", listingId);
-        if (sellerGuid)
-        {
-            ObjectGuid seller = ObjectGuid::Create<HighGuid::Player>(sellerGuid);
-            CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
-            MailDraft("Gold Market", Trinity::StringFormat("Your Gold Market listing of {} gold was removed. Here is your gold.", gold))
-                .AddMoney(uint64(gold) * GOLD)
-                .SendMailTo(trans, MailReceiver(ObjectAccessor::FindConnectedPlayer(seller), sellerGuid), MailSender(MAIL_NORMAL, UI64LIT(0), MAIL_STATIONERY_GM), MAIL_CHECK_MASK_NOT_RETURNABLE);
-            CharacterDatabase.CommitTransaction(trans);
-        }
-
-        TC_LOG_INFO("entities.player", "Shop: Gold Market listing {} ({} gold) removed, gold mailed to {}", listingId, gold, sellerGuid);
         handler->PSendSysMessage("OK %u", listingId);
         return true;
     }

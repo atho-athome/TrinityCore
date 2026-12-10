@@ -179,6 +179,8 @@ class DatabaseWorkerPool
         //! were appended to the transaction will be respected during execution.
         void DirectCommitTransaction(SQLTransaction<T>& transaction);
 
+        GuardedCommitResult DirectCommitGuardedTransaction(PreparedStatement<T>* guard, SQLTransaction<T>& transaction);
+
         //! Method used to execute ad-hoc statements in a diverse context.
         //! Will be wrapped in a transaction if valid object is present, otherwise executed standalone.
         void ExecuteOrAppend(SQLTransaction<T>& trans, char const* sql);

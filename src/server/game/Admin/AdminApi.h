@@ -62,7 +62,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 23 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 24 };
 
 struct HandshakeResponse
 {
@@ -109,7 +109,9 @@ enum class Operation : uint8
     GetCooldowns,
     AddonPush,
     AddonNotes,
-    AddonInspect
+    AddonInspect,
+    ReloadShop,
+    CancelGoldListing
 };
 
 enum class BanTarget : uint32
@@ -360,6 +362,11 @@ struct ReloadTableRequest
     std::vector<uint32> Entries;
 };
 
+struct CancelGoldListingRequest
+{
+    uint32 ListingId = 0;
+};
+
 enum class TemplateKind : uint32
 {
     Unspecified = 0,
@@ -480,6 +487,7 @@ struct AdminRequest
     AddonPushRequest AddonPush;
     AddonNotesRequest AddonNotes;
     AddonInspectRequest AddonInspect;
+    CancelGoldListingRequest CancelGoldListing;
 };
 
 struct StackableGrant
@@ -977,6 +985,20 @@ struct AddonInspectResponse
     std::string ViewerName;
 };
 
+struct ReloadShopResponse
+{
+    uint32 Tabs = 0;
+    uint32 Products = 0;
+};
+
+struct CancelGoldListingResponse
+{
+    uint32 ListingId = 0;
+    uint32 SellerAccount = 0;
+    uint64 SellerGuid = 0;
+    uint32 Gold = 0;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -985,7 +1007,8 @@ struct AdminResponse
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
         GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse, GetAurasResponse,
-        GetCooldownsResponse, AddonPushResponse, AddonNotesResponse, AddonInspectResponse> Result;
+        GetCooldownsResponse, AddonPushResponse, AddonNotesResponse, AddonInspectResponse, ReloadShopResponse,
+        CancelGoldListingResponse> Result;
 };
 
 struct PlayerLoginEvent

@@ -29,6 +29,7 @@
 #include "HttpSslSocket.h"
 #include "Optional.h"
 #include "QueryCallback.h"
+#include "ShopAdmin.h"
 #include "Transaction.h"
 #include <boost/asio/ssl/context.hpp>
 #include <atomic>
@@ -171,6 +172,8 @@ private:
         AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
+    AdminResponse ReloadShop(AdminRequest const& request);
+    AdminResponse CancelGoldListing(AdminRequest const& request);
     AdminResponse AddonPush(AdminRequest const& request);
     AdminResponse AddonNotes(AdminRequest const& request);
     AdminResponse AddonInspect(AdminRequest const& request);
@@ -198,6 +201,8 @@ private:
     QueryCallbackProcessor _queries;
     AsyncCallbackProcessor<TransactionCallback> _transactions;
 };
+
+TC_GAME_API AdminResponse CancelGoldListingAnswer(std::string requestId, Trinity::Shop::CancelGoldListingResult const& result);
 }
 
 #define sAdminService Trinity::Admin::AdminService::Instance()

@@ -218,7 +218,7 @@ bool MySQLConnection::Execute(char const* sql)
     return true;
 }
 
-bool MySQLConnection::Execute(PreparedStatementBase* stmt)
+bool MySQLConnection::Execute(PreparedStatementBase* stmt, uint64* affectedRows /*= nullptr*/)
 {
     if (!m_Mysql)
         return false;
@@ -244,7 +244,7 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
         {
             if (_LostOpenTransaction())
                 return false;           // m_mStmt went with the old connection's statements: don't touch it
-            return Execute(stmt);       // Try again
+            return Execute(stmt, affectedRows);       // Try again
         }
 
         m_mStmt->ClearParameters();
@@ -260,7 +260,7 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
         {
             if (_LostOpenTransaction())
                 return false;           // m_mStmt went with the old connection's statements: don't touch it
-            return Execute(stmt);       // Try again
+            return Execute(stmt, affectedRows);       // Try again
         }
 
         m_mStmt->ClearParameters();
@@ -268,6 +268,9 @@ bool MySQLConnection::Execute(PreparedStatementBase* stmt)
     }
 
     TC_LOG_DEBUG("sql.sql", "[{} ms] SQL(p): {}", getMSTimeDiff(_s, getMSTime()), m_mStmt->getQueryString());
+
+    if (affectedRows)
+        *affectedRows = mysql_stmt_affected_rows(msql_STMT);
 
     m_mStmt->ClearParameters();
     return true;
@@ -421,7 +424,7 @@ bool MySQLConnection::CommitTransaction()
     return committed;
 }
 
-int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transaction)
+int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transaction, PreparedStatementBase* guard /*= nullptr*/, bool* guardMissed /*= nullptr*/)
 {
     std::vector<TransactionData> const& queries = transaction->m_queries;
     if (queries.empty())
@@ -431,7 +434,7 @@ int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transac
     // transaction is run again on the new connection. The queries are only cleaned up by the callers once it is all done.
     for (uint32 attempt = 1; ; ++attempt)
     {
-        int const errorCode = TryExecuteTransaction(queries);
+        int const errorCode = TryExecuteTransaction(queries, guard, guardMissed);
         if (!m_lostInTransaction)
             return errorCode;
 
@@ -445,10 +448,35 @@ int MySQLConnection::ExecuteTransaction(std::shared_ptr<TransactionBase> transac
     }
 }
 
-int MySQLConnection::TryExecuteTransaction(std::vector<TransactionData> const& queries)
+int MySQLConnection::TryExecuteTransaction(std::vector<TransactionData> const& queries, PreparedStatementBase* guard, bool* guardMissed)
 {
+    if (guardMissed)
+        *guardMissed = false;
+
     if (!BeginTransaction())
         return m_lostInTransaction ? CR_SERVER_LOST : NonZeroLastError();
+
+    if (guard)
+    {
+        uint64 affectedRows = 0;
+        if (!Execute(guard, &affectedRows))
+        {
+            if (m_lostInTransaction)
+                return CR_SERVER_LOST;
+
+            int errorCode = NonZeroLastError();
+            RollbackTransaction();
+            return errorCode;
+        }
+
+        if (affectedRows != 1)
+        {
+            RollbackTransaction();
+            if (guardMissed)
+                *guardMissed = true;
+            return 0;
+        }
+    }
 
     for (auto itr = queries.begin(); itr != queries.end(); ++itr)
     {

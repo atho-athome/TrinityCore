@@ -85,7 +85,8 @@ enum class RejectionDetail : uint8
     CommandNotPermitted          = 29,
     CommandNeedsCharacter        = 30,
     TableNotReloadable           = 31,
-    AddonNotConnected            = 32
+    AddonNotConnected            = 32,
+    GoldListingNotFound          = 33
 };
 
 struct Rejection

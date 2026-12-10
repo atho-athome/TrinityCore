@@ -440,6 +440,21 @@ void DatabaseWorkerPool<T>::DirectCommitTransaction(SQLTransaction<T>& transacti
 }
 
 template <class T>
+GuardedCommitResult DatabaseWorkerPool<T>::DirectCommitGuardedTransaction(PreparedStatement<T>* guard, SQLTransaction<T>& transaction)
+{
+    std::unique_ptr<PreparedStatement<T>> ownedGuard(guard);
+    T* connection = GetFreeConnection();
+    bool guardMissed = false;
+    int errorCode = connection->ExecuteTransaction(transaction, guard, &guardMissed);
+    transaction->Cleanup();
+    connection->Unlock();
+
+    if (errorCode)
+        return GuardedCommitResult::Failed;
+    return guardMissed ? GuardedCommitResult::GuardMissed : GuardedCommitResult::Committed;
+}
+
+template <class T>
 PreparedStatement<T>* DatabaseWorkerPool<T>::GetPreparedStatement(PreparedStatementIndex index)
 {
     return new PreparedStatement<T>(index, _preparedStatementSize[index]);

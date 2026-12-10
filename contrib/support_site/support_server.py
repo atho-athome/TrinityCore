@@ -2,7 +2,7 @@
 
 The worldserver answers the client's SSO token request (CMSG_GENERATE_SSO_TOKEN) with a token stored in
 auth.battlenet_sso_tokens. The in-game browser then opens <sso url>?token=<token>&ref=<page>; /s, /sso and /login/sso
-look the token up, start a session and show the support pages: unstuck, bug reports, help tickets, FAQ, staff view.
+look the token up, start a session and show the support pages: unstuck, bug reports, help tickets, FAQ.
 The look (static/theme.css, static/app.js) is shared with the planned GM portal.
 
 Usage:
@@ -12,8 +12,8 @@ Usage:
 Account page (/account): Battle.net account, game accounts, characters on every realm, and the authenticator (TOTP, any
 authenticator app). bnetserver asks for its code at login; secured accounts get the +4 backpack slots in game.
 Shop (/shop): shop points, premium status, selling gold on the Gold Market (premium accounts; ".shop goldlist" through RA).
-Shop admin (/staff/shop, staff level >= shop_admin_level): products and tabs of the in-game Store, Gold Market listings,
-accounts (points, premium, Gold Market bans), the service fee. Product changes are pushed with ".shop reload" on every realm.
+Staff (staff level >= staff_min_level): the ticket queue and the shop admin live in the Admin Panel (config panel_url); /staff,
+/staff/shop and staff links to other players' tickets redirect there.
 
 Needs: pip install pymysql segno
 """
@@ -79,7 +79,6 @@ ICONS = {
     'user': '<circle cx="12" cy="8" r="4"/><path d="M4.5 21a7.5 7.5 0 0 1 15 0"/>',
     'plus': '<path d="M12 5v14M5 12h14"/>',
     'x': '<path d="M18 6 6 18M6 6l12 12"/>',
-    'undo': '<path d="M3 7v6h6"/><path d="M3.5 13A9 9 0 1 0 6 6.3L3 9"/>',
     'search': '<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.5-4.5"/>',
     'lock': '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
     'coin': '<circle cx="12" cy="12" r="9.5"/><path d="M14.8 8.6c-.6-.8-1.6-1.2-2.8-1.2-1.7 0-2.9.9-2.9 2.2 0 3 6 1.6 6 4.6 0 1.3-1.3 2.3-3.1 2.3-1.3 0-2.4-.5-3-1.4M12 5.5v2M12 16.5v2"/>',
@@ -89,29 +88,6 @@ ICONS = {
 # ---------------------------------------------------------------- in-game Store (worldserver TokenHandler.cpp, tables world.shop_*,
 # auth.account_shop_points / shop_config, characters.shop_gold_listing; ".shop" console commands through RA)
 
-SHOP_ACTIONS = {1: 'Item', 2: 'Gold', 3: 'Spell / mount', 4: 'Service', 5: 'Profession', 6: 'Level', 7: 'Title', 8: 'Reputation', 9: 'Realm transfer', 10: 'Character boost token'}
-SHOP_ACTION_HINTS = {     # labels of the two values in the product editor ('' = not used)
-    1: ('Item ID', 'Amount'), 2: ('Gold', ''), 3: ('Spell ID (mount, pet, ...)', ''), 4: ('Service', ''),
-    5: ('Profession', 'Skill level'), 6: ('Level', ''), 7: ('Title ID', ''), 8: ('Faction ID', 'Standing (42000 = exalted)'), 9: ('', ''), 10: ('Boost type (6 = level 60)', ''),
-}
-SHOP_SERVICES = {1: 'Name change', 2: 'Appearance change', 3: 'Race change', 4: 'Faction change'}
-PROFESSIONS = {171: 'Alchemy', 164: 'Blacksmithing', 333: 'Enchanting', 202: 'Engineering', 182: 'Herbalism', 165: 'Leatherworking',
-               186: 'Mining', 393: 'Skinning', 197: 'Tailoring', 185: 'Cooking', 129: 'First Aid', 356: 'Fishing'}
-# "new product" presets of the GM shop page: (label, group hint, name, description, icon, [(action, param1, param2)])
-SHOP_PRESETS = {
-    'item': ('Item', 'Item', '', 134400, [(1, 0, 1)]),
-    'gold': ('Gold', '100 Gold', 'Gold for this character.', 133784, [(2, 1000000, 0)]),
-    'rename': ('Name change', 'Name Change', 'Change this character\'s name on the character screen.', 136243, [(4, 1, 0)]),
-    'customize': ('Appearance change', 'Appearance Change', 'Change this character\'s appearance on the character screen.', 136243, [(4, 2, 0)]),
-    'race': ('Race change', 'Race Change', 'Change this character\'s race on the character screen.', 136243, [(4, 3, 0)]),
-    'faction': ('Faction change', 'Faction Change', 'Change this character\'s faction on the character screen.', 136243, [(4, 4, 0)]),
-    'level': ('Level boost', 'Level 60', 'Raise this character to level 60. Visit your class trainer for new spells.', 136243, [(6, 60, 0)]),
-    'profession': ('Max profession', 'Max Alchemy', 'Alchemy at 300 with every recipe.', 136240, [(5, 171, 300)]),
-    'mount': ('Mount / spell', 'Mount', 'A mount for this character.', 132261, [(3, 0, 0)]),
-    'title': ('Title', 'Title', 'A title for this character.', 133784, [(7, 0, 0)]),
-    'reputation': ('Reputation', 'Exalted', 'Exalted with a faction.', 133784, [(8, 0, 42000)]),
-    'boost': ('Character boost', 'Level 60 Boost', 'A level 60 boost for any character, used on the character screen.', 136243, [(10, 6, 0)]),
-}
 GOLD_MARKET_MAX_GOLD = 200000
 GOLD_MARKET_MIN_PRICE = 2
 
@@ -143,50 +119,6 @@ def realm_online(realm_id):
     """realmlist.flag 0x2 = offline (bnetserver keeps it up to date); a refused connection costs 2 s on Windows, so skip those."""
     row = query_one(auth_db(), 'SELECT flag FROM realmlist WHERE id = %s', (realm_id,))
     return bool(row) and not (int(row['flag']) & 2)
-
-
-def shop_reload_all():
-    """The worldservers cache the products: ".shop reload" on every running realm, all at once. Returns the realms that failed
-    (offline realms load the new products when they start)."""
-    failed = []
-
-    def reload(realm_id):
-        try:
-            if not ra_command(realm_id, 'shop reload').startswith('OK'):
-                failed.append(realm_name(realm_id))
-        except OSError:
-            failed.append(realm_name(realm_id))
-
-    threads = [threading.Thread(target=reload, args=(r,)) for r in CFG['realms'] if ra_available(r)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    return failed
-
-
-def shop_action_text(action, p1, p2):
-    if action == 1:
-        return 'Item %d x%d' % (p1, p2)
-    if action == 2:
-        return '%s gold' % '{:,}'.format(p1 // 10000)
-    if action == 3:
-        return 'Spell %d' % p1
-    if action == 4:
-        return SHOP_SERVICES.get(p1, 'Service %d' % p1)
-    if action == 5:
-        return 'Max %s (%d)' % (PROFESSIONS.get(p1, 'skill %d' % p1), p2 or 300)
-    if action == 6:
-        return 'Level %d' % p1
-    if action == 7:
-        return 'Title %d' % p1
-    if action == 8:
-        return 'Reputation %d: %d' % (p1, p2)
-    if action == 9:
-        return 'Realm transfer'
-    if action == 10:
-        return 'Boost token (type %d)' % p1
-    return 'Action %d' % action
 
 
 def to_int(value, default=0):
@@ -479,10 +411,6 @@ def ra_command(realm_id, command):
     return out.replace('TC>', '').strip()
 
 
-def ra_quote(text):
-    return text.replace('"', "'").replace('\r', ' ').replace('\n', ' ')
-
-
 # ---------------------------------------------------------------- sessions
 
 def start_session(token_row):
@@ -637,6 +565,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.session:
                 return self.page('Support', alert('info', 'Please open this page from the game: press <b>Help</b> (the question mark) '
                                                           'in the main menu.'), status=403)
+            if path == '/staff/shop' or path.startswith('/staff/shop/'):
+                return self.staff_shop()
             if method == 'POST' and not hmac.compare_digest(self.form.get('csrf', ''), self.session['csrf']):
                 return self.page('Expired', alert('bad', 'This form has expired. Please go back and try again.'), status=400)
             handler = ROUTES.get((method, path))
@@ -720,9 +650,9 @@ class Handler(BaseHTTPRequestHandler):
             if s['staff']:
                 waiting = query_one(auth_db(), "SELECT COUNT(*) AS n FROM support_tickets WHERE status = 'open'")['n']
                 items.append(None)
-                items.append(('/staff', 'shield', 'Staff', waiting))
+                items.append((self.panel_link('/tickets', '/staff'), 'shield', 'Staff', waiting))
                 if self.is_shop_admin():
-                    items.append(('/staff/shop', 'store', 'Shop admin', 0))
+                    items.append((self.panel_link('/shop', '/staff/shop'), 'store', 'Shop admin', 0))
             items.append(None)
             char = self.current_character()
             foot = ('<div class="side-foot"><div class="row"><span class="dot"></span>%s</div>%s</div>') % (
@@ -736,8 +666,7 @@ class Handler(BaseHTTPRequestHandler):
                 links.append('<div class="sep"></div>')
                 continue
             href, ic, label, count = item
-            active = current == href or (href == '/tickets' and current == '/ticket') or (href == '/armory' and current.startswith('/armory')) or \
-                (href == '/staff/shop' and current.startswith('/staff/shop'))
+            active = current == href or (href == '/tickets' and current == '/ticket') or (href == '/armory' and current.startswith('/armory'))
             links.append('<a href="%s" class="%s" title="%s">%s<span class="lbl">%s</span>%s</a>' % (
                 esc(href), 'on' if active else '', esc(label), icon(ic), esc(label), '<span class="count">%d</span>' % count if count else ''))
         nav = '<nav class="nav">%s</nav>' % ''.join(links)
@@ -889,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
         recent = query(auth_db(), 'SELECT id, category, subject, status, updated FROM support_tickets WHERE battlenetAccountId = %s '
                                   'ORDER BY updated DESC LIMIT 5', (s['bnet'],))
         if recent:
-            body += panel('Your latest tickets', self.ticket_rows(recent, False), right='<a href="/tickets">See all</a>', flush=True)
+            body += panel('Your latest tickets', self.ticket_rows(recent), right='<a href="/tickets">See all</a>', flush=True)
         lead = ('Hello %s. ' % char_name(char) if char else 'Hello. ') + 'What can we help you with?'
         self.page('Support', '<div class="stack">%s</div>' % body, lead)
 
@@ -1170,7 +1099,7 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError):
             return None
         ticket = query_one(auth_db(), 'SELECT * FROM support_tickets WHERE id = %s', (ticket_id,))
-        if not ticket or (ticket['battlenetAccountId'] != self.session['bnet'] and not self.session['staff']):
+        if not ticket or ticket['battlenetAccountId'] != self.session['bnet']:
             return None
         return ticket
 
@@ -1178,17 +1107,16 @@ class Handler(BaseHTTPRequestHandler):
         tickets = query(auth_db(), 'SELECT id, category, subject, status, updated FROM support_tickets WHERE battlenetAccountId = %s '
                                    'ORDER BY status = \'closed\', updated DESC LIMIT 100', (self.session['bnet'],))
         new = '<a class="btn" href="/ticket/new">%sNew ticket</a>' % icon('plus', 'i sm')
-        self.page('My tickets', panel('Tickets', self.ticket_rows(tickets, False), sub='· %d' % len(tickets), right=new, flush=True),
+        self.page('My tickets', panel('Tickets', self.ticket_rows(tickets), sub='· %d' % len(tickets), right=new, flush=True),
                   'Everything you sent us, newest first. Tickets with a staff reply are marked green.')
 
-    def ticket_rows(self, tickets, staff):
+    def ticket_rows(self, tickets):
         if not tickets:
             return '<div class="empty">No tickets.</div>'
-        head = '<tr><th class="num">#</th><th>Subject</th>%s<th class="hide-sm">Type</th><th>Status</th><th class="hide-sm">Updated</th></tr>' % (
-            '<th>Character</th>' if staff else '')
-        rows = ''.join('<tr><td class="num faint">%d</td><td><a class="row-link" href="/ticket?id=%d">%s</a></td>%s<td class="hide-sm muted">%s</td>'
+        head = '<tr><th class="num">#</th><th>Subject</th><th class="hide-sm">Type</th><th>Status</th><th class="hide-sm">Updated</th></tr>'
+        rows = ''.join('<tr><td class="num faint">%d</td><td><a class="row-link" href="/ticket?id=%d">%s</a></td><td class="hide-sm muted">%s</td>'
                        '<td>%s</td><td class="hide-sm muted nowrap" title="%s">%s</td></tr>' % (
-                           t['id'], t['id'], esc(t['subject']), '<td>%s</td>' % esc(t.get('characterName') or '-') if staff else '',
+                           t['id'], t['id'], esc(t['subject']),
                            esc(CATEGORIES.get(t['category'], t['category'])), status_tag(t['status']), fmt_time(t['updated']), fmt_ago(t['updated']))
                        for t in tickets)
         return '<div class="tbl-wrap"><table class="tbl"><thead>%s</thead><tbody>%s</tbody></table></div>' % (head, rows)
@@ -1196,8 +1124,10 @@ class Handler(BaseHTTPRequestHandler):
     def ticket_view(self):
         ticket = self.load_ticket(self.query.get('id'))
         if not ticket:
+            other = query_one(auth_db(), 'SELECT id FROM support_tickets WHERE id = %s', (to_int(self.query.get('id')),)) if self.session['staff'] else None
+            if other:
+                return self.staff_moved('/tickets/%d' % other['id'])
             return self.page('Not found', '<p class="muted">That ticket does not exist.</p>', status=404)
-        s = self.session
         replies = query(auth_db(), 'SELECT * FROM support_ticket_replies WHERE ticketId = %s ORDER BY id', (ticket['id'],))
         body = alert('ok', 'Thanks! Your ticket has been sent. Staff replies show up here.') if self.query.get('new') else ''
 
@@ -1220,18 +1150,12 @@ class Handler(BaseHTTPRequestHandler):
                    ('Opened', fmt_time(ticket['created'])), ('Updated', fmt_ago(ticket['updated']))]
         if ticket['characterName']:
             details.append(('Character', esc(ticket['characterName'])))
-        if s['staff']:
-            details += [('Account', '%d (bnet %d)' % (ticket['accountId'], ticket['battlenetAccountId'])), ('Realm', esc(realm_name(ticket['realmId']))),
-                        ('Position', '<span class="mono">map %d zone %d<br>%.1f %.1f %.1f</span>' % (
-                            ticket['mapId'], ticket['zoneId'], ticket['posX'], ticket['posY'], ticket['posZ']))]
         info = '<div class="tbl-wrap"><table class="tbl"><tbody>%s</tbody></table></div>' % ''.join(
             '<tr><td class="muted">%s</td><td>%s</td></tr>' % (k, v) for k, v in details)
-        action = 'reopen' if ticket['status'] == 'closed' else 'close'
-        if action == 'close' or s['staff']:
+        if ticket['status'] != 'closed':
             info += ('<div class="panel-b"><form method="post" action="/ticket/status">%s<input type="hidden" name="id" value="%d">'
-                     '<input type="hidden" name="action" value="%s"><button class="btn %s" type="submit">%s%s ticket</button></form></div>') % (
-                self.csrf_field(), ticket['id'], action, 'danger' if action == 'close' else '', icon('x' if action == 'close' else 'undo', 'i sm'),
-                action.title())
+                     '<input type="hidden" name="action" value="close"><button class="btn danger" type="submit">%sClose ticket</button></form></div>') % (
+                self.csrf_field(), ticket['id'], icon('x', 'i sm'))
         body += '<div class="cols"><div class="stack">%s</div>%s</div>' % (conv, panel('Details', info, flush=True))
         self.page('#%d %s' % (ticket['id'], ticket['subject']), body)
 
@@ -1240,35 +1164,17 @@ class Handler(BaseHTTPRequestHandler):
         message = self.form.get('message', '').strip()[:MESSAGE_MAX]
         if not ticket or ticket['status'] == 'closed' or not message:
             return self.redirect('/ticket?id=%d' % ticket['id'] if ticket else '/tickets')
-        s = self.session
-        is_staff_reply = s['staff'] and ticket['battlenetAccountId'] != s['bnet']
         now = int(time.time())
         execute(auth_db(), 'INSERT INTO support_ticket_replies (ticketId, accountId, isStaff, message, created) VALUES (%s, %s, %s, %s, %s)',
-                (ticket['id'], s['account'], 1 if is_staff_reply else 0, message, now))
-        execute(auth_db(), 'UPDATE support_tickets SET status = %s, updated = %s WHERE id = %s',
-                ('answered' if is_staff_reply else 'open', now, ticket['id']))
-        if is_staff_reply:
-            self.notify_player(ticket)
+                (ticket['id'], self.session['account'], 0, message, now))
+        execute(auth_db(), "UPDATE support_tickets SET status = 'open', updated = %s WHERE id = %s", (now, ticket['id']))
         self.redirect('/ticket?id=%d' % ticket['id'])
-
-    def notify_player(self, ticket):
-        """Tells the player in game (by mail) that staff replied, when RA is configured."""
-        if not CFG.get('notify_by_mail', True) or not ticket['characterName'] or not ra_available(ticket['realmId']):
-            return
-        try:
-            out = ra_command(ticket['realmId'], 'send mail %s "%s" "%s"' % (
-                ticket['characterName'], ra_quote('Support ticket #%d answered' % ticket['id']),
-                ra_quote('A game master replied to your ticket "%s". Open Help (question mark) > My tickets to read it.' % ticket['subject'])))
-            log('notify', ticket['id'], out)
-        except Exception as e:
-            log('notify failed', ticket['id'], e)
 
     def ticket_status(self):
         ticket = self.load_ticket(self.form.get('id'))
         action = self.form.get('action')
-        if ticket and (action == 'close' or (action == 'reopen' and self.session['staff'])):
-            execute(auth_db(), 'UPDATE support_tickets SET status = %s, updated = %s WHERE id = %s',
-                    ('closed' if action == 'close' else 'open', int(time.time()), ticket['id']))
+        if ticket and action == 'close':
+            execute(auth_db(), "UPDATE support_tickets SET status = 'closed', updated = %s WHERE id = %s", (int(time.time()), ticket['id']))
         self.redirect('/ticket?id=%d' % ticket['id'] if ticket else '/tickets')
 
     # armory (public)
@@ -1405,19 +1311,30 @@ class Handler(BaseHTTPRequestHandler):
 
     # staff
 
+    def is_shop_admin(self):
+        s = self.session
+        return bool(s and s['staff'] and s.get('level', 0) >= int(CFG.get('shop_admin_level', 3)))
+
+    def panel_link(self, panel_path, fallback):
+        panel_url = (CFG.get('panel_url') or '').rstrip('/')
+        return panel_url + panel_path if panel_url else fallback
+
+    def staff_moved(self, panel_path):
+        panel_url = (CFG.get('panel_url') or '').rstrip('/')
+        if panel_url:
+            return self.send(302, b'', 'text/plain', [('Location', panel_url + panel_path)])
+        self.page('Staff tools moved', alert('info', 'The staff tools have moved to the Admin Panel. Tickets, players and the shop admin '
+                                                     'are handled there now; ask the server owner for its address.'))
+
     def staff(self):
         if not self.session['staff']:
             return self.page('Not found', '<p class="muted">That page does not exist.</p>', status=404)
-        status = self.query.get('status', 'open')
-        if status not in STATUS:
-            status = 'open'
-        counts = {r['status']: r['n'] for r in query(auth_db(), 'SELECT status, COUNT(*) AS n FROM support_tickets GROUP BY status')}
-        tickets = query(auth_db(), 'SELECT id, characterName, category, subject, status, updated FROM support_tickets WHERE status = %s '
-                                   'ORDER BY updated ' + ('ASC' if status == 'open' else 'DESC') + ' LIMIT 200', (status,))
-        tabs = '<div class="seg">%s</div>' % ''.join('<a href="/staff?%s" class="%s">%s<span class="n">%d</span></a>' % (
-            urlencode({'status': k}), 'on' if k == status else '', esc(label), counts.get(k, 0)) for k, (label, _) in STATUS.items())
-        self.page('Staff', panel('Tickets', self.ticket_rows(tickets, True), right=tabs, flush=True),
-                  'Every ticket from every player. Oldest waiting first, so nobody is forgotten.')
+        self.staff_moved('/tickets')
+
+    def staff_shop(self):
+        if not self.session['staff']:
+            return self.page('Not found', '<p class="muted">That page does not exist.</p>', status=404)
+        self.staff_moved('/shop')
 
     # shop (player): points, premium, selling gold on the Gold Market
 
@@ -1538,483 +1455,6 @@ class Handler(BaseHTTPRequestHandler):
             return self.shop_page(alert('ok', 'Listing cancelled. %s gold was sent back to the character by mail.' % '{:,}'.format(listing['Gold'])))
         self.shop_page(alert('bad', 'That did not work: %s.' % esc(out.replace('ERROR', '').strip() or 'unknown error')))
 
-    # shop admin (GM): products, tabs, Gold Market, accounts (points, premium, bans), settings
-
-    def is_shop_admin(self):
-        s = self.session
-        return bool(s and s['staff'] and s.get('level', 0) >= int(CFG.get('shop_admin_level', 3)))
-
-    def shop_admin_page(self, tab, body, note=''):
-        tabs = (('products', 'Products'), ('market', 'Gold Market'), ('transfers', 'Transfers'), ('accounts', 'Accounts'), ('settings', 'Settings'))
-        nav = '<div class="seg">%s</div>' % ''.join('<a href="/staff/shop?tab=%s" class="%s">%s</a>' % (k, 'on' if k == tab else '', l) for k, l in tabs)
-        self.page('Shop admin', note + '<div class="actions" style="margin:0 0 16px">%s</div>' % nav + body,
-                  'Products of the in-game Shop, the Gold Market and shop accounts. Changes to products reach the game at once.')
-
-    def staff_shop(self, note=''):
-        if not self.is_shop_admin():
-            return self.page('Not found', '<p class="muted">That page does not exist.</p>', status=404)
-        tab = self.query.get('tab', 'products')
-        if tab == 'market':
-            return self.shop_admin_market(note)
-        if tab == 'accounts':
-            return self.shop_admin_accounts(note)
-        if tab == 'settings':
-            return self.shop_admin_settings(note)
-        if tab == 'transfers':
-            return self.shop_admin_transfers(note)
-        return self.shop_admin_products(note)
-
-    # realm transfers (worldserver TokenHandler.cpp: auth.character_transfer written by the source realm, loaded by the target realm
-    # within a minute; auth.character_transfer_rule = allowed source -> target pairs)
-
-    def shop_admin_transfers(self, note=''):
-        realms = query(auth_db(), 'SELECT id, name, flag FROM realmlist ORDER BY id')
-        names = {r['id']: r['name'] for r in realms}
-        rules = {(r['SourceRealm'], r['TargetRealm']): r['DeadOnly'] for r in query(auth_db(), 'SELECT * FROM character_transfer_rule')}
-
-        head = ''.join('<th class="num">%s</th>' % esc(r['name']) for r in realms)
-        rows = ''
-        for s in realms:
-            cells = ''
-            for t in realms:
-                if s['id'] == t['id']:
-                    cells += '<td class="num muted">-</td>'
-                    continue
-                key = '%d_%d' % (s['id'], t['id'])
-                allowed = (s['id'], t['id']) in rules
-                cells += ('<td class="num"><label class="pick" title="Allowed"><input type="checkbox" name="allow_%s" value="1"%s> Allow</label><br>'
-                          '<label class="pick small" title="Only characters that died"><input type="checkbox" name="dead_%s" value="1"%s> Dead only</label></td>') % (
-                    key, ' checked' if allowed else '', key, ' checked' if rules.get((s['id'], t['id'])) else '')
-            rows += '<tr><td><b>%s</b></td>%s</tr>' % (esc(s['name']), cells)
-        grid = ('<form method="post" action="/staff/shop/transfers/rules">%s<div class="tbl-wrap"><table class="tbl"><thead><tr><th>From \\ To</th>%s</tr>'
-                '</thead><tbody>%s</tbody></table></div><div class="panel-b"><p class="muted small">Only ticked transfers are possible. "Dead only": the '
-                'character must have died (released ghost, or lying dead) - for Hardcore.</p><div class="actions"><button class="btn primary" type="submit">'
-                'Save rules</button></div></div></form>') % (self.csrf_field(), head, rows)
-
-        status = self.query.get('status', '')
-        where, args = ('WHERE Status = %s', (int(status),)) if status in ('0', '1', '2') else ('', ())
-        transfers = query(auth_db(), 'SELECT ID, AccountID, SourceRealm, TargetRealm, Name, Status, Message, UNIX_TIMESTAMP(Created) AS created, '
-                                     'UNIX_TIMESTAMP(Finished) AS finished FROM character_transfer ' + where + ' ORDER BY ID DESC LIMIT 200', args)
-        counts = {r['Status']: r['n'] for r in query(auth_db(), 'SELECT Status, COUNT(*) AS n FROM character_transfer GROUP BY Status')}
-        filters = '<div class="seg">%s</div>' % ''.join('<a href="/staff/shop?tab=transfers&status=%s" class="%s">%s<span class="n">%d</span></a>' % (
-            k, 'on' if k == status else '', l, sum(counts.values()) if k == '' else counts.get(int(k), 0))
-            for k, l in (('', 'All'), ('0', 'Waiting'), ('2', 'Failed'), ('1', 'Done')))
-        trs = ''
-        for t in transfers:
-            if t['Status'] == 1:
-                state = '<span class="tag green">Done</span>'
-            elif t['Status'] == 2:
-                state = '<span class="tag red">Failed</span> <span class="muted small">%s</span>' % esc(t['Message'])
-            else:
-                state = '<span class="tag amber">Waiting</span>'
-            actions = ''
-            if t['Status'] in (0, 2):
-                actions = ('<form method="post" action="/staff/shop/transfers/action" class="inline">%s<input type="hidden" name="id" value="%d">'
-                           '%s<button class="btn sm ghost" type="submit" name="do" value="return" title="Load the character back on the realm it came from">'
-                           'Return</button></form>') % (
-                    self.csrf_field(), t['ID'], '<button class="btn sm" type="submit" name="do" value="retry">Retry</button> ' if t['Status'] == 2 else '')
-            trs += '<tr><td class="num">%d</td><td><b>%s</b></td><td><a href="/staff/shop?tab=accounts&id=%d">%s</a></td><td>%s &rarr; %s</td>' \
-                   '<td>%s</td><td class="hide-sm">%s</td><td>%s</td></tr>' % (
-                       t['ID'], esc(t['Name']), t['AccountID'], esc(self.account_label(t['AccountID'])), esc(names.get(t['SourceRealm'], t['SourceRealm'])),
-                       esc(names.get(t['TargetRealm'], t['TargetRealm'])), state, esc(fmt_ago(t['created'])), actions)
-        history = ('<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="num">#</th><th>Character</th><th>Account</th><th>Realms</th>'
-                   '<th>Status</th><th class="hide-sm">When</th><th></th></tr></thead><tbody>%s</tbody></table></div>') % trs \
-            if transfers else '<div class="empty">No transfers.</div>'
-        body = '<div class="stack">%s%s</div>' % (
-            panel('Allowed transfers', grid, flush=True),
-            panel('Transfers', history, sub='The target realm loads a character within a minute of the purchase (or when it starts).',
-                  right=filters, flush=True))
-        self.shop_admin_page('transfers', body, note)
-
-    def staff_shop_transfer_rules(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        realms = [r['id'] for r in query(auth_db(), 'SELECT id FROM realmlist')]
-        execute(auth_db(), 'DELETE FROM character_transfer_rule')
-        saved = 0
-        for s in realms:
-            for t in realms:
-                if s != t and self.form.get('allow_%d_%d' % (s, t)):
-                    execute(auth_db(), 'INSERT INTO character_transfer_rule (SourceRealm, TargetRealm, DeadOnly) VALUES (%s, %s, %s)',
-                            (s, t, 1 if self.form.get('dead_%d_%d' % (s, t)) else 0))
-                    saved += 1
-        log('shop admin: transfer rules saved,', saved, 'allowed, by account', self.session['account'])
-        self.query = {'tab': 'transfers'}
-        self.staff_shop(alert('ok', 'Transfer rules saved: %d allowed.' % saved))
-
-    def staff_shop_transfer_action(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        tid, action = to_int(self.form.get('id')), self.form.get('do')
-        transfer = query_one(auth_db(), 'SELECT ID, Name, SourceRealm, TargetRealm, Status FROM character_transfer WHERE ID = %s', (tid,))
-        self.query = {'tab': 'transfers'}
-        if not transfer or transfer['Status'] == 1:
-            return self.staff_shop(alert('bad', 'That transfer is finished already.'))
-        if action == 'retry':
-            execute(auth_db(), "UPDATE character_transfer SET Status = 0, Message = '', Finished = NULL WHERE ID = %s AND Status = 2", (tid,))
-            text = '%s will be loaded on the target realm again (within a minute while it runs).' % esc(transfer['Name'])
-        else:
-            # the source realm loads its own dump back like any arriving transfer
-            execute(auth_db(), "UPDATE character_transfer SET TargetRealm = SourceRealm, Status = 0, Message = 'returned by a GM', Finished = NULL "
-                               "WHERE ID = %s AND Status <> 1", (tid,))
-            text = '%s goes back to %s (within a minute while that realm runs).' % (esc(transfer['Name']), esc(realm_name(transfer['SourceRealm'])))
-        log('shop admin: transfer', tid, action, 'by account', self.session['account'])
-        self.staff_shop(alert('ok', text))
-
-    def shop_admin_products(self, note=''):
-        wdb = world_db()
-        groups = query(wdb, 'SELECT ID, Name, IconFileDataID, Ordering FROM shop_group ORDER BY Ordering, ID')
-        products = query(wdb, 'SELECT ID, GroupID, Name, Price, NormalPrice, Enabled FROM shop_product ORDER BY GroupID, Ordering, ID')
-        actions = {}
-        for a in query(wdb, 'SELECT ProductID, Action, Param1, Param2 FROM shop_product_action ORDER BY ProductID, `Index`'):
-            actions.setdefault(a['ProductID'], []).append(shop_action_text(a['Action'], a['Param1'], a['Param2']))
-        group_names = {g['ID']: g['Name'] for g in groups}
-
-        rows = ''.join(
-            '<tr><td>%s</td><td><a href="/staff/shop/product?id=%d"><b>%s</b></a></td><td class="num">%d%s</td><td class="hide-sm">%s</td><td>%s</td></tr>' % (
-                esc(group_names.get(p['GroupID'], '?')), p['ID'], esc(p['Name']), p['Price'],
-                ' <span class="muted"><s>%d</s></span>' % p['NormalPrice'] if p['NormalPrice'] > p['Price'] else '',
-                esc(', '.join(actions.get(p['ID'], [])) or 'nothing'),
-                '<span class="tag green">On sale</span>' if p['Enabled'] else '<span class="tag">Off</span>') for p in products)
-        table = ('<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Tab</th><th>Product</th><th class="num">Points</th><th class="hide-sm">Gives</th>'
-                 '<th>Status</th></tr></thead><tbody>%s</tbody></table></div>') % rows if products else '<div class="empty">No products yet.</div>'
-        presets = ''.join('<option value="%s">%s</option>' % (k, esc(v[0])) for k, v in SHOP_PRESETS.items())
-        new_form = ('<form method="get" action="/staff/shop/product" class="actions" style="margin:0"><select name="preset" style="width:auto">%s</select>'
-                    '<button class="btn primary" type="submit">%sNew product</button></form>') % (presets, icon('plus', 'i sm'))
-
-        group_rows = ''.join(
-            '<tr><td colspan="4"><form method="post" action="/staff/shop/group/save" class="form-row" style="align-items:end">%s'
-            '<input type="hidden" name="id" value="%d"><div class="field"><span>Name</span><input type="text" name="name" value="%s" maxlength="255" required></div>'
-            '<div class="field"><span>Icon (FileDataID)</span><input type="number" name="icon" value="%d"></div>'
-            '<div class="field"><span>Order</span><input type="number" name="ordering" value="%d"></div>'
-            '<div class="field"><span>&nbsp;</span><div class="actions" style="margin:0"><button class="btn sm" type="submit">Save</button>'
-            '<a class="btn sm danger" href="/staff/shop/confirm?what=group&id=%d">Delete</a></div></div></form></td></tr>' % (
-                self.csrf_field(), g['ID'], esc(g['Name']), g['IconFileDataID'], g['Ordering'], g['ID']) for g in groups)
-        add_group = ('<tr><td colspan="4"><form method="post" action="/staff/shop/group/save" class="form-row" style="align-items:end">%s'
-                     '<input type="hidden" name="id" value="0"><div class="field"><span>New tab</span><input type="text" name="name" maxlength="255" required></div>'
-                     '<div class="field"><span>Icon (FileDataID)</span><input type="number" name="icon" value="134400"></div>'
-                     '<div class="field"><span>Order</span><input type="number" name="ordering" value="%d"></div>'
-                     '<div class="field"><span>&nbsp;</span><div class="actions" style="margin:0"><button class="btn sm primary" type="submit">Add tab</button></div></div>'
-                     '</form></td></tr>') % (self.csrf_field(), len(groups) + 1)
-        groups_table = '<div class="tbl-wrap"><table class="tbl"><tbody>%s%s</tbody></table></div>' % (group_rows, add_group)
-
-        body = '<div class="stack">%s%s</div>' % (
-            panel('Products', table, sub='%d' % len(products), right=new_form, flush=True),
-            panel('Tabs', groups_table, sub='The "Gold Market" tab is added by the server when gold is listed.', flush=True))
-        self.shop_admin_page('products', body, note)
-
-    def staff_shop_product(self, note='', values=None):
-        if not self.is_shop_admin():
-            return self.page('Not found', '<p class="muted">That page does not exist.</p>', status=404)
-        wdb = world_db()
-        groups = query(wdb, 'SELECT ID, Name FROM shop_group ORDER BY Ordering, ID')
-        if not groups:
-            return self.staff_shop(alert('bad', 'Add a tab first.'))
-        pid = to_int(self.query.get('id'))
-        if values is None:
-            product = query_one(wdb, 'SELECT * FROM shop_product WHERE ID = %s', (pid,)) if pid else None
-            if product:
-                acts = [(a['Action'], a['Param1'], a['Param2']) for a in
-                        query(wdb, 'SELECT Action, Param1, Param2 FROM shop_product_action WHERE ProductID = %s ORDER BY `Index`', (pid,))]
-                values = dict(product, actions=acts)
-            else:
-                label, name, desc, ic, acts = SHOP_PRESETS.get(self.query.get('preset', 'item'), SHOP_PRESETS['item'])
-                values = {'ID': 0, 'GroupID': groups[0]['ID'], 'Name': name, 'Description': desc, 'IconFileDataID': ic, 'Price': 10, 'NormalPrice': 0,
-                          'Ordering': 0, 'Enabled': 1, 'actions': acts}
-        acts = list(values['actions']) + [(0, 0, 0)] * (6 - len(values['actions']))
-
-        group_opts = ''.join('<option value="%d"%s>%s</option>' % (g['ID'], ' selected' if g['ID'] == values['GroupID'] else '', esc(g['Name'])) for g in groups)
-
-        def options(items, current):
-            return ''.join('<option value="%d"%s>%s</option>' % (k, ' selected' if k == current else '', esc(v)) for k, v in items)
-
-        # one row per thing the product gives; the labels and controls follow the type (script below), every control is in the form
-        act_rows = ''
-        for i, (a, p1, p2) in enumerate(acts[:max(6, len(acts))]):
-            label1, label2 = SHOP_ACTION_HINTS.get(a, ('', ''))
-            act_rows += (
-                '<tr class="act-row"><td><select name="a%d" class="act-type">%s</select></td>'
-                '<td><span class="cap c1">%s</span><input type="number" name="p1_%d" class="v-num" value="%d">'
-                '<select name="svc_%d" class="v-svc">%s</select><select name="prof_%d" class="v-prof">%s</select></td>'
-                '<td><span class="cap c2">%s</span><input type="number" name="p2_%d" class="v2" value="%d"></td></tr>') % (
-                i, '<option value="0">Nothing</option>' + options(SHOP_ACTIONS.items(), a), esc(label1), i, p1 // 10000 if a == 2 else p1,
-                i, options(SHOP_SERVICES.items(), p1), i, options(PROFESSIONS.items(), p1), esc(label2), i, p2 or (300 if a == 5 else 0))
-        script = ('<script>(function(){var L=%s;function u(r){var a=r.querySelector(".act-type").value,l=L[a]||["",""];'
-                  'r.querySelector(".c1").textContent=l[0];r.querySelector(".c2").textContent=l[1];'
-                  'r.querySelector(".v-num").style.display=(a=="0"||a=="4"||a=="5"||a=="9")?"none":"";'
-                  'r.querySelector(".v-svc").style.display=a=="4"?"":"none";r.querySelector(".v-prof").style.display=a=="5"?"":"none";'
-                  'r.querySelector(".v2").style.display=l[1]?"":"none";}'
-                  'var rows=document.querySelectorAll(".act-row");for(var i=0;i<rows.length;++i){(function(r){u(r);'
-                  'r.querySelector(".act-type").addEventListener("change",function(){u(r);});})(rows[i]);}})();</script>') % json.dumps(
-            {str(k): list(v) for k, v in SHOP_ACTION_HINTS.items()})
-        hints = ''.join('<li><b>%s</b>: %s</li>' % (SHOP_ACTIONS[k], esc(' / '.join(h for h in v if h))) for k, v in SHOP_ACTION_HINTS.items())
-
-        form = (
-            '<form method="post" action="/staff/shop/product/save">%s<input type="hidden" name="id" value="%d">'
-            '<div class="form-row"><div class="field"><span>Name</span><input type="text" name="name" value="%s" maxlength="255" required></div>'
-            '<div class="field"><span>Tab</span><select name="group">%s</select></div></div>'
-            '<div class="field"><span>Description</span><textarea name="description" maxlength="8000" style="min-height:70px">%s</textarea></div>'
-            '<div class="form-row"><div class="field"><span>Price (points)</span><input type="number" name="price" min="0" value="%d" required></div>'
-            '<div class="field"><span>Was (crossed out, 0 = none)</span><input type="number" name="normal" min="0" value="%d"></div>'
-            '<div class="field"><span>Icon (FileDataID)</span><input type="number" name="icon" value="%d"></div>'
-            '<div class="field"><span>Order in the tab</span><input type="number" name="ordering" value="%d"></div></div>'
-            '<div class="field"><label class="pick"><input type="checkbox" name="enabled" value="1"%s> On sale</label></div>'
-            '<div class="tbl-wrap"><table class="tbl acts"><thead><tr><th>Gives</th><th>Value</th><th></th></tr></thead>'
-            '<tbody>%s</tbody></table></div>'
-            '<div class="actions"><button class="btn primary" type="submit">Save</button><a class="btn ghost" href="/staff/shop">Back</a>%s</div></form>%s') % (
-            self.csrf_field(), values['ID'], esc(values['Name']), group_opts, esc(values['Description']), values['Price'], values['NormalPrice'],
-            values['IconFileDataID'], values['Ordering'], ' checked' if values['Enabled'] else '', act_rows,
-            '<a class="btn danger" href="/staff/shop/confirm?what=product&id=%d">Delete</a>' % values['ID'] if values['ID'] else '', script)
-        help_text = ('<ul class="perks">%s</ul><p class="muted small">Anything but items is applied to the character the player is logged in with, '
-                     'so those products can only be bought in game. Items are mailed. A profession is only raised when the character already has it.</p>'
-                     '<p class="muted small">Icons are FileDataIDs (wowhead shows them on an icon\'s page).</p>') % hints
-        self.page('Edit product' if values['ID'] else 'New product', note + '<div class="cols"><div class="stack">%s</div><div class="stack">%s</div></div>' % (
-            panel('Product', form), panel('What a product can give', help_text)), section='Support')
-
-    def staff_shop_confirm(self):
-        """Are you sure? page before deleting a product or a tab (the in-game browser has no confirm dialogs)."""
-        if not self.is_shop_admin():
-            return self.page('Not found', '<p class="muted">That page does not exist.</p>', status=404)
-        what, oid = self.query.get('what'), to_int(self.query.get('id'))
-        table, action, back = {'product': ('shop_product', '/staff/shop/product/delete', '/staff/shop/product?id=%d' % oid),
-                               'group': ('shop_group', '/staff/shop/group/delete', '/staff/shop')}.get(what, (None, None, None))
-        row = query_one(world_db(), 'SELECT Name FROM %s WHERE ID = %%s' % table, (oid,)) if table else None
-        if not row:
-            return self.staff_shop(alert('bad', 'That is gone already.'))
-        body = ('<p>Delete the %s <b>%s</b>? This can not be undone.%s</p><form method="post" action="%s">%s<input type="hidden" name="id" value="%d">'
-                '<div class="actions"><button class="btn danger" type="submit">Yes, delete</button><a class="btn ghost" href="%s">Go back</a></div></form>') % (
-            'product' if what == 'product' else 'tab', esc(row['Name']),
-            ' Players who bought it keep what they got.' if what == 'product' else '', action, self.csrf_field(), oid, back)
-        self.page('Delete', panel('Are you sure?', body))
-
-    def staff_shop_product_save(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        f = self.form
-        values = {'ID': to_int(f.get('id')), 'GroupID': to_int(f.get('group')), 'Name': f.get('name', '').strip()[:255],
-                  'Description': f.get('description', '').strip()[:8000], 'IconFileDataID': to_int(f.get('icon')), 'Price': max(0, to_int(f.get('price'))),
-                  'NormalPrice': max(0, to_int(f.get('normal'))), 'Ordering': to_int(f.get('ordering')), 'Enabled': 1 if f.get('enabled') else 0,
-                  'actions': []}
-        for i in range(12):
-            a = to_int(f.get('a%d' % i))
-            if a not in SHOP_ACTIONS:
-                continue
-            p1, p2 = to_int(f.get('p1_%d' % i)), to_int(f.get('p2_%d' % i))
-            if a == 2:
-                p1 *= 10000                     # entered in gold, stored in copper
-            elif a == 4:
-                p1 = to_int(f.get('svc_%d' % i))
-            elif a == 5:
-                p1, p2 = to_int(f.get('prof_%d' % i)), p2 or 300
-            if not SHOP_ACTION_HINTS[a][1]:
-                p2 = 0
-            if a == 1:
-                p2 = max(1, p2)
-            values['actions'].append((a, p1, p2))
-        wdb = world_db()
-        if not values['Name']:
-            return self.staff_shop_product(alert('bad', 'The product needs a name.'), values)
-        if not query_one(wdb, 'SELECT ID FROM shop_group WHERE ID = %s', (values['GroupID'],)):
-            return self.staff_shop_product(alert('bad', 'Pick a tab.'), values)
-        if not values['actions']:
-            return self.staff_shop_product(alert('bad', 'The product must give something.'), values)
-        # actions are checked by the worldserver when it loads them (invalid ones are logged and skipped)
-        pid = values['ID']
-        if not pid:
-            pid = int(query_one(wdb, 'SELECT COALESCE(MAX(ID), 0) + 1 AS id FROM shop_product')['id'])
-        execute(wdb, 'REPLACE INTO shop_product (ID, GroupID, Name, Description, IconFileDataID, Price, NormalPrice, Ordering, Enabled) '
-                     'VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)',
-                (pid, values['GroupID'], values['Name'], values['Description'], values['IconFileDataID'], values['Price'], values['NormalPrice'],
-                 values['Ordering'], values['Enabled']))
-        execute(wdb, 'DELETE FROM shop_product_action WHERE ProductID = %s', (pid,))
-        for i, (a, p1, p2) in enumerate(values['actions']):
-            execute(wdb, 'INSERT INTO shop_product_action (ProductID, `Index`, Action, Param1, Param2) VALUES (%s, %s, %s, %s, %s)', (pid, i, a, p1, p2))
-        log('shop admin: product', pid, values['Name'], 'saved by account', self.session['account'])
-        self.after_shop_change('Saved "%s".' % esc(values['Name']))
-
-    def after_shop_change(self, text):
-        failed = shop_reload_all()
-        note = alert('ok', text + ' It is in the game now.') if not failed else alert(
-            'info', text + ' Not reloaded on: %s (no console access); it shows there after a restart.' % esc(', '.join(failed)))
-        self.query = {'tab': 'products'}
-        self.staff_shop(note)
-
-    def staff_shop_product_delete(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        pid = to_int(self.form.get('id'))
-        execute(world_db(), 'DELETE FROM shop_product_action WHERE ProductID = %s', (pid,))
-        execute(world_db(), 'DELETE FROM shop_product WHERE ID = %s', (pid,))
-        log('shop admin: product', pid, 'deleted by account', self.session['account'])
-        self.after_shop_change('Product deleted.')
-
-    def staff_shop_group_save(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        gid, name = to_int(self.form.get('id')), self.form.get('name', '').strip()[:255]
-        if not name:
-            return self.staff_shop(alert('bad', 'The tab needs a name.'))
-        if not gid:
-            gid = int(query_one(world_db(), 'SELECT COALESCE(MAX(ID), 0) + 1 AS id FROM shop_group')['id'])
-        execute(world_db(), 'REPLACE INTO shop_group (ID, Name, IconFileDataID, Ordering) VALUES (%s, %s, %s, %s)',
-                (gid, name, to_int(self.form.get('icon')), to_int(self.form.get('ordering'))))
-        self.after_shop_change('Tab "%s" saved.' % esc(name))
-
-    def staff_shop_group_delete(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        gid = to_int(self.form.get('id'))
-        if query_one(world_db(), 'SELECT COUNT(*) AS n FROM shop_product WHERE GroupID = %s', (gid,))['n']:
-            return self.staff_shop(alert('bad', 'That tab still has products. Move or delete them first.'))
-        execute(world_db(), 'DELETE FROM shop_group WHERE ID = %s', (gid,))
-        self.after_shop_change('Tab deleted.')
-
-    def account_label(self, account_id):
-        row = query_one(auth_db(), 'SELECT a.username, b.email FROM account a LEFT JOIN battlenet_accounts b ON b.id = a.battlenet_account WHERE a.id = %s',
-                        (account_id,))
-        if not row:
-            return 'account %d' % account_id
-        return '%s (#%d)' % (row['email'] or row['username'], account_id)
-
-    def shop_admin_market(self, note=''):
-        percent = gold_fee_percent()
-        search = self.query.get('q', '').strip()
-        rows = []
-        for realm_id in CFG['realms']:
-            try:
-                for l in query(characters_db(realm_id), 'SELECT l.ID, l.SellerAccount, l.Gold, l.Price, UNIX_TIMESTAMP(l.Created) AS created, c.name '
-                                                        'FROM shop_gold_listing l LEFT JOIN characters c ON c.guid = l.SellerGuid ORDER BY l.Gold DESC'):
-                    l['realm'] = realm_id
-                    rows.append(l)
-            except pymysql.MySQLError:
-                continue
-        labels = {a: self.account_label(a) for a in {r['SellerAccount'] for r in rows} if a}
-        if search:
-            rows = [r for r in rows if search.lower() in (r['name'] or '').lower() or search.lower() in labels.get(r['SellerAccount'], '').lower()
-                    or search == str(r['SellerAccount'])]
-        total_gold = sum(r['Gold'] for r in rows)
-        trs = ''.join(
-            '<tr><td class="num"><b>%s</b></td><td class="num">%d</td><td>%s</td><td>%s</td><td class="hide-sm">%s</td><td class="hide-sm">%s</td>'
-            '<td><form method="post" action="/staff/shop/listing/remove" class="inline">%s<input type="hidden" name="realm" value="%s">'
-            '<input type="hidden" name="id" value="%d"><button class="btn sm danger" type="submit" title="Gold is mailed back to the seller">Remove</button></form></td></tr>' % (
-                '{:,}'.format(r['Gold']), r['Price'], esc(r['name'] or 'server'),
-                '<a href="/staff/shop?tab=accounts&id=%d">%s</a>' % (r['SellerAccount'], esc(labels[r['SellerAccount']])) if r['SellerAccount'] else
-                '<span class="muted">server</span>', esc(realm_name(r['realm'])), esc(fmt_ago(r['created'])), self.csrf_field(), esc(r['realm']), r['ID'])
-            for r in rows)
-        table = ('<div class="tbl-wrap"><table class="tbl"><thead><tr><th class="num">Gold</th><th class="num">Points</th><th>Character</th><th>Account</th>'
-                 '<th class="hide-sm">Realm</th><th class="hide-sm">Listed</th><th></th></tr></thead><tbody>%s</tbody></table></div>') % trs \
-            if rows else '<div class="empty">No gold listed.</div>'
-        find = ('<form method="get" action="/staff/shop" class="actions" style="margin:0"><input type="hidden" name="tab" value="market">'
-                '<input type="search" name="q" value="%s" placeholder="Character, account or e-mail" style="width:220px"><button class="btn sm" type="submit">Find</button></form>') % esc(search)
-        body = panel('Listings', table, sub='%d listings, %s gold, fee %d%%' % (len(rows), '{:,}'.format(total_gold), percent), right=find, flush=True)
-        self.shop_admin_page('market', body, note)
-
-    def staff_shop_listing_remove(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        realm_id, lid = self.form.get('realm', ''), to_int(self.form.get('id'))
-        if not realm_cfg(realm_id) or not ra_available(realm_id):
-            return self.staff_shop(alert('bad', 'No console access to that realm.'))
-        out = ra_command(realm_id, 'shop goldcancel %d' % lid)
-        log('shop admin: listing', realm_id, lid, 'removed by account', self.session['account'], '->', out)
-        self.query['tab'] = 'market'
-        self.staff_shop(alert('ok', 'Listing removed, the gold was mailed back to the seller.') if out.startswith('OK') else
-                        alert('bad', 'That did not work: %s.' % esc(out)))
-
-    def shop_admin_accounts(self, note=''):
-        aid = to_int(self.query.get('id'))
-        search = self.query.get('q', '').strip()
-        if aid:
-            if not query_one(auth_db(), 'SELECT id FROM account WHERE id = %s', (aid,)):
-                return self.shop_admin_page('accounts', alert('bad', 'No such account.'), note)
-            acc = shop_account(aid)
-            listings = 0
-            for realm_id in CFG['realms']:
-                try:
-                    listings += query_one(characters_db(realm_id), 'SELECT COUNT(*) AS n FROM shop_gold_listing WHERE SellerAccount = %s', (aid,))['n']
-                except pymysql.MySQLError:
-                    pass
-            bought = query(auth_db(), 'SELECT ProductID, Price, UNIX_TIMESTAMP(Time) AS t FROM shop_purchase_log WHERE AccountID = %s ORDER BY ID DESC LIMIT 15', (aid,))
-            log_rows = ''.join('<tr><td>%d</td><td class="num">%d</td><td>%s</td></tr>' % (b['ProductID'], b['Price'], esc(fmt_ago(b['t']))) for b in bought)
-            history = ('<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Product</th><th class="num">Points</th><th>When</th></tr></thead><tbody>%s</tbody>'
-                       '</table></div>') % log_rows if bought else '<div class="empty">No purchases.</div>'
-            form = (
-                '<form method="post" action="/staff/shop/account/save">%s<input type="hidden" name="id" value="%d">%s'
-                '<div class="form-row"><div class="field"><span>Add points (negative to take)</span><input type="number" name="delta" value="0"></div></div>'
-                '<div class="field"><label class="pick"><input type="checkbox" name="premium" value="1"%s> Premium (may sell gold)</label></div>'
-                '<div class="field"><label class="pick"><input type="checkbox" name="banned" value="1"%s> Banned from the Gold Market</label></div>'
-                '<div class="field"><span>Ban reason (shown to the player)</span><input type="text" name="reason" value="%s" maxlength="255"></div>'
-                '<div class="field"><label class="pick"><input type="checkbox" name="remove" value="1"> Remove all their listings now (gold is mailed back)</label></div>'
-                '<div class="actions"><button class="btn primary" type="submit">Save</button><a class="btn ghost" href="/staff/shop?tab=accounts">Back</a></div></form>') % (
-                self.csrf_field(), aid, kv_rows([('Points', '<span class="big-num">%s</span>' % '{:,}'.format(acc['Points'])),
-                                                 ('Gold listed', '%d listings' % listings)]),
-                ' checked' if acc['Premium'] else '', ' checked' if acc['GoldMarketBanned'] else '', esc(acc['GoldMarketBanReason']))
-            body = '<div class="cols"><div class="stack">%s</div><div class="stack">%s</div></div>' % (
-                panel(esc(self.account_label(aid)), form), panel('Recent purchases', history, flush=True))
-            return self.shop_admin_page('accounts', body, note)
-
-        if search:
-            like = '%' + search + '%'
-            found = query(auth_db(), 'SELECT a.id FROM account a LEFT JOIN battlenet_accounts b ON b.id = a.battlenet_account '
-                                     'WHERE a.id = %s OR a.username LIKE %s OR b.email LIKE %s ORDER BY a.id LIMIT 50', (to_int(search, -1), like, like))
-            title = 'Search: %s' % esc(search)
-        else:
-            found = query(auth_db(), 'SELECT AccountID AS id FROM account_shop_points WHERE Premium <> 0 OR GoldMarketBanned <> 0 OR Points <> 0 '
-                                     'ORDER BY AccountID LIMIT 200')
-            title = 'Accounts with points, premium or a ban'
-        trs = ''
-        for f in found:
-            acc = shop_account(f['id'])
-            trs += '<tr><td><a href="/staff/shop?tab=accounts&id=%d"><b>%s</b></a></td><td class="num">%s</td><td>%s%s</td></tr>' % (
-                f['id'], esc(self.account_label(f['id'])), '{:,}'.format(acc['Points']),
-                '<span class="tag green">Premium</span> ' if acc['Premium'] else '', '<span class="tag red">Banned</span>' if acc['GoldMarketBanned'] else '')
-        table = ('<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Account</th><th class="num">Points</th><th>Status</th></tr></thead><tbody>%s</tbody>'
-                 '</table></div>') % trs if found else '<div class="empty">Nothing found.</div>'
-        find = ('<form method="get" action="/staff/shop" class="actions" style="margin:0"><input type="hidden" name="tab" value="accounts">'
-                '<input type="search" name="q" value="%s" placeholder="Account id, name or e-mail" style="width:220px"><button class="btn sm" type="submit">Find</button></form>') % esc(search)
-        self.shop_admin_page('accounts', panel(title, table, right=find, flush=True), note)
-
-    def staff_shop_account_save(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        f = self.form
-        aid = to_int(f.get('id'))
-        if not query_one(auth_db(), 'SELECT id FROM account WHERE id = %s', (aid,)):
-            return self.staff_shop(alert('bad', 'No such account.'))
-        acc = shop_account(aid)
-        points = max(0, acc['Points'] + to_int(f.get('delta')))
-        execute(auth_db(), 'INSERT INTO account_shop_points (AccountID, Points, Premium, GoldMarketBanned, GoldMarketBanReason) VALUES (%s, %s, %s, %s, %s) '
-                           'ON DUPLICATE KEY UPDATE Points = VALUES(Points), Premium = VALUES(Premium), GoldMarketBanned = VALUES(GoldMarketBanned), '
-                           'GoldMarketBanReason = VALUES(GoldMarketBanReason)',
-                (aid, points, 1 if f.get('premium') else 0, 1 if f.get('banned') else 0, f.get('reason', '').strip()[:255]))
-        removed = 0
-        if f.get('remove'):
-            for realm_id in CFG['realms']:
-                if not ra_available(realm_id):
-                    continue
-                for l in query(characters_db(realm_id), 'SELECT ID FROM shop_gold_listing WHERE SellerAccount = %s', (aid,)):
-                    if ra_command(realm_id, 'shop goldcancel %d' % l['ID']).startswith('OK'):
-                        removed += 1
-        log('shop admin: account', aid, 'points', points, 'premium', bool(f.get('premium')), 'banned', bool(f.get('banned')), 'removed', removed,
-            'by account', self.session['account'])
-        self.query.update({'tab': 'accounts', 'id': str(aid)})
-        self.staff_shop(alert('ok', 'Saved. Points: %s.%s' % ('{:,}'.format(points), ' %d listings removed.' % removed if removed else '')))
-
-    def shop_admin_settings(self, note=''):
-        form = ('<form method="post" action="/staff/shop/settings">%s<div class="form-row"><div class="field"><span>Gold Market service fee (%%)</span>'
-                '<input type="number" name="fee" min="0" max="100" value="%d"></div></div>'
-                '<p class="muted small">Kept back from the seller when gold sells; at least 1 point while it is not 0. Used from the next sale on.</p>'
-                '<div class="actions"><button class="btn primary" type="submit">Save</button></div></form>') % (self.csrf_field(), gold_fee_percent())
-        self.shop_admin_page('settings', panel('Gold Market', form), note)
-
-    def staff_shop_settings(self):
-        if not self.is_shop_admin():
-            return self.redirect('/')
-        fee = max(0, min(100, to_int(self.form.get('fee'), 10)))
-        execute(auth_db(), "REPLACE INTO shop_config (Name, Value) VALUES ('GoldMarketFee', %s)", (str(fee),))
-        log('shop admin: fee', fee, 'by account', self.session['account'])
-        self.query['tab'] = 'settings'
-        self.staff_shop(alert('ok', 'The service fee is now %d%%.' % fee))
 
 
 # URLs the client itself opens (GlobalStrings VISITABLE_URL50/6/7 hotfix) -> page
@@ -2044,18 +1484,6 @@ ROUTES = {
     ('GET', '/shop'): Handler.shop_page,
     ('POST', '/shop/gold/list'): Handler.shop_gold_list,
     ('POST', '/shop/gold/cancel'): Handler.shop_gold_cancel,
-    ('GET', '/staff/shop'): Handler.staff_shop,
-    ('GET', '/staff/shop/product'): Handler.staff_shop_product,
-    ('GET', '/staff/shop/confirm'): Handler.staff_shop_confirm,
-    ('POST', '/staff/shop/product/save'): Handler.staff_shop_product_save,
-    ('POST', '/staff/shop/product/delete'): Handler.staff_shop_product_delete,
-    ('POST', '/staff/shop/group/save'): Handler.staff_shop_group_save,
-    ('POST', '/staff/shop/group/delete'): Handler.staff_shop_group_delete,
-    ('POST', '/staff/shop/listing/remove'): Handler.staff_shop_listing_remove,
-    ('POST', '/staff/shop/account/save'): Handler.staff_shop_account_save,
-    ('POST', '/staff/shop/settings'): Handler.staff_shop_settings,
-    ('POST', '/staff/shop/transfers/rules'): Handler.staff_shop_transfer_rules,
-    ('POST', '/staff/shop/transfers/action'): Handler.staff_shop_transfer_action,
 }
 
 

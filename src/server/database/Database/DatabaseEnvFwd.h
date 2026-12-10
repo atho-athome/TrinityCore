@@ -34,6 +34,13 @@ class WorldDatabaseConnection;
 
 class PreparedStatementBase;
 
+enum class GuardedCommitResult
+{
+    Committed,
+    GuardMissed,
+    Failed
+};
+
 template<typename T>
 class PreparedStatement;
 
