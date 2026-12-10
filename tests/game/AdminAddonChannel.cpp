@@ -250,7 +250,7 @@ TEST_CASE("HELLO is answered with CAPS: API version, protocol 1 and the admin pe
 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 1", "[admin][addon]")
@@ -260,7 +260,7 @@ TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 
 
     channel.Receive("v1|2|1/1|HELLO|addon=0.2.0;proto=2", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO without fields or with a protocol below 1 is answered with bad_payload", "[admin][addon]")
@@ -300,7 +300,7 @@ TEST_CASE("A multi-part HELLO is answered once all parts are there", "[admin][ad
     CHECK(session.Sent.empty());
     channel.Receive("v1|10|1/2|HELLO|addon=0.1.0", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A repeated request id gets the stored answer again without running the request again", "[admin][addon]")
@@ -312,8 +312,8 @@ TEST_CASE("A repeated request id gets the stored answer again without running th
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117",
-        "v1|11|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117",
+        "v1|11|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A request with id 0 is answered with bad_frame: id 0 is reserved for the server", "[admin][addon]")
@@ -337,8 +337,8 @@ TEST_CASE("A request that reuses an id with another operation or payload is run,
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|1|1/1|HELLO|addon=0.2.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("A stored answer is sent again only within 30 seconds of the original request", "[admin][addon]")
@@ -351,8 +351,8 @@ TEST_CASE("A stored answer is sent again only within 30 seconds of the original 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::milliseconds(29999));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(30));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
@@ -368,8 +368,8 @@ TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
     channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.21;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.22;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Over 40 frames at once: the first dropped frame gets rate_limited, the next ones nothing", "[admin][addon]")
