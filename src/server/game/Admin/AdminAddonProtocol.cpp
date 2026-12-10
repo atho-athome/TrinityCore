@@ -206,6 +206,7 @@ std::string_view ErrorCodeName(ErrorCode code)
         case ErrorCode::NoGround: return "no_ground";
         case ErrorCode::GridNotLoaded: return "grid_not_loaded";
         case ErrorCode::MapNotPersistent: return "map_not_persistent";
+        case ErrorCode::NoTarget: return "no_target";
     }
     return "bad_frame";
 }

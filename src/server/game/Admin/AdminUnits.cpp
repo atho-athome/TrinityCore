@@ -213,6 +213,15 @@ ActiveAura DescribeAura(AuraApplication const& application)
 }
 }
 
+std::vector<ActiveAura> DescribeAuras(Unit const& unit)
+{
+    std::vector<ActiveAura> auras;
+    for (auto const& [spellId, application] : unit.GetAppliedAuras())
+        auras.push_back(DescribeAura(*application));
+    SortAuras(auras);
+    return auras;
+}
+
 AdminResponse HandleGetAuras(AdminRequest const& request)
 {
     std::variant<ResolvedUnit, AdminResponse> resolved = ResolveUnit(request, request.GetAuras.Unit);
@@ -222,11 +231,7 @@ AdminResponse HandleGetAuras(AdminRequest const& request)
     ResolvedUnit& unit = std::get<ResolvedUnit>(resolved);
     GetAurasResponse response{ .Unit = std::move(unit.Description) };
     if (unit.Live)
-    {
-        for (auto const& [spellId, application] : unit.Live->GetAppliedAuras())
-            response.Auras.push_back(DescribeAura(*application));
-        SortAuras(response.Auras);
-    }
+        response.Auras = DescribeAuras(*unit.Live);
 
     return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
 }

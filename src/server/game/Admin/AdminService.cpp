@@ -758,6 +758,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return AddonPush(request);
         case Operation::AddonNotes:
             return AddonNotes(request);
+        case Operation::AddonInspect:
+            return AddonInspect(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:
@@ -2166,6 +2168,39 @@ AdminResponse AdminService::AddonNotes(AdminRequest const& request)
     TC_LOG_INFO("server.admin", "Request {}: operator account {} sends {} of {} notes on character {} to character {} ({})",
         request.Context.RequestId, request.Context.OperatorAccountId, notes.Notes.size(), notes.Total, notes.CharacterGuid, notes.ViewerGuid, name);
     return { .RequestId = request.Context.RequestId, .Result = AddonNotesResponse{ .ViewerName = name } };
+}
+
+AdminResponse AdminService::AddonInspect(AdminRequest const& request)
+{
+    AddonInspectRequest const& inspect = request.AddonInspect;
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(inspect.ViewerGuid);
+    std::string name;
+    if (!IsLivingCharacter(inspect.ViewerGuid) || !sCharacterCache->GetCharacterNameByGuid(guid, name))
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::CharacterNotFound,
+            Trinity::StringFormat("addonInspect.viewerGuid {} is not a character", inspect.ViewerGuid));
+
+    Player* player = ObjectAccessor::FindPlayer(guid);
+    if (!player || !player->IsInWorld())
+        return Reject(request.Context.RequestId, RejectionCode::Unavailable, RejectionDetail::CharacterNotOnline,
+            Trinity::StringFormat("addonInspect.viewerGuid {} is not online", inspect.ViewerGuid));
+
+    if (!player->GetSession()->HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
+    {
+        Rejection denied = PermissionDenied(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+        denied.Message = Trinity::StringFormat("the account of addonInspect.viewerGuid {} lacks the permission {}", inspect.ViewerGuid,
+            uint32(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW));
+        return { .RequestId = request.Context.RequestId, .Result = std::move(denied) };
+    }
+
+    Addon::WorldSessionChannel* channel = player->GetSession()->GetAdminAddonChannel();
+    if (!channel || !channel->Push(Addon::InspectInfoMessage(inspect)))
+        return Reject(request.Context.RequestId, RejectionCode::Conflict, RejectionDetail::AddonNotConnected,
+            Trinity::StringFormat("addonInspect.viewerGuid {} has no admin addon connected", inspect.ViewerGuid));
+
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} sends the matrix and findings of {} {} to character {} ({})",
+        request.Context.RequestId, request.Context.OperatorAccountId, inspect.Kind == SpawnKind::GameObject ? "gameobject" : "creature", inspect.Entry,
+        inspect.ViewerGuid, name);
+    return { .RequestId = request.Context.RequestId, .Result = AddonInspectResponse{ .ViewerName = name } };
 }
 
 AdminResponse AdminService::CancelShutdown(AdminRequest const& request)

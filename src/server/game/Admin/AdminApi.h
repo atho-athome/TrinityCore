@@ -52,6 +52,8 @@ constexpr std::size_t MaxAddonPushFromBytes = 64;
 constexpr std::size_t MaxAddonNotes = 3;
 constexpr std::size_t MaxAddonNoteAuthorBytes = 255;
 constexpr std::size_t MaxAddonNoteBodyBytes = 200;
+constexpr std::size_t MaxAddonMatrixStatuses = 16;
+constexpr std::size_t MaxAddonMatrixStatusBytes = 32;
 constexpr uint32 DefaultLauncherAnnouncementSeconds = 86400;
 constexpr uint32 MaxSpawnDespawnSeconds = 604800;
 constexpr float MaxSpawnSearchRadius = 250.0f;
@@ -60,7 +62,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 21 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 22 };
 
 struct HandshakeResponse
 {
@@ -106,7 +108,8 @@ enum class Operation : uint8
     GetAuras,
     GetCooldowns,
     AddonPush,
-    AddonNotes
+    AddonNotes,
+    AddonInspect
 };
 
 enum class BanTarget : uint32
@@ -416,6 +419,24 @@ struct AddonNotesRequest
     std::vector<AddonNote> Notes;
 };
 
+struct AddonMatrixStatus
+{
+    std::string Status;
+    uint32 Cells = 0;
+};
+
+struct AddonInspectRequest
+{
+    uint64 ViewerGuid = 0;
+    SpawnKind Kind = SpawnKind::Unspecified;
+    uint32 Entry = 0;
+    uint32 MatrixRows = 0;
+    std::vector<AddonMatrixStatus> MatrixStatuses;
+    bool FindingsKnown = false;
+    uint32 Findings = 0;
+    uint32 OpenFindings = 0;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -450,6 +471,7 @@ struct AdminRequest
     GetCooldownsRequest GetCooldowns;
     AddonPushRequest AddonPush;
     AddonNotesRequest AddonNotes;
+    AddonInspectRequest AddonInspect;
 };
 
 struct StackableGrant
@@ -942,6 +964,11 @@ struct AddonNotesResponse
     std::string ViewerName;
 };
 
+struct AddonInspectResponse
+{
+    std::string ViewerName;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -950,7 +977,7 @@ struct AdminResponse
         SetAtLoginFlagsResponse, RenameCharacterResponse, KickResponse, MuteResponse, BanResponse, AnnounceResponse, SpawnResult, DeleteSpawnResponse,
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
         GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse, GetAurasResponse,
-        GetCooldownsResponse, AddonPushResponse, AddonNotesResponse> Result;
+        GetCooldownsResponse, AddonPushResponse, AddonNotesResponse, AddonInspectResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -1002,8 +1029,17 @@ struct AddonCharacterViewedEvent
     uint64 CharacterGuid = 0;
 };
 
+struct AddonEntityInspectedEvent
+{
+    uint32 BattlenetAccountId = 0;
+    uint32 GameAccountId = 0;
+    uint64 ViewerGuid = 0;
+    SpawnKind Kind = SpawnKind::Unspecified;
+    uint32 Entry = 0;
+};
+
 using EventKind = std::variant<PlayerLoginEvent, PlayerLogoutEvent, ShutdownCountdownEvent, ShutdownCancelledEvent, AddonActionEvent,
-    AddonCharacterViewedEvent>;
+    AddonCharacterViewedEvent, AddonEntityInspectedEvent>;
 
 struct Event
 {

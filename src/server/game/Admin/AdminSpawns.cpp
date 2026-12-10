@@ -1046,9 +1046,9 @@ AdminResponse HandleGetLiveObject(AdminRequest const& request)
         return std::move(*rejected);
 
     LocatedSpawn const& spawn = std::get<LocatedSpawn>(located);
-    GetLiveObjectResponse response;
     if (spawn.Data)
     {
+        GetLiveObjectResponse response;
         response.Spawn = DescribePersistent(ref.Kind, *spawn.Data, spawn.Where, spawn.Object);
         DescribeServerValue(*spawn.Data, response);
         if (spawn.Object)
@@ -1056,19 +1056,24 @@ AdminResponse HandleGetLiveObject(AdminRequest const& request)
         return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
     }
 
-    WorldObject const& object = *spawn.Object;
-    if (SpawnData const* data = FindSpawnData(ref.Kind, SpawnIdOf(object)); data && SpawnIdOf(object))
+    return { .RequestId = request.Context.RequestId, .Result = LiveObjectOf(ref.Kind, *spawn.Object, spawn.Where) };
+}
+
+GetLiveObjectResponse LiveObjectOf(SpawnKind kind, WorldObject const& object, Map const* where)
+{
+    GetLiveObjectResponse response;
+    if (SpawnData const* data = FindSpawnData(kind, SpawnIdOf(object)); data && SpawnIdOf(object))
     {
-        response.Spawn = DescribePersistent(ref.Kind, *data, spawn.Where, &object);
+        response.Spawn = DescribePersistent(kind, *data, where, &object);
         DescribeServerValue(*data, response);
     }
     else
     {
-        response.Spawn = ref.Kind == SpawnKind::Creature ? DescribeTemporary(ref.Kind, *object.ToCreature())
-            : DescribeTemporary(ref.Kind, *object.ToGameObject());
+        response.Spawn = kind == SpawnKind::Creature ? DescribeTemporary(kind, *object.ToCreature())
+            : DescribeTemporary(kind, *object.ToGameObject());
         response.RespawnDelaySeconds = RespawnDelayOf(object);
     }
     DescribeLiveObject(object, response);
-    return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
+    return response;
 }
 }

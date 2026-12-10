@@ -78,7 +78,8 @@ constexpr OperationField OperationFields[] =
     { "getAuras", "get_auras", Operation::GetAuras },
     { "getCooldowns", "get_cooldowns", Operation::GetCooldowns },
     { "addonPush", "addon_push", Operation::AddonPush },
-    { "addonNotes", "addon_notes", Operation::AddonNotes }
+    { "addonNotes", "addon_notes", Operation::AddonNotes },
+    { "addonInspect", "addon_inspect", Operation::AddonInspect }
 };
 
 struct ReloadableTable
@@ -743,6 +744,14 @@ void WriteBody(JsonWriter& writer, AddonNotesResponse const& delivered)
     writer.EndObject();
 }
 
+void WriteBody(JsonWriter& writer, AddonInspectResponse const& delivered)
+{
+    writer.Key("addonInspect");
+    writer.StartObject();
+    writer.Key("viewerName"); WriteString(writer, delivered.ViewerName);
+    writer.EndObject();
+}
+
 void WriteBody(JsonWriter& writer, AnnounceResponse const& announced)
 {
     writer.Key("announce");
@@ -1206,6 +1215,18 @@ void WriteKind(JsonWriter& writer, AddonCharacterViewedEvent const& event)
     writer.Key("gameAccountId"); writer.Uint(event.GameAccountId);
     writer.Key("viewerGuid"); WriteUInt64(writer, event.ViewerGuid);
     writer.Key("characterGuid"); WriteUInt64(writer, event.CharacterGuid);
+    writer.EndObject();
+}
+
+void WriteKind(JsonWriter& writer, AddonEntityInspectedEvent const& event)
+{
+    writer.Key("addonEntityInspected");
+    writer.StartObject();
+    writer.Key("battlenetAccountId"); writer.Uint(event.BattlenetAccountId);
+    writer.Key("gameAccountId"); writer.Uint(event.GameAccountId);
+    writer.Key("viewerGuid"); WriteUInt64(writer, event.ViewerGuid);
+    writer.Key("kind"); WriteString(writer, SpawnKindNameOf(event.Kind));
+    writer.Key("entry"); writer.Uint(event.Entry);
     writer.EndObject();
 }
 }
@@ -1839,6 +1860,76 @@ Optional<std::string> ReadOptionalBool(rapidjson::Value const& body, std::string
     return {};
 }
 
+Optional<std::string> ReadAddonMatrixStatus(rapidjson::Value const& value, std::string const& field, AddonMatrixStatus& status)
+{
+    if (!value.IsObject())
+        return field + " must be an object";
+
+    std::string const statusLimits = field + ".status must be 1 to " + std::to_string(MaxAddonMatrixStatusBytes)
+        + " bytes of UTF-8 text without control characters, commas or colons";
+    rapidjson::Value const* text = FindField(value, "status", "status");
+    if (!text || !text->IsString())
+        return statusLimits;
+
+    std::string statusText(TrimWhitespace({ text->GetString(), text->GetStringLength() }));
+    if (statusText.empty() || statusText.size() > MaxAddonMatrixStatusBytes || !utf8length(statusText)
+        || std::ranges::any_of(statusText, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F || c == ',' || c == ':'; }))
+        return statusLimits;
+
+    uint32 cells = 0;
+    if (Optional<std::string> error = ReadOptionalUInt32(value, field, "cells", "cells", cells))
+        return error;
+
+    status = { .Status = std::move(statusText), .Cells = cells };
+    return {};
+}
+
+Optional<std::string> ReadAddonInspect(rapidjson::Value const& body, AddonInspectRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> viewer = ReadCharacterGuid(body, "addonInspect", "viewerGuid", "viewer_guid", invalid);
+    if (!viewer)
+        return invalid;
+
+    Optional<SpawnKind> kind = ReadSpawnKind(FindField(body, "kind", "kind"));
+    if (!kind || *kind == SpawnKind::Unspecified)
+        return std::string("addonInspect.kind must be SPAWN_KIND_CREATURE or SPAWN_KIND_GAME_OBJECT");
+
+    Optional<uint32> entry = ReadUInt32(FindField(body, "entry", "entry"));
+    if (!entry || !*entry)
+        return std::string("addonInspect.entry must be the template entry of the inspected entity");
+
+    AddonInspectRequest parsed{ .ViewerGuid = *viewer, .Kind = *kind, .Entry = *entry };
+    if (Optional<std::string> error = ReadOptionalUInt32(body, "addonInspect", "matrixRows", "matrix_rows", parsed.MatrixRows))
+        return error;
+
+    if (rapidjson::Value const* list = FindField(body, "matrixStatuses", "matrix_statuses"))
+    {
+        if (!list->IsArray() || list->Size() > MaxAddonMatrixStatuses)
+            return "addonInspect.matrixStatuses must be a list of at most " + std::to_string(MaxAddonMatrixStatuses) + " statuses";
+
+        for (rapidjson::SizeType i = 0; i < list->Size(); ++i)
+        {
+            AddonMatrixStatus status;
+            if (Optional<std::string> error = ReadAddonMatrixStatus((*list)[i], "addonInspect.matrixStatuses[" + std::to_string(i) + "]", status))
+                return error;
+            parsed.MatrixStatuses.push_back(std::move(status));
+        }
+    }
+
+    if (Optional<std::string> error = ReadOptionalBool(body, "addonInspect", "findingsKnown", "findings_known", parsed.FindingsKnown))
+        return error;
+    if (Optional<std::string> error = ReadOptionalUInt32(body, "addonInspect", "findings", "findings", parsed.Findings))
+        return error;
+    if (Optional<std::string> error = ReadOptionalUInt32(body, "addonInspect", "openFindings", "open_findings", parsed.OpenFindings))
+        return error;
+    if (parsed.OpenFindings > parsed.Findings)
+        return std::string("addonInspect.openFindings must not be above findings");
+
+    request = std::move(parsed);
+    return {};
+}
+
 struct Coordinate
 {
     char const* JsonName;
@@ -2203,6 +2294,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadAddonPush(body, request.AddonPush);
         case Operation::AddonNotes:
             return ReadAddonNotes(body, request.AddonNotes);
+        case Operation::AddonInspect:
+            return ReadAddonInspect(body, request.AddonInspect);
         default:
             return {};
     }
@@ -2541,6 +2634,7 @@ uint32 RequiredPermission(Operation op)
         case Operation::GetQuestHolders:
         case Operation::GetAuras:
         case Operation::GetCooldowns:
+        case Operation::AddonInspect:
             return rbac::RBAC_PERM_ADMIN_CONTENT_VIEW;
     }
 

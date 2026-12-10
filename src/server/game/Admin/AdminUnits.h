@@ -22,6 +22,8 @@
 #include "SpellDefines.h"
 #include "SpellHistory.h"
 
+class Unit;
+
 namespace Trinity::Admin
 {
 TC_GAME_API Optional<SpellCooldown> DescribeCooldown(SpellHistory::CooldownEntry const& entry, SpellHistory::TimePoint now);
@@ -31,6 +33,7 @@ TC_GAME_API void SortAuras(std::vector<ActiveAura>& auras);
 TC_GAME_API uint32 ReportedAuraSlot(uint16 slot);
 TC_GAME_API int32 ReportedAuraAmount(SpellEffectValue amount);
 TC_GAME_API bool IsLiveCreature(bool inWorld, bool alive);
+TC_GAME_API std::vector<ActiveAura> DescribeAuras(Unit const& unit);
 AdminResponse HandleGetAuras(AdminRequest const& request);
 AdminResponse HandleGetCooldowns(AdminRequest const& request);
 }
