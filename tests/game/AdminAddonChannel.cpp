@@ -3869,6 +3869,21 @@ TEST_CASE("Security: a ticket request reusing the id of another pending ticket r
     CHECK(session.Events.size() == 2);
 }
 
+TEST_CASE("Security: an answer to a ticket request whose sender lost ADMIN_TICKETS while it waited is permission_denied and lists nothing", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_TICKETS);
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "1" }, { "t1", "41,open,stuck,1796022000,,Thrall,Hilfe" } }), Start)
+        == TicketAnswerOutcome::Sent);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|70|1/1|ERR|code=permission_denied;perm=1113" });
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "0" } }), Start) == TicketAnswerOutcome::NotPending);
+}
+
 TEST_CASE("An answer that the encoder cannot fit is answered too_large", "[admin][addon]")
 {
     FakeSession session = TicketHandler();

@@ -1602,7 +1602,10 @@ TicketAnswerOutcome Channel::AnswerTicket(Message const& answer, Clock::time_poi
 
     Message const request = std::move(pending->Request);
     _inFlight.erase(pending);
-    Reply(request, answer, now);
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_TICKETS))
+        Reply(request, PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_TICKETS), now);
+    else
+        Reply(request, answer, now);
     return TicketAnswerOutcome::Sent;
 }
 

@@ -508,7 +508,9 @@ those of this realm. They belong to the admin-server (assignments, audit), so th
 after the checks above it publishes the Admin-API event `addon_ticket_requested` (17) with the Battle.net and game
 account, the sender's guid, the action (`ADDON_TICKET_ACTION_LIST`, `_TAKE`, `_GOTO`, `_CLOSE`), the ticket id (`0`
 for `TICKETS`) and the message id, and sends no answer itself. The admin-server answers with the Admin-API operation
-`AddonTicketAnswer`, which the worldserver sends to the sender as `OK` or `ERR` with the id of the request.
+`AddonTicketAnswer`, which the worldserver sends to the sender as `OK` or `ERR` with the id of the request. When the
+sender has lost 1113 while the request waited, the worldserver sends `ERR code=permission_denied;perm=1113` instead of
+the admin-server's answer.
 
 | `op`          | Fields | Effect | `OK` fields |
 |---------------|--------|--------|-------------|
