@@ -897,6 +897,25 @@ Message InspectInfoMessage(AddonInspectRequest const& inspect)
     return message;
 }
 
+Message TicketAnswerMessage(AddonTicketAnswerRequest const& answer)
+{
+    Message message{ .Id = uint16(answer.MessageId), .Op = answer.Error.empty() ? "OK" : "ERR" };
+    if (!answer.Error.empty())
+        message.Payload.emplace_back("code", answer.Error);
+    for (Trinity::Admin::AddonField const& field : answer.Fields)
+        message.Payload.emplace_back(field.Key, field.Value);
+    return message;
+}
+
+Message TicketNewMessage(NewTicket const& ticket)
+{
+    Message message{ .Id = 0, .Op = "TICKETNEW", .Payload = { { "id", std::to_string(ticket.Id) }, { "category", ticket.Category } } };
+    if (!ticket.CharacterName.empty())
+        message.Payload.emplace_back("character", ticket.CharacterName);
+    message.Payload.emplace_back("subject", ListedText(ticket.Subject, MaxTicketSubjectBytes));
+    return message;
+}
+
 ErrorCode RejectionError(Rejection const& rejection)
 {
     using Trinity::Admin::RejectionCode;
@@ -1564,6 +1583,29 @@ bool Channel::Push(Message const& message)
     return true;
 }
 
+bool Channel::Push(Message const& message, uint32 permission)
+{
+    return _session.HasPermission(permission) && Push(message);
+}
+
+TicketAnswerOutcome Channel::AnswerTicket(Message const& answer, Clock::time_point now)
+{
+    if (!CanPush())
+        return TicketAnswerOutcome::NotConnected;
+
+    auto pending = std::ranges::find_if(_inFlight, [&](InFlight const& running)
+    {
+        return running.TicketDeadline && running.Request.Id == answer.Id;
+    });
+    if (pending == _inFlight.end())
+        return TicketAnswerOutcome::NotPending;
+
+    Message const request = std::move(pending->Request);
+    _inFlight.erase(pending);
+    Reply(request, answer, now);
+    return TicketAnswerOutcome::Sent;
+}
+
 namespace
 {
 bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefill, Clock::time_point now, uint64 burst, uint64 perSecond)
@@ -1585,7 +1627,7 @@ bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefil
     return true;
 }
 
-constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY", "INSPECT", "QUESTSEARCH", "SPELLSEARCH", "INSPECTNEAR" };
+constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY", "INSPECT", "QUESTSEARCH", "SPELLSEARCH", "INSPECTNEAR", "TICKETS" };
 
 std::size_t LargestFitting(std::size_t all, std::function<Message(std::size_t)> const& build)
 {
@@ -1663,6 +1705,9 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
 
     if (request.Op == "INSPECTNEAR")
         return RunInspectNear(request, now);
+
+    if (request.Op == "TICKETS" || request.Op == "TICKETTAKE" || request.Op == "TICKETGOTO" || request.Op == "TICKETCLOSE")
+        return RunTicket(request, now);
 
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
@@ -2182,6 +2227,44 @@ Message Channel::RunInspectSpell(Message const& request, uint32 spellId)
     return answer;
 }
 
+Optional<Message> Channel::RunTicket(Message const& request, Clock::time_point now)
+{
+    using Trinity::Admin::AddonTicketAction;
+
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_TICKETS))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_TICKETS);
+
+    AddonTicketAction action = AddonTicketAction::List;
+    uint32 ticketId = 0;
+    if (request.Op == "TICKETS")
+    {
+        if (!request.Payload.empty())
+            return ErrorMessage(ErrorCode::Invalid, request.Id);
+    }
+    else
+    {
+        action = request.Op == "TICKETTAKE" ? AddonTicketAction::Take : request.Op == "TICKETGOTO" ? AddonTicketAction::Goto : AddonTicketAction::Close;
+        Optional<uint32> id = HasExactly(request.Payload, { "id" }) ? ReadNumber(*FindField(request.Payload, "id"), std::numeric_limits<uint32>::max())
+            : Optional<uint32>();
+        if (!id)
+            return ErrorMessage(ErrorCode::Invalid, request.Id);
+        ticketId = *id;
+    }
+
+    if (!_session.AuditAvailable())
+    {
+        TC_LOG_WARN("server.admin", "FCADM: account {} cannot run {}: no Admin API event stream is listening to answer it",
+            _session.Operator().GameAccountId, request.Op);
+        return ErrorMessage(ErrorCode::Unavailable, request.Id);
+    }
+
+    Actor const actor = _session.Operator();
+    _session.Publish(Trinity::Admin::AddonTicketRequestedEvent{ .BattlenetAccountId = actor.BattlenetAccountId,
+        .GameAccountId = actor.GameAccountId, .ViewerGuid = actor.CharacterGuid, .Action = action, .TicketId = ticketId, .MessageId = request.Id });
+    _inFlight.push_back({ .Request = request, .Operator = actor, .TicketDeadline = now + TicketAnswerTimeout });
+    return {};
+}
+
 void Channel::PublishInspected(Trinity::Admin::InspectKind kind, uint32 entry)
 {
     Actor const actor = _session.Operator();
@@ -2194,7 +2277,8 @@ void Channel::Update(Clock::time_point now)
     for (std::size_t i = 0; i < _inFlight.size();)
     {
         InFlight& running = _inFlight[i];
-        bool ready = running.Loaded ? running.Loaded->Done
+        bool ready = running.TicketDeadline ? now >= *running.TicketDeadline
+            : running.Loaded ? running.Loaded->Done
             : !running.Response.valid() || running.Response.wait_for(std::chrono::seconds::zero()) == std::future_status::ready;
         if (!ready)
         {
@@ -2206,7 +2290,9 @@ void Channel::Update(Clock::time_point now)
         _inFlight.erase(_inFlight.begin() + i);
 
         Message answer;
-        if (finished.Loaded)
+        if (finished.TicketDeadline)
+            answer = ErrorMessage(ErrorCode::Unavailable, finished.Request.Id);
+        else if (finished.Loaded)
         {
             if (finished.Loaded->Info)
             {

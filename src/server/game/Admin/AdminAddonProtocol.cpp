@@ -178,6 +178,11 @@ Reassembler::Result Complete(uint16 id, std::string_view op, std::string_view pa
 }
 }
 
+bool IsFieldKey(std::string_view key)
+{
+    return IsValidKey(key);
+}
+
 bool IsChannelPrefix(std::string_view prefix)
 {
     return StringEqualI(prefix.substr(0, prefix.find('\0')), Prefix);

@@ -878,3 +878,28 @@ field findings=1
 field open=0
 frame v1|0|1/1|INSPECTINFO|kind=quest;entry=176;rows=1;matrix=ok:3;findings=1;open=0
 end
+
+encode tickets_request
+id 70
+op TICKETS
+frame v1|70|1/1|TICKETS|
+end
+
+encode tickets_answer
+id 70
+op OK
+field count=2
+field t1=41,open,stuck,1796022000,,Thrall,Hänge fest, bitte helfen
+field t2=38,answered,bug,1796000000,Ana,,Quest 176: Ziel fehlt, Belohnung auch
+frame v1|70|1/1|OK|count=2;t1=41,open,stuck,1796022000,,Thrall,Hänge fest, bitte helfen;t2=38,answered,bug,1796000000,Ana,,Quest 176: Ziel fehlt, Belohnung auch
+end
+
+encode ticketnew
+id 0
+op TICKETNEW
+field id=42
+field category=player
+field character=Thrall
+field subject=Spieler beleidigt; bitte prüfen
+frame v1|0|1/1|TICKETNEW|id=42;category=player;character=Thrall;subject=Spieler beleidigt%3B bitte prüfen
+end

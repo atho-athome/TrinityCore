@@ -1310,11 +1310,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.24, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.25, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":24},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":25},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1596,6 +1596,9 @@ TEST_CASE("The JSON written for each message matches the field names of admin_ap
     document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = CancelGoldListingResponse{} }).c_str());
     CHECK(JsonKeys(document["cancelGoldListing"]) == ProtoJsonNames(ProtoBlock(proto, "message", "CancelGoldListingResponse")));
 
+    document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = AddonTicketAnswerResponse{} }).c_str());
+    CHECK(JsonKeys(document["addonTicketAnswer"]) == ProtoJsonNames(ProtoBlock(proto, "message", "AddonTicketAnswerResponse")));
+
     document.Parse(ToJson(HandshakeResponse{}).c_str());
     CHECK(JsonKeys(document) == ProtoJsonNames(ProtoBlock(proto, "message", "HandshakeResponse")));
     CHECK(JsonKeys(document["serverVersion"]) == ProtoJsonNames(ProtoBlock(proto, "message", "ApiVersion")));
@@ -1605,7 +1608,7 @@ TEST_CASE("The JSON written for each event matches the field names of admin_api.
 {
     std::string proto = ReadAdminProto();
     std::vector<std::string> eventFields = ProtoJsonNames(ProtoBlock(proto, "message", "Event"));
-    REQUIRE(eventFields.size() == 9);
+    REQUIRE(eventFields.size() == 11);
 
     auto check = [&](Event const& event, std::size_t kindField, std::string const& message)
     {
@@ -1623,6 +1626,8 @@ TEST_CASE("The JSON written for each event matches the field names of admin_api.
     check(Event{ .Kind = AddonActionEvent{} }, 6, "AddonActionEvent");
     check(Event{ .Kind = AddonCharacterViewedEvent{} }, 7, "AddonCharacterViewedEvent");
     check(Event{ .Kind = AddonEntityInspectedEvent{} }, 8, "AddonEntityInspectedEvent");
+    check(Event{ .Kind = AddonTicketRequestedEvent{} }, 9, "AddonTicketRequestedEvent");
+    check(Event{ .Kind = TicketCreatedEvent{} }, 10, "TicketCreatedEvent");
 }
 
 TEST_CASE("Rejection codes are written with the enum names of admin_api.proto", "[admin]")
@@ -1645,7 +1650,7 @@ TEST_CASE("Rejection details are written with the enum names of admin_api.proto"
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
 
-    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::GoldListingNotFound); ++detail)
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::AddonRequestNotPending); ++detail)
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());
@@ -1792,6 +1797,8 @@ TEST_CASE("The new requests use the field names of admin_api.proto", "[admin]")
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "GetQuestHoldersRequest")) == std::vector<std::string>{ "questId" });
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "ReloadShopRequest")).empty());
     CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "CancelGoldListingRequest")) == std::vector<std::string>{ "listingId" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "AddonTicketAnswerRequest")) == std::vector<std::string>{ "viewerGuid", "messageId", "error", "fields" });
+    CHECK(ProtoJsonNames(ProtoBlock(proto, "message", "AddonField")) == std::vector<std::string>{ "key", "value" });
 }
 
 TEST_CASE("A SpawnCreature request names the entry, where it stands, whether it is persistent, its phase, its timer and the reason", "[admin]")
@@ -3685,4 +3692,129 @@ TEST_CASE("A Gold Market listing that is gone is not found and names its detail 
     AdminResponse missing = Reject("r", RejectionCode::NotFound, RejectionDetail::GoldListingNotFound, "no such listing");
     CHECK(ToJson(missing).ends_with(R"("detail":"REJECTION_DETAIL_GOLD_LISTING_NOT_FOUND"}})"));
     CHECK(HttpStatusFor(missing) == 404);
+}
+
+TEST_CASE("An AddonTicketAnswer request names the viewer, the message id, the error and the fields in order", "[admin]")
+{
+    AdminRequest ok = RequestOf("addonTicketAnswer", R"({"viewerGuid":"7","messageId":12,)"
+        R"("fields":[{"key":"id","value":"41"},{"key":"status","value":"open"},{"key":"assignee","value":"Ana, GM"}]})");
+    CHECK(ok.Op == Operation::AddonTicketAnswer);
+    CHECK(ok.AddonTicketAnswer.ViewerGuid == 7);
+    CHECK(ok.AddonTicketAnswer.MessageId == 12);
+    CHECK(ok.AddonTicketAnswer.Error.empty());
+    REQUIRE(ok.AddonTicketAnswer.Fields.size() == 3);
+    CHECK(ok.AddonTicketAnswer.Fields[0].Key == "id");
+    CHECK(ok.AddonTicketAnswer.Fields[0].Value == "41");
+    CHECK(ok.AddonTicketAnswer.Fields[2].Key == "assignee");
+    CHECK(ok.AddonTicketAnswer.Fields[2].Value == "Ana, GM");
+
+    AdminRequest error = RequestOf("addon_ticket_answer", R"({"viewer_guid":7,"message_id":65535,"error":"ticket_not_found"})");
+    CHECK(error.Op == Operation::AddonTicketAnswer);
+    CHECK(error.AddonTicketAnswer.MessageId == 65535);
+    CHECK(error.AddonTicketAnswer.Error == "ticket_not_found");
+    CHECK(error.AddonTicketAnswer.Fields.empty());
+
+    AdminRequest denied = RequestOf("addonTicketAnswer", R"({"viewerGuid":7,"messageId":3,"error":"permission_denied","fields":[{"key":"perm","value":"1108"}]})");
+    CHECK(denied.AddonTicketAnswer.Error == "permission_denied");
+    REQUIRE(denied.AddonTicketAnswer.Fields.size() == 1);
+    CHECK(denied.AddonTicketAnswer.Fields[0].Key == "perm");
+
+    AdminRequest empty = RequestOf("addonTicketAnswer", R"({"viewerGuid":7,"messageId":4,"fields":[{"key":"count","value":"0"},{"key":"note"}]})");
+    REQUIRE(empty.AddonTicketAnswer.Fields.size() == 2);
+    CHECK(empty.AddonTicketAnswer.Fields[1].Value.empty());
+
+    std::string full;
+    for (int i = 1; i <= 21; ++i)
+        full += std::string(full.empty() ? "" : ",") + R"({"key":"t)" + std::to_string(i) + R"(","value":"1,open,bug,1796022000,,Thrall,Hilfe"})";
+    CHECK(RequestOf("addonTicketAnswer", R"({"viewerGuid":7,"messageId":5,"fields":[{"key":"count","value":"20"},)" + full + "]}")
+        .AddonTicketAnswer.Fields.size() == 22);
+}
+
+TEST_CASE("Security: an AddonTicketAnswer request that the addon frame encoder could not send is rejected as invalid", "[admin][security]")
+{
+    std::string tooMany;
+    for (int i = 1; i <= 40; ++i)
+        tooMany += std::string(tooMany.empty() ? "" : ",") + R"({"key":"k)" + std::to_string(i) + R"(","value":")" + std::string(250, 'x') + R"("})";
+    std::vector<std::string> const bodies = {
+        R"({"messageId":1})",
+        R"({"viewerGuid":0,"messageId":1})",
+        R"({"viewerGuid":7})",
+        R"({"viewerGuid":7,"messageId":0})",
+        R"({"viewerGuid":7,"messageId":65536})",
+        R"({"viewerGuid":7,"messageId":-1})",
+        R"({"viewerGuid":7,"messageId":1,"error":7})",
+        R"({"viewerGuid":7,"messageId":1,"error":"Ticket"})",
+        R"({"viewerGuid":7,"messageId":1,"error":"not found"})",
+        R"({"viewerGuid":7,"messageId":1,"error":")" + std::string(33, 'a') + R"("})",
+        R"({"viewerGuid":7,"messageId":1,"fields":{}})",
+        R"({"viewerGuid":7,"messageId":1,"fields":["id"]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[{"value":"1"}]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[{"key":"","value":"1"}]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[{"key":"Id","value":"1"}]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[{"key":"i-d","value":"1"}]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[{"key":")" + std::string(33, 'k') + R"(","value":"1"}]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[{"key":"id","value":1}]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[{"key":"id","value":"1"},{"key":"id","value":"2"}]})",
+        R"({"viewerGuid":7,"messageId":1,"error":"failed","fields":[{"key":"code","value":"x"}]})",
+        R"({"viewerGuid":7,"messageId":1,"fields":[)" + tooMany + "]}" };
+
+    for (std::string const& body : bodies)
+    {
+        INFO(body);
+        CHECK(RejectionOf(OperationJson("addonTicketAnswer", body)).Code == RejectionCode::InvalidRequest);
+    }
+}
+
+TEST_CASE("AddonTicketAnswer needs the tickets permission", "[admin][security]")
+{
+    std::set<uint32> tickets = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_TICKETS };
+    std::set<uint32> everythingElse = { rbac::RBAC_PERM_ADMIN_PANEL_LOGIN, rbac::RBAC_PERM_ADMIN_SERVER_VIEW, rbac::RBAC_PERM_ADMIN_SERVER_CONTROL,
+        rbac::RBAC_PERM_ADMIN_CHAR_VIEW, rbac::RBAC_PERM_ADMIN_CHAR_MODIFY, rbac::RBAC_PERM_ADMIN_SANCTION, rbac::RBAC_PERM_ADMIN_ADDON_USE,
+        rbac::RBAC_PERM_ADMIN_CONTENT_VIEW, rbac::RBAC_PERM_ADMIN_SHOP };
+
+    CHECK(RequiredPermission(Operation::AddonTicketAnswer) == 1113);
+    CHECK_FALSE(CheckPermission(Operation::AddonTicketAnswer, tickets).has_value());
+    Optional<Rejection> denied = CheckPermission(Operation::AddonTicketAnswer, everythingElse);
+    REQUIRE(denied.has_value());
+    CHECK(denied->Code == RejectionCode::PermissionDenied);
+    CHECK(denied->RequiredPermission == 1113);
+
+    CHECK(OperationName(Operation::AddonTicketAnswer) == "addonTicketAnswer");
+}
+
+TEST_CASE("An AddonTicketAnswer answer names the viewer, and a request that is no longer pending names its detail", "[admin]")
+{
+    CHECK(ToJson(AdminResponse{ .RequestId = "req-50", .Result = AddonTicketAnswerResponse{ .ViewerName = "Ana" } })
+        == R"({"requestId":"req-50","addonTicketAnswer":{"viewerName":"Ana"}})");
+
+    AdminResponse late = Reject("r", RejectionCode::Conflict, RejectionDetail::AddonRequestNotPending, "answered already");
+    CHECK(ToJson(late).ends_with(R"("detail":"REJECTION_DETAIL_ADDON_REQUEST_NOT_PENDING"}})"));
+    CHECK(HttpStatusFor(late) == 409);
+}
+
+TEST_CASE("An addon ticket requested event names the accounts, the viewer, the action, the ticket and the message id", "[admin]")
+{
+    Event list{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = AddonTicketRequestedEvent{ .BattlenetAccountId = 3, .GameAccountId = 5,
+        .ViewerGuid = 18446744073709551615ull, .Action = AddonTicketAction::List, .TicketId = 0, .MessageId = 12 } };
+    CHECK(ToJson(list) == R"({"realmId":1,"occurredAtUnix":"1796022000","addonTicketRequested":{"battlenetAccountId":3,"gameAccountId":5,)"
+        R"("viewerGuid":"18446744073709551615","action":"ADDON_TICKET_ACTION_LIST","ticketId":0,"messageId":12}})");
+
+    std::string proto = ReadAdminProto();
+    std::string block = ProtoBlock(proto, "enum", "AddonTicketAction");
+    for (AddonTicketAction action : { AddonTicketAction::Unspecified, AddonTicketAction::List, AddonTicketAction::Take, AddonTicketAction::Goto,
+        AddonTicketAction::Close })
+    {
+        rapidjson::Document document;
+        document.Parse(ToJson(Event{ .Kind = AddonTicketRequestedEvent{ .Action = action } }).c_str());
+        std::string name = document["addonTicketRequested"]["action"].GetString();
+        CHECK_THAT(block, Catch::Matchers::ContainsSubstring(name + " = " + std::to_string(uint32(action)) + ";"));
+    }
+}
+
+TEST_CASE("A ticket created event names the ticket, its category, subject and character and how many sessions were notified", "[admin]")
+{
+    Event created{ .RealmId = 2, .OccurredAtUnix = 1796022000, .Kind = TicketCreatedEvent{ .TicketId = 41, .Category = "stuck",
+        .Subject = "Hänge fest, bitte", .CharacterGuid = 4294967301, .CharacterName = "Thrall", .Notified = 2 } };
+    CHECK(ToJson(created) == R"({"realmId":2,"occurredAtUnix":"1796022000","ticketCreated":{"ticketId":41,"category":"stuck",)"
+        R"("subject":"Hänge fest, bitte","characterGuid":"4294967301","characterName":"Thrall","notified":2}})");
 }
