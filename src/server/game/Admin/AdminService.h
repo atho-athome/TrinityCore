@@ -173,6 +173,7 @@ private:
     AdminResponse CancelShutdown(AdminRequest const& request);
     AdminResponse AddonPush(AdminRequest const& request);
     AdminResponse AddonNotes(AdminRequest const& request);
+    AdminResponse AddonInspect(AdminRequest const& request);
     ServerStatusResponse CollectServerStatus() const;
     ListOnlinePlayersResponse ListOnlinePlayers() const;
     GetCharacterResponse GetCharacter(GetCharacterRequest const& request) const;

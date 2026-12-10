@@ -303,6 +303,8 @@ TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);
 
 TC_GAME_API Message InspectMessage(uint16 id, InspectedEntity const& entity);
 
+TC_GAME_API Message InspectInfoMessage(AddonInspectRequest const& inspect);
+
 TC_GAME_API ErrorCode RejectionError(Rejection const& rejection);
 
 TC_GAME_API std::string_view PushKindName(AddonPushKind kind);

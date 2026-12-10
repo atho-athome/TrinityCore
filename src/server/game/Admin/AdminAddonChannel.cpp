@@ -735,6 +735,24 @@ Message InspectMessage(uint16 id, InspectedEntity const& entity)
     return message;
 }
 
+Message InspectInfoMessage(AddonInspectRequest const& inspect)
+{
+    Message message{ .Id = 0, .Op = "INSPECTINFO", .Payload = {
+        { "kind", inspect.Kind == Trinity::Admin::SpawnKind::GameObject ? "gameobject" : "creature" },
+        { "entry", std::to_string(inspect.Entry) },
+        { "rows", std::to_string(inspect.MatrixRows) } } };
+    std::string matrix;
+    for (Trinity::Admin::AddonMatrixStatus const& status : inspect.MatrixStatuses)
+        matrix += Trinity::StringFormat("{}{}:{}", matrix.empty() ? "" : ",", status.Status, status.Cells);
+    AddText(message.Payload, "matrix", matrix);
+    if (inspect.FindingsKnown)
+    {
+        message.Payload.emplace_back("findings", std::to_string(inspect.Findings));
+        message.Payload.emplace_back("open", std::to_string(inspect.OpenFindings));
+    }
+    return message;
+}
+
 ErrorCode RejectionError(Rejection const& rejection)
 {
     using Trinity::Admin::RejectionCode;

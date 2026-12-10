@@ -2829,3 +2829,40 @@ TEST_CASE("An INSPECT answer that does not fit into 32 parts is answered with to
     CHECK(session.Events.empty());
     CHECK(session.Sent == std::vector<std::string>{ "v1|30|1/1|ERR|code=too_large" });
 }
+
+TEST_CASE("INSPECTINFO is a server message with id 0: kind, entry, matrix rows and statuses and the findings when they are known", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+
+    AddonInspectRequest known{ .ViewerGuid = 9, .Kind = SpawnKind::Creature, .Entry = 299, .MatrixRows = 2,
+        .MatrixStatuses = { { .Status = "ok", .Cells = 5 }, { .Status = "diff", .Cells = 1 } }, .FindingsKnown = true, .Findings = 4, .OpenFindings = 1 };
+    AddonInspectRequest unknown{ .ViewerGuid = 9, .Kind = SpawnKind::GameObject, .Entry = 1731 };
+
+    Message const message = InspectInfoMessage(known);
+
+    CHECK(message.Id == 0);
+    CHECK(message.Op == "INSPECTINFO");
+    Optional<std::vector<std::string>> withFindings = Encode(message);
+    Optional<std::vector<std::string>> blank = Encode(InspectInfoMessage(unknown));
+
+    REQUIRE(withFindings.has_value());
+    REQUIRE(blank.has_value());
+    CHECK(*withFindings == std::vector<std::string>{ "v1|0|1/1|INSPECTINFO|kind=creature;entry=299;rows=2;matrix=ok:5,diff:1;findings=4;open=1" });
+    CHECK(*blank == std::vector<std::string>{ "v1|0|1/1|INSPECTINFO|kind=gameobject;entry=1731;rows=0" });
+}
+
+TEST_CASE("INSPECTINFO reaches only a session that completed HELLO and still holds ADMIN_ADDON_USE", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+    Message const info = InspectInfoMessage({ .ViewerGuid = 9, .Kind = Trinity::Admin::SpawnKind::GameObject, .Entry = 1731 });
+
+    CHECK_FALSE(channel.Push(info));
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    CHECK(channel.Push(info));
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_ADDON_USE);
+    CHECK_FALSE(channel.Push(info));
+
+    CHECK(session.Sent.size() == 2);
+    CHECK(session.Sent[1] == "v1|0|1/1|INSPECTINFO|kind=gameobject;entry=1731;rows=0");
+}
