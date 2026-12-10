@@ -123,14 +123,29 @@ struct FakeSession : Channel::Session
 
     Optional<Location> Whereabouts() override { return Here; }
 
-    std::vector<SpawnPlace> Places;
-    std::variant<Location, ErrorCode> Spot = Location{ .MapId = 0, .InstanceId = 0, .X = -9455.25f, .Y = 61.25f, .Z = 56.75f, .Orientation = 1.5f,
-        .PhaseId = 169 };
+    float Ground = 56.75f;
+    Optional<ErrorCode> SpotRefused;
 
     std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) override
     {
-        Places.push_back(place);
-        return Spot;
+        if (!Here)
+            return ErrorCode::Failed;
+        if (SpotRefused)
+            return *SpotRefused;
+
+        switch (place.Position)
+        {
+            case SpawnPosition::Offset:
+            {
+                auto [x, y] = OffsetPoint(*Here, place.Front, place.Right);
+                return Location{ .MapId = Here->MapId, .InstanceId = Here->InstanceId, .X = x, .Y = y, .Z = Ground, .Orientation = Here->Orientation,
+                    .PhaseId = Here->PhaseId };
+            }
+            case SpawnPosition::Map:
+                return ClickedSpot(*Here, place, Ground);
+            default:
+                return *Here;
+        }
     }
 
     std::map<uint64, uint32> SpawnMaps{ { 3110567, 0 }, { 80211, 1 } };
@@ -1898,7 +1913,6 @@ TEST_CASE("SPAWN needs ADMIN_WORLD_SPAWN and audits the refusal without paramete
     channel.Receive("v1|52|1/1|SPAWN|entry=448;persistent=0;reason= Event ", Start);
 
     CHECK(session.Submitted.empty());
-    CHECK(session.Places.empty());
     REQUIRE(session.Sent.size() == 1);
     CHECK(session.Sent[0] == "v1|52|1/1|ERR|code=permission_denied;perm=1110");
     Trinity::Admin::AddonActionEvent const& event = ActionEvent(session, 0);
@@ -1922,7 +1936,6 @@ TEST_CASE("SPAWN is not run without an audit stream", "[admin][addon][audit]")
     channel.Receive("v1|52|1/1|SPAWN|entry=448;persistent=0;reason=Event", Start);
 
     CHECK(session.Submitted.empty());
-    CHECK(session.Places.empty());
     CHECK(session.Events.empty());
     REQUIRE(session.Sent.size() == 1);
     CHECK(session.Sent[0] == "v1|52|1/1|ERR|code=unavailable");
@@ -1961,7 +1974,6 @@ TEST_CASE("SPAWN takes exactly entry, persistent, reason and either no position,
         channel.Receive("v1|52|1/1|SPAWN|" + std::string(payload), Start);
 
     CHECK(session.Submitted.empty());
-    CHECK(session.Places.empty());
     REQUIRE(session.Sent.size() == std::size(invalid));
     REQUIRE(session.Events.size() == std::size(invalid));
     for (std::size_t i = 0; i < std::size(invalid); ++i)
@@ -1974,9 +1986,11 @@ TEST_CASE("SPAWN takes exactly entry, persistent, reason and either no position,
     }
 }
 
-TEST_CASE("SPAWN hands the sender's position, an offset or a world map click to the spot lookup", "[admin][addon]")
+TEST_CASE("SPAWN places the creature at the sender, that many yards in front of and to the right of the sender, or at a world map click", "[admin][addon]")
 {
     FakeSession session = Spawner();
+    session.Here = Location{ .MapId = 0, .InstanceId = 3, .X = -9460.0f, .Y = 62.5f, .Z = 56.5f, .Orientation = 0.0f, .PhaseId = 169 };
+    session.Ground = 57.25f;
     Channel channel(session);
 
     channel.Receive("v1|52|1/1|SPAWN|entry=448;persistent=0;reason=Event%3B Ticket #12", Start);
@@ -1984,19 +1998,18 @@ TEST_CASE("SPAWN hands the sender's position, an offset or a world map click to 
     channel.Receive("v1|54|1/1|SPAWN|entry=448;persistent=0;reason=Event;map=530;x=-9465.52;y=64", Start);
     channel.Receive("v1|55|1/1|SPAWN|entry=448;persistent=0;reason=Event;front=-100;right=0", Start);
 
-    REQUIRE(session.Places.size() == 4);
-    CHECK(session.Places[0].Position == SpawnPosition::Self);
-    CHECK(session.Places[1].Position == SpawnPosition::Offset);
-    CHECK(session.Places[1].Front == 5.0f);
-    CHECK(session.Places[1].Right == -2.5f);
-    CHECK(session.Places[2].Position == SpawnPosition::Map);
-    CHECK(session.Places[2].MapId == 530);
-    CHECK(session.Places[2].X == -9465.52f);
-    CHECK(session.Places[2].Y == 64.0f);
-    CHECK(session.Places[3].Position == SpawnPosition::Offset);
-    CHECK(session.Places[3].Front == -100.0f);
-    CHECK(session.Places[3].Right == 0.0f);
-    CHECK(session.Submitted.size() == 4);
+    REQUIRE(session.Submitted.size() == 4);
+    auto spot = [&](std::size_t i)
+    {
+        Trinity::Admin::SpawnRequest const& spawn = session.Submitted[i].Spawn;
+        return Trinity::StringFormat("map {} instance {} at {} {} {} facing {} phase {}", spawn.MapId, spawn.InstanceId, spawn.PositionX, spawn.PositionY,
+            spawn.PositionZ, spawn.Orientation, spawn.PhaseId);
+    };
+    CHECK(spot(0) == "map 0 instance 3 at -9460 62.5 56.5 facing 0 phase 169");
+    CHECK(session.Submitted[0].Spawn.Reason == "Event; Ticket #12");
+    CHECK(spot(1) == "map 0 instance 3 at -9455 65 57.25 facing 0 phase 169");
+    CHECK(spot(2) == "map 530 instance 0 at -9465.52 64 57.25 facing 0 phase 0");
+    CHECK(spot(3) == "map 0 instance 3 at -9560 62.5 57.25 facing 0 phase 169");
 }
 
 TEST_CASE("An offset spawn lies that many yards in front of and to the right of the sender", "[admin][addon]")
@@ -2082,7 +2095,6 @@ TEST_CASE("SPAWN persistent=1 needs ADMIN_WORLD_SPAWN_PERSISTENT and audits the 
     channel.Receive("v1|54|1/1|SPAWN|entry=448;persistent=1;reason=Neuer Spawn;map=0;x=-9465.5;y=64.25", Start);
 
     CHECK(session.Submitted.empty());
-    CHECK(session.Places.empty());
     REQUIRE(session.Sent.size() == 1);
     CHECK(session.Sent[0] == "v1|54|1/1|ERR|code=permission_denied;perm=1121");
     Trinity::Admin::AddonActionEvent const& event = ActionEvent(session, 0);
@@ -2097,9 +2109,9 @@ TEST_CASE("SPAWN answers and audits a spot without ground or off the allowed map
     FakeSession session = Spawner();
     Channel channel(session);
 
-    session.Spot = ErrorCode::NoGround;
+    session.SpotRefused = ErrorCode::NoGround;
     channel.Receive("v1|53|1/1|SPAWN|entry=448;persistent=0;reason=Event;front=5;right=-2.5", Start);
-    session.Spot = ErrorCode::Invalid;
+    session.SpotRefused = ErrorCode::Invalid;
     channel.Receive("v1|54|1/1|SPAWN|entry=448;persistent=0;reason=Event;map=36;x=1;y=2", Start);
 
     CHECK(session.Submitted.empty());
@@ -2119,6 +2131,7 @@ TEST_CASE("SPAWN spawns a temporary creature at the spot via SpawnCreature and a
     using namespace Trinity::Admin;
 
     FakeSession session = Spawner();
+    session.Here = Location{ .MapId = 0, .InstanceId = 0, .X = -9460.0f, .Y = 62.5f, .Z = 56.8f, .Orientation = 0.0f, .PhaseId = 169 };
     Channel channel(session);
 
     channel.Receive("v1|53|1/1|SPAWN|entry=448;persistent=0;reason= Event ;front=5;right=-2.5", Start);
@@ -2130,10 +2143,10 @@ TEST_CASE("SPAWN spawns a temporary creature at the spot via SpawnCreature and a
     CHECK(admin.Spawn.Entry == 448);
     CHECK(admin.Spawn.MapId == 0);
     CHECK(admin.Spawn.InstanceId == 0);
-    CHECK(admin.Spawn.PositionX == -9455.25f);
-    CHECK(admin.Spawn.PositionY == 61.25f);
+    CHECK(admin.Spawn.PositionX == -9455.0f);
+    CHECK(admin.Spawn.PositionY == 65.0f);
     CHECK(admin.Spawn.PositionZ == 56.75f);
-    CHECK(admin.Spawn.Orientation == 1.5f);
+    CHECK(admin.Spawn.Orientation == 0.0f);
     CHECK(admin.Spawn.PhaseId == 169);
     CHECK_FALSE(admin.Spawn.Persistent);
     CHECK(admin.Spawn.Reason == "Event");
@@ -2151,7 +2164,7 @@ TEST_CASE("SPAWN spawns a temporary creature at the spot via SpawnCreature and a
     CHECK(event.TargetGuid == 0);
     CHECK(event.TargetName.empty());
     CHECK(event.ParametersJson == R"({"kind":"creature","entry":448,"persistent":false,"position":"offset","front":5.0,"right":-2.5,)"
-        R"("mapId":0,"instanceId":0,"x":-9455.25,"y":61.25,"z":56.75,"orientation":1.5,"guid":"Creature-0-1-0-12-448-0000000042","inWorld":true})");
+        R"("mapId":0,"instanceId":0,"x":-9455.0,"y":65.0,"z":56.75,"orientation":0.0,"guid":"Creature-0-1-0-12-448-0000000042","inWorld":true})");
     CHECK(event.Reason == "Event");
     CHECK(event.Result == "success");
     CHECK(event.MessageId == 53);
@@ -2162,7 +2175,7 @@ TEST_CASE("SPAWN persistent=1 answers the spawn id of the new creature row", "[a
     using namespace Trinity::Admin;
 
     FakeSession session = Persister();
-    session.Spot = Location{ .MapId = 0, .InstanceId = 0, .X = -9465.5f, .Y = 64.25f, .Z = 57.0f };
+    session.Ground = 57.0f;
     Channel channel(session);
 
     channel.Receive("v1|54|1/1|SPAWN|entry=448;persistent=1;reason=Neuer Spawn;map=0;x=-9465.5;y=64.25", Start);
@@ -2194,7 +2207,7 @@ TEST_CASE("SPAWN answers the Admin-API refusals with the spawner error codes and
         channel.Update(Start);
         REQUIRE(session.Sent.size() == 1);
         CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","entry":448,"persistent":false,"position":"self",)"
-            R"("mapId":0,"instanceId":0,"x":-9455.25,"y":61.25,"z":56.75,"orientation":1.5})");
+            R"("mapId":0,"instanceId":0,"x":-9460.0,"y":62.5,"z":56.79999923706055,"orientation":1.5})");
         CHECK(session.Sent[0] == "v1|52|1/1|ERR|code=" + ActionEvent(session, 0).Result
             + (ActionEvent(session, 0).Result == "permission_denied" ? ";perm=1121" : ""));
         return ActionEvent(session, 0).Result;
