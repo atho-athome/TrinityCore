@@ -34,6 +34,7 @@ AdminResponse HandleDeleteSpawn(AdminRequest const& request);
 AdminResponse HandleMoveSpawn(AdminRequest const& request);
 AdminResponse HandleListSpawnsNear(AdminRequest const& request);
 AdminResponse HandleGetLiveObject(AdminRequest const& request);
+TC_GAME_API GetLiveObjectResponse LiveObjectOf(SpawnKind kind, WorldObject const& object, Map const* where);
 
 struct LocatedSpawn
 {
