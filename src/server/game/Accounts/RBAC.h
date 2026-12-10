@@ -794,6 +794,7 @@ enum RBACPermissions
     RBAC_ROLE_ADMIN_SENIOR_GM                                = 1193,
     RBAC_ROLE_ADMIN_DEVELOPER                                = 1194,
     RBAC_ROLE_ADMIN_OWNER                                    = 1195,
+    RBAC_ROLE_ADMIN_DISCORD_BOT                              = 1196,
     RBAC_PERM_MAX
 };
 
