@@ -191,6 +191,20 @@ class DiscordSayTest(unittest.TestCase):
         self.assertLessEqual(len(command.encode()), 255)
 
 
+class DiscordToGameTest(unittest.TestCase):
+    @staticmethod
+    def message(text, name='Bob'):
+        return types.SimpleNamespace(clean_content=text, author=types.SimpleNamespace(display_name=name))
+
+    def test_control_and_direction_characters_are_dropped(self):
+        text = 'hi\x00\x07 \u202eevil\u202c \u2066x\u2069\u200f\u061c end\x7f'
+
+        self.assertEqual(forever_bot.discord_to_game(self.message(text)), ('Bob', 'hi evil x end'))
+
+    def test_a_message_of_only_control_characters_sends_nothing(self):
+        self.assertIsNone(forever_bot.discord_to_game(self.message('\u202e\x01')))
+
+
 class RegisterInputTest(unittest.TestCase):
     def test_a_trailing_line_break_is_not_a_valid_email_or_password(self):
         self.assertIsNone(forever_bot.EMAIL_RE.match('new@example.com\n'))

@@ -342,13 +342,14 @@ def format_chat_line(line, realm):
 
 CUSTOM_EMOJI_RE = re.compile(r'<a?(:\w+:)\d+>')         # <:pepe:1234> -> :pepe:
 NAME_KEEP_RE = re.compile(r'[^\w\-]', re.UNICODE)
+CONTROL_RE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 
 
 def discord_to_game(message):
     """(sender, text) of a Discord message for the game, plain text only, or None when nothing is left to send.
     Attachments, embeds, stickers and reactions are dropped; mentions become plain names (clean_content); no '|' (WoW escapes),
     no line breaks; the ".discord say" command is cut to 255 bytes (discord_say_command)."""
-    text = CUSTOM_EMOJI_RE.sub(r'\1', message.clean_content)
+    text = CONTROL_RE.sub('', CUSTOM_EMOJI_RE.sub(r'\1', message.clean_content))
     text = ' '.join(text.replace('|', '/').split())
     if not text:
         return None                 # only an image, a sticker...
