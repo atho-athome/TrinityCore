@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <set>
+#include <variant>
 
 class Player;
 class WorldSession;
@@ -46,11 +47,13 @@ constexpr std::size_t MaxListedReasonBytes = 80;
 constexpr std::size_t ListedBans = 5;
 constexpr std::size_t ListedMutes = 3;
 constexpr uint32 MaxBanMinutes = std::numeric_limits<uint32>::max() / 60;
-constexpr std::size_t MinItemQueryBytes = 3;
-constexpr std::size_t MaxItemQueryBytes = 64;
-constexpr std::size_t MaxItemSearchHits = 20;
-constexpr uint64 ItemSearchBurst = 8;
-constexpr uint64 ItemSearchPerSecond = 2;
+constexpr std::size_t MinSearchQueryBytes = 3;
+constexpr std::size_t MaxSearchQueryBytes = 64;
+constexpr std::size_t MaxSearchHits = 20;
+constexpr uint64 SearchBurst = 8;
+constexpr uint64 SearchPerSecond = 2;
+constexpr std::size_t MaxNearbySpawns = 20;
+constexpr uint32 MaxNearbyRadius = 250;
 
 enum class Route : uint8
 {
@@ -184,7 +187,7 @@ struct CharacterInfo
     std::string IpBanReason;
 };
 
-struct ItemQuery
+struct SearchQuery
 {
     uint32 Entry = 0;
     std::string Text;
@@ -196,6 +199,42 @@ struct ItemHit
     uint32 Entry = 0;
     uint32 Quality = 0;
     std::string Name;
+};
+
+struct CreatureHit
+{
+    uint32 Entry = 0;
+    uint32 MinLevel = 0;
+    uint32 MaxLevel = 0;
+    std::string Name;
+};
+
+struct Location
+{
+    uint32 MapId = 0;
+    uint32 InstanceId = 0;
+    float X = 0.0f;
+    float Y = 0.0f;
+    float Z = 0.0f;
+    float Orientation = 0.0f;
+    uint32 PhaseId = 0;
+};
+
+enum class SpawnPosition : uint8
+{
+    Self,
+    Offset,
+    Map
+};
+
+struct SpawnPlace
+{
+    SpawnPosition Position = SpawnPosition::Self;
+    float Front = 0.0f;
+    float Right = 0.0f;
+    uint32 MapId = 0;
+    float X = 0.0f;
+    float Y = 0.0f;
 };
 
 struct DetachedAction
@@ -224,13 +263,25 @@ TC_GAME_API std::string_view TargetOpName(TargetOp op);
 
 TC_GAME_API Optional<TargetRequest> ParseTargetRequest(TargetOp op, Fields const& fields);
 
-TC_GAME_API Optional<ItemQuery> ParseItemQuery(Fields const& fields);
+TC_GAME_API Optional<SearchQuery> ParseSearchQuery(Fields const& fields);
 
-TC_GAME_API bool ItemNameMatches(std::string_view name, ItemQuery const& query);
+TC_GAME_API bool NameMatches(std::string_view name, SearchQuery const& query);
 
 TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
 
 TC_GAME_API void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit);
+
+TC_GAME_API Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits);
+
+TC_GAME_API void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit);
+
+TC_GAME_API Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response);
+
+TC_GAME_API std::pair<float, float> OffsetPoint(Location const& from, float front, float right);
+
+TC_GAME_API Optional<float> OffsetGround(float feetZ, float front, float right, std::function<float(float z, float searchDistance)> const& groundBelow);
+
+TC_GAME_API Location ClickedSpot(Location const& here, SpawnPlace const& place, float z);
 
 TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now);
 
@@ -272,7 +323,12 @@ public:
         virtual void Publish(EventKind const& event) = 0;
         virtual int64 Now() = 0;
         virtual void Detach(DetachedAction action) = 0;
-        virtual std::vector<ItemHit> FindItems(ItemQuery const& query) = 0;
+        virtual std::vector<ItemHit> FindItems(SearchQuery const& query) = 0;
+        virtual std::vector<CreatureHit> FindCreatures(SearchQuery const& query) = 0;
+        virtual Optional<Location> Whereabouts() = 0;
+        virtual std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) = 0;
+        virtual Optional<uint32> CreatureSpawnMap(uint64 spawnId) = 0;
+        virtual bool IsAdminTemporary(ObjectGuid guid) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -296,6 +352,17 @@ private:
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
     Message RunItemSearch(Message const& request, Clock::time_point now);
+    Message RunCreatureSearch(Message const& request, Clock::time_point now);
+    bool TakeSearchToken(Clock::time_point now);
+    Optional<Message> RunNearby(Message const& request, Clock::time_point now);
+    AdminRequest AdminRequestFor(Message const& request, Actor const& actor);
+    Optional<Message> OpenSpawner(Message const& request, std::string_view action, bool parsed);
+    Message RefuseSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
+    Message DenyPersistent(Message const& request, std::string_view action, std::string parameters, std::string_view reason);
+    Optional<Message> RunSpawn(Message const& request, Clock::time_point now);
+    Optional<Message> RunMoveSpawn(Message const& request);
+    Optional<Message> RunDeleteSpawn(Message const& request);
+    void AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
     void Audit(Message const& request, TargetOp op, std::string_view targetName, uint64 targetGuid, std::string parameters,
@@ -316,9 +383,17 @@ private:
         Optional<CharacterInfo> Info;
     };
 
+    struct Concluded
+    {
+        Message Answer;
+        Optional<AddonActionEvent> Event;
+    };
+
     struct InFlight
     {
         Message Request;
+        std::function<Concluded(AdminResponse const&)> Conclude;
+        bool Audited = false;
         TargetRequest Target;
         CharacterRef Character;
         Actor Operator;
@@ -333,7 +408,7 @@ private:
     uint32 _submitted = 0;
     uint64 _tokenMicros = RateLimitBurst * MicrosPerToken;
     Optional<Clock::time_point> _lastRefill;
-    uint64 _searchTokenMicros = ItemSearchBurst * MicrosPerToken;
+    uint64 _searchTokenMicros = SearchBurst * MicrosPerToken;
     Optional<Clock::time_point> _lastSearchRefill;
     bool _rateLimitAnswered = false;
     bool _helloCompleted = false;
@@ -361,7 +436,12 @@ public:
     void Publish(EventKind const& event) override;
     int64 Now() override;
     void Detach(DetachedAction action) override;
-    std::vector<ItemHit> FindItems(ItemQuery const& query) override;
+    std::vector<ItemHit> FindItems(SearchQuery const& query) override;
+    std::vector<CreatureHit> FindCreatures(SearchQuery const& query) override;
+    Optional<Location> Whereabouts() override;
+    std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) override;
+    Optional<uint32> CreatureSpawnMap(uint64 spawnId) override;
+    bool IsAdminTemporary(ObjectGuid guid) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

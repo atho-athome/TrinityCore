@@ -20,14 +20,18 @@
 #include "AdminApi.h"
 #include "AdminJson.h"
 #include "AdminService.h"
+#include "AdminSpawns.h"
 #include "CharacterCache.h"
 #include "ChatPackets.h"
+#include "CreatureData.h"
+#include "DB2Stores.h"
 #include "DatabaseEnv.h"
 #include "GameTime.h"
 #include "Group.h"
 #include "Language.h"
 #include "Log.h"
 #include "Map.h"
+#include "MapManager.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "PhasingHandler.h"
@@ -37,6 +41,7 @@
 #include "Ruleset.h"
 #include "StringConvert.h"
 #include "StringFormat.h"
+#include "TerrainMgr.h"
 #include "Util.h"
 #include "World.h"
 #include "WorldSession.h"
@@ -79,6 +84,16 @@ std::string_view TrimSpaces(std::string_view text)
     return text.substr(first, text.find_last_not_of(Whitespace) - first + 1);
 }
 
+bool AllDigits(std::string_view text)
+{
+    return std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+std::string_view GivenReason(Fields const& fields)
+{
+    return TrimSpaces(FindField(fields, "reason").value_or(""));
+}
+
 Optional<std::string> ReadReason(std::string_view raw)
 {
     std::string reason(TrimSpaces(raw));
@@ -98,7 +113,7 @@ Optional<std::string> ReadReason(std::string_view raw)
 
 Optional<uint32> ReadNumber(std::string_view text, uint32 max)
 {
-    if (text.empty() || text.size() > 10 || !std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
+    if (text.empty() || text.size() > 10 || !AllDigits(text))
         return {};
 
     Optional<uint64> number = Trinity::StringTo<uint64>(text);
@@ -293,11 +308,10 @@ Optional<ToolbarRequest> ParseToolbarRequest(ToolbarOp op, Fields const& fields)
             if (fields.size() != 1 || fields[0].first != "rate")
                 return {};
             std::string const& text = fields[0].second;
-            auto isDigit = [](char c) { return c >= '0' && c <= '9'; };
             std::string_view whole = std::string_view(text).substr(0, text.find('.'));
             std::string_view fraction = whole.size() < text.size() ? std::string_view(text).substr(whole.size() + 1) : std::string_view();
-            if (whole.empty() || !std::ranges::all_of(whole, isDigit) || (whole.size() < text.size() && fraction.empty())
-                || !std::ranges::all_of(fraction, isDigit))
+            if (whole.empty() || !AllDigits(whole) || (whole.size() < text.size() && fraction.empty())
+                || !AllDigits(fraction))
                 return {};
             Optional<float> rate = Trinity::StringTo<float>(text);
             if (!rate || *rate < 0.1f || *rate > 50.0f)
@@ -388,27 +402,27 @@ Optional<TargetRequest> ParseTargetRequest(TargetOp op, Fields const& fields)
     return request;
 }
 
-Optional<ItemQuery> ParseItemQuery(Fields const& fields)
+Optional<SearchQuery> ParseSearchQuery(Fields const& fields)
 {
     if (fields.size() != 1 || fields[0].first != "q")
         return {};
 
     std::string_view text = TrimSpaces(fields[0].second);
-    if (text.empty() || text.size() > MaxItemQueryBytes)
+    if (text.empty() || text.size() > MaxSearchQueryBytes)
         return {};
 
-    if (std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }))
+    if (AllDigits(text))
     {
         Optional<uint32> entry = ReadNumber(text, std::numeric_limits<uint32>::max());
         if (!entry)
             return {};
-        return ItemQuery{ .Entry = *entry };
+        return SearchQuery{ .Entry = *entry };
     }
 
-    if (text.size() < MinItemQueryBytes || std::ranges::any_of(text, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }))
+    if (text.size() < MinSearchQueryBytes || std::ranges::any_of(text, [](char c) { return uint8(c) < 0x20 || uint8(c) == 0x7F; }))
         return {};
 
-    ItemQuery query{ .Text = std::string(text) };
+    SearchQuery query{ .Text = std::string(text) };
     if (!Utf8toWStr(query.Text, query.Needle) || query.Needle.empty())
         return {};
 
@@ -416,7 +430,7 @@ Optional<ItemQuery> ParseItemQuery(Fields const& fields)
     return query;
 }
 
-bool ItemNameMatches(std::string_view name, ItemQuery const& query)
+bool NameMatches(std::string_view name, SearchQuery const& query)
 {
     return Utf8FitTo(name, query.Needle);
 }
@@ -424,20 +438,23 @@ bool ItemNameMatches(std::string_view name, ItemQuery const& query)
 Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
 {
     std::ranges::sort(hits, {}, &ItemHit::Entry);
-    std::size_t const count = std::min(hits.size(), MaxItemSearchHits);
+    std::size_t const count = std::min(hits.size(), MaxSearchHits);
 
     Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
-    if (hits.size() > MaxItemSearchHits)
+    if (hits.size() > MaxSearchHits)
         message.Payload.emplace_back("more", "1");
     for (std::size_t i = 0; i < count; ++i)
         message.Payload.emplace_back("i" + std::to_string(i + 1), Trinity::StringFormat("{},{},{}", hits[i].Entry, hits[i].Quality, hits[i].Name));
     return message;
 }
 
-void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
+namespace
 {
-    auto byEntry = [](ItemHit const& left, ItemHit const& right) { return left.Entry < right.Entry; };
-    if (hits.size() <= MaxItemSearchHits)
+template <typename Hit>
+void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
+{
+    auto byEntry = [](Hit const& left, Hit const& right) { return left.Entry < right.Entry; };
+    if (hits.size() <= MaxSearchHits)
     {
         hits.push_back(std::move(hit));
         std::ranges::push_heap(hits, byEntry);
@@ -450,6 +467,93 @@ void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
     std::ranges::pop_heap(hits, byEntry);
     hits.back() = std::move(hit);
     std::ranges::push_heap(hits, byEntry);
+}
+}
+
+void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
+{
+    KeepLowestHit(hits, std::move(hit));
+}
+
+Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits)
+{
+    std::ranges::sort(hits, {}, &CreatureHit::Entry);
+    std::size_t const count = std::min(hits.size(), MaxSearchHits);
+
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
+    if (hits.size() > MaxSearchHits)
+        message.Payload.emplace_back("more", "1");
+    for (std::size_t i = 0; i < count; ++i)
+        message.Payload.emplace_back("c" + std::to_string(i + 1),
+            Trinity::StringFormat("{},{},{},{}", hits[i].Entry, hits[i].MinLevel, hits[i].MaxLevel, hits[i].Name));
+    return message;
+}
+
+void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit)
+{
+    KeepLowestHit(hits, std::move(hit));
+}
+
+namespace
+{
+std::string_view LiveStateName(Trinity::Admin::LiveState state)
+{
+    switch (state)
+    {
+        case Trinity::Admin::LiveState::Alive:
+            return "alive";
+        case Trinity::Admin::LiveState::Dead:
+            return "dead";
+        case Trinity::Admin::LiveState::Respawning:
+            return "respawning";
+        case Trinity::Admin::LiveState::GridNotLoaded:
+            return "grid_not_loaded";
+        default:
+            return "not_spawned";
+    }
+}
+}
+
+std::pair<float, float> OffsetPoint(Location const& from, float front, float right)
+{
+    float const cosine = std::cos(from.Orientation);
+    float const sine = std::sin(from.Orientation);
+    return { from.X + front * cosine + right * sine, from.Y + front * sine - right * cosine };
+}
+
+Optional<float> OffsetGround(float feetZ, float front, float right, std::function<float(float z, float searchDistance)> const& groundBelow)
+{
+    constexpr float ClimbMargin = 2.0f;
+
+    float const rise = std::hypot(front, right) + ClimbMargin;
+    Optional<float> nearest;
+    for (float const ground : { groundBelow(feetZ + Z_OFFSET_FIND_HEIGHT, DEFAULT_HEIGHT_SEARCH), groundBelow(feetZ + rise, rise + DEFAULT_HEIGHT_SEARCH) })
+        if (ground > INVALID_HEIGHT && (!nearest || std::fabs(ground - feetZ) < std::fabs(*nearest - feetZ)))
+            nearest = ground;
+    return nearest;
+}
+
+Location ClickedSpot(Location const& here, SpawnPlace const& place, float z)
+{
+    if (place.MapId == here.MapId)
+        return Location{ .MapId = here.MapId, .InstanceId = here.InstanceId, .X = place.X, .Y = place.Y, .Z = z, .PhaseId = here.PhaseId };
+    return Location{ .MapId = place.MapId, .InstanceId = 0, .X = place.X, .Y = place.Y, .Z = z };
+}
+
+Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response)
+{
+    std::size_t const count = std::min(response.Spawns.size(), MaxNearbySpawns);
+    Message message{ .Id = id, .Op = "OK", .Payload = { { "count", std::to_string(count) } } };
+    if (response.Truncated || response.Spawns.size() > MaxNearbySpawns)
+        message.Payload.emplace_back("more", "1");
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        Trinity::Admin::SpawnInfo const& spawn = response.Spawns[i];
+        message.Payload.emplace_back("s" + std::to_string(i + 1), Trinity::StringFormat("{},{},{},{:.1f},{},{}",
+            spawn.Persistent ? spawn.SpawnId : 0, spawn.InWorld ? spawn.Guid : "", spawn.Entry, spawn.Distance, LiveStateName(spawn.State),
+            spawn.Name));
+    }
+    return message;
 }
 
 Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool sensitive, int64 now)
@@ -628,12 +732,344 @@ struct Settled
     AddonActionEvent Event;
 };
 
-AddonActionEvent ActionEvent(Message const& request, Actor const& actor, TargetOp op, std::string_view targetName, uint64 targetGuid,
+AddonActionEvent ActionEvent(Message const& request, Actor const& actor, std::string_view action, std::string_view targetName, uint64 targetGuid,
     std::string parameters, std::string_view reason, std::string_view result)
 {
     return AddonActionEvent{ .BattlenetAccountId = actor.BattlenetAccountId, .GameAccountId = actor.GameAccountId,
-        .CharacterGuid = actor.CharacterGuid, .Action = std::string(ActionName(op)), .TargetGuid = targetGuid, .TargetName = std::string(targetName),
+        .CharacterGuid = actor.CharacterGuid, .Action = std::string(action), .TargetGuid = targetGuid, .TargetName = std::string(targetName),
         .ParametersJson = std::move(parameters), .Reason = std::string(reason), .Result = std::string(result), .MessageId = request.Id };
+}
+
+AddonActionEvent ActionEvent(Message const& request, Actor const& actor, TargetOp op, std::string_view targetName, uint64 targetGuid,
+    std::string parameters, std::string_view reason, std::string_view result)
+{
+    return ActionEvent(request, actor, ActionName(op), targetName, targetGuid, std::move(parameters), reason, result);
+}
+
+struct SpawnOrder
+{
+    uint32 Entry = 0;
+    bool Persistent = false;
+    SpawnPlace Place;
+    std::string Reason;
+};
+
+bool HasExactly(Fields const& fields, std::initializer_list<std::string_view> keys)
+{
+    return fields.size() == keys.size() && std::ranges::all_of(keys, [&](std::string_view key)
+    {
+        return std::ranges::count_if(fields, [key](Field const& field) { return field.first == key; }) == 1;
+    });
+}
+
+Optional<float> ReadDecimal(std::string_view text)
+{
+    constexpr std::size_t MaxDecimalBytes = 16;
+    if (text.empty() || text.size() > MaxDecimalBytes)
+        return {};
+
+    std::string_view rest = text.starts_with('-') ? text.substr(1) : text;
+    std::size_t const point = rest.find('.');
+    std::string_view const whole = rest.substr(0, point);
+    std::string_view const fraction = point == std::string_view::npos ? std::string_view() : rest.substr(point + 1);
+    if (whole.empty() || !AllDigits(whole))
+        return {};
+    if (point != std::string_view::npos && (fraction.empty() || !AllDigits(fraction)))
+        return {};
+
+    Optional<float> value = Trinity::StringTo<float>(text);
+    if (!value || !std::isfinite(*value))
+        return {};
+    return *value;
+}
+
+Optional<SpawnOrder> ParseSpawnOrder(Fields const& fields)
+{
+    SpawnOrder order;
+    if (HasExactly(fields, { "entry", "persistent", "reason" }))
+        order.Place.Position = SpawnPosition::Self;
+    else if (HasExactly(fields, { "entry", "persistent", "reason", "front", "right" }))
+        order.Place.Position = SpawnPosition::Offset;
+    else if (HasExactly(fields, { "entry", "persistent", "reason", "map", "x", "y" }))
+        order.Place.Position = SpawnPosition::Map;
+    else
+        return {};
+
+    Optional<uint32> entry = ReadNumber(*FindField(fields, "entry"), std::numeric_limits<uint32>::max());
+    std::string_view const persistent = *FindField(fields, "persistent");
+    Optional<std::string> reason = ReadReason(*FindField(fields, "reason"));
+    if (!entry || (persistent != "0" && persistent != "1") || !reason)
+        return {};
+
+    order.Entry = *entry;
+    order.Persistent = persistent == "1";
+    order.Reason = std::move(*reason);
+
+    if (order.Place.Position == SpawnPosition::Offset)
+    {
+        constexpr float MaxOffset = 100.0f;
+        Optional<float> front = ReadDecimal(*FindField(fields, "front"));
+        Optional<float> right = ReadDecimal(*FindField(fields, "right"));
+        if (!front || !right || std::fabs(*front) > MaxOffset || std::fabs(*right) > MaxOffset || (*front == 0.0f && *right == 0.0f))
+            return {};
+        order.Place.Front = *front;
+        order.Place.Right = *right;
+    }
+    else if (order.Place.Position == SpawnPosition::Map)
+    {
+        std::string_view const map = *FindField(fields, "map");
+        Optional<uint32> mapId = !map.empty() && map.size() <= 10 && AllDigits(map)
+            ? Trinity::StringTo<uint32>(map) : Optional<uint32>();
+        Optional<float> x = ReadDecimal(*FindField(fields, "x"));
+        Optional<float> y = ReadDecimal(*FindField(fields, "y"));
+        if (!mapId || !x || !y)
+            return {};
+        order.Place.MapId = *mapId;
+        order.Place.X = *x;
+        order.Place.Y = *y;
+    }
+
+    return order;
+}
+
+std::string_view SpawnPositionName(SpawnPosition position)
+{
+    switch (position)
+    {
+        case SpawnPosition::Offset:
+            return "offset";
+        case SpawnPosition::Map:
+            return "map";
+        default:
+            return "self";
+    }
+}
+
+void WriteMapPoint(Trinity::Admin::JsonWriter& writer, uint32 mapId, Optional<uint32> instanceId, float x, float y)
+{
+    writer.Key("mapId");
+    writer.Uint(mapId);
+    if (instanceId)
+    {
+        writer.Key("instanceId");
+        writer.Uint(*instanceId);
+    }
+    writer.Key("x");
+    writer.Double(x);
+    writer.Key("y");
+    writer.Double(y);
+}
+
+void WriteSpot(Trinity::Admin::JsonWriter& writer, Location const& spot)
+{
+    WriteMapPoint(writer, spot.MapId, spot.InstanceId, spot.X, spot.Y);
+    writer.Key("z");
+    writer.Double(spot.Z);
+    writer.Key("orientation");
+    writer.Double(spot.Orientation);
+}
+
+struct SpawnKey
+{
+    bool Persistent = false;
+    uint64 SpawnId = 0;
+    std::string Guid;
+
+    static SpawnKey Of(Trinity::Admin::SpawnInfo const& spawn)
+    {
+        return { .Persistent = spawn.Persistent, .SpawnId = spawn.SpawnId, .Guid = spawn.Persistent ? std::string() : spawn.Guid };
+    }
+
+    Field AsField() const
+    {
+        if (Persistent)
+            return { "spawnid", std::to_string(SpawnId) };
+        return { "guid", Guid };
+    }
+
+    void Write(Trinity::Admin::JsonWriter& writer) const
+    {
+        if (Persistent)
+        {
+            writer.Key("spawnId");
+            writer.Uint64(SpawnId);
+        }
+        else
+        {
+            writer.Key("guid");
+            WriteString(writer, Guid);
+        }
+    }
+};
+
+std::string SpawnParameters(SpawnOrder const& order, Location const* spot, Trinity::Admin::SpawnInfo const* spawned)
+{
+    return ParametersJson([&](Trinity::Admin::JsonWriter& writer)
+    {
+        writer.Key("kind");
+        WriteString(writer, "creature");
+        writer.Key("entry");
+        writer.Uint(order.Entry);
+        writer.Key("persistent");
+        writer.Bool(order.Persistent);
+        writer.Key("position");
+        WriteString(writer, SpawnPositionName(order.Place.Position));
+        if (order.Place.Position == SpawnPosition::Offset)
+        {
+            writer.Key("front");
+            writer.Double(order.Place.Front);
+            writer.Key("right");
+            writer.Double(order.Place.Right);
+        }
+        if (spot)
+            WriteSpot(writer, *spot);
+        else if (order.Place.Position == SpawnPosition::Map)
+            WriteMapPoint(writer, order.Place.MapId, {}, order.Place.X, order.Place.Y);
+        if (spawned)
+        {
+            SpawnKey::Of(*spawned).Write(writer);
+            writer.Key("inWorld");
+            writer.Bool(spawned->InWorld);
+        }
+    });
+}
+
+ErrorCode SpawnerError(Rejection const& rejection)
+{
+    using Trinity::Admin::RejectionCode;
+    using Trinity::Admin::RejectionDetail;
+
+    switch (rejection.Detail)
+    {
+        case RejectionDetail::EntryNotFound:
+            return ErrorCode::CreatureNotFound;
+        case RejectionDetail::EntryNotSpawnable:
+            return ErrorCode::Invalid;
+        case RejectionDetail::MapNotPersistent:
+            return ErrorCode::MapNotPersistent;
+        case RejectionDetail::GridNotLoaded:
+            return ErrorCode::GridNotLoaded;
+        case RejectionDetail::InvalidDestination:
+            return ErrorCode::NoGround;
+        case RejectionDetail::SpawnNotFound:
+            return ErrorCode::SpawnNotFound;
+        default:
+            break;
+    }
+
+    switch (rejection.Code)
+    {
+        case RejectionCode::PermissionDenied:
+            return ErrorCode::PermissionDenied;
+        case RejectionCode::Unavailable:
+            return ErrorCode::Unavailable;
+        default:
+            return ErrorCode::Failed;
+    }
+}
+
+Message SpawnerRefusal(uint16 id, Rejection const& rejection, ErrorCode code)
+{
+    if (code == ErrorCode::PermissionDenied)
+        return PermissionDenied(id, rejection.RequiredPermission ? rejection.RequiredPermission : rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+    return ErrorMessage(code, id);
+}
+
+Settled SpawnerFailure(Message const& request, Actor const& actor, std::string_view action, std::string parameters, std::string_view reason,
+    AdminResponse const& response, std::string_view what)
+{
+    Rejection const* rejection = std::get_if<Rejection>(&response.Result);
+    Rejection const refusal = rejection ? *rejection : Rejection{ .Code = Trinity::Admin::RejectionCode::Internal };
+    ErrorCode const code = SpawnerError(refusal);
+    if (rejection)
+        TC_LOG_DEBUG("server.admin.addon", "FCADM: account {} could not {}: {}", actor.GameAccountId, what, rejection->Message);
+    return { SpawnerRefusal(request.Id, refusal, code), ActionEvent(request, actor, action, "", 0, std::move(parameters), reason, ErrorCodeName(code)) };
+}
+
+struct SpawnTarget
+{
+    uint64 SpawnId = 0;
+    ObjectGuid Guid;
+    std::string Reason;
+
+    SpawnKey Key() const
+    {
+        if (SpawnId)
+            return { .Persistent = true, .SpawnId = SpawnId };
+        return { .Guid = Guid.ToString() };
+    }
+};
+
+Optional<SpawnTarget> ParseSpawnTarget(Fields const& fields)
+{
+    SpawnTarget target;
+    if (HasExactly(fields, { "spawnid", "reason" }))
+    {
+        std::string_view const text = *FindField(fields, "spawnid");
+        if (text.empty() || text.size() > 20 || !AllDigits(text))
+            return {};
+        Optional<uint64> spawnId = Trinity::StringTo<uint64>(text);
+        if (!spawnId || *spawnId == 0)
+            return {};
+        target.SpawnId = *spawnId;
+    }
+    else if (HasExactly(fields, { "guid", "reason" }))
+    {
+        ObjectGuid const guid = ObjectGuid::FromString(*FindField(fields, "guid"));
+        if (guid == ObjectGuid::FromStringFailed || !guid.IsCreatureOrVehicle())
+            return {};
+        target.Guid = guid;
+    }
+    else
+        return {};
+
+    Optional<std::string> reason = ReadReason(*FindField(fields, "reason"));
+    if (!reason)
+        return {};
+    target.Reason = std::move(*reason);
+    return target;
+}
+
+void WriteSpawnTarget(Trinity::Admin::JsonWriter& writer, SpawnTarget const& target)
+{
+    writer.Key("kind");
+    WriteString(writer, "creature");
+    target.Key().Write(writer);
+}
+
+std::string MoveParameters(SpawnTarget const& target, Location const* spot, Trinity::Admin::SpawnInfo const* moved)
+{
+    return ParametersJson([&](Trinity::Admin::JsonWriter& writer)
+    {
+        WriteSpawnTarget(writer, target);
+        if (spot)
+            WriteSpot(writer, *spot);
+        if (moved)
+        {
+            writer.Key("inWorld");
+            writer.Bool(moved->InWorld);
+        }
+    });
+}
+
+std::string DeleteParameters(SpawnTarget const& target, Trinity::Admin::DeleteSpawnResponse const* deleted)
+{
+    return ParametersJson([&](Trinity::Admin::JsonWriter& writer)
+    {
+        WriteSpawnTarget(writer, target);
+        if (deleted)
+        {
+            writer.Key("entry");
+            writer.Uint(deleted->Spawn.Entry);
+            writer.Key("objectsRemoved");
+            writer.Uint(deleted->ObjectsRemoved);
+        }
+    });
+}
+
+std::string Coordinate(float value)
+{
+    return Trinity::StringFormat("{:.2f}", value);
 }
 
 Settled Settle(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
@@ -889,6 +1325,13 @@ bool TakeBucketToken(uint64& tokenMicros, Optional<Clock::time_point>& lastRefil
     tokenMicros -= MicrosPerToken;
     return true;
 }
+
+constexpr std::string_view UnstoredSearchOps[] = { "ITEMSEARCH", "NPCSEARCH", "NEARBY" };
+
+bool IsUnstoredSearch(std::string_view op)
+{
+    return std::ranges::find(UnstoredSearchOps, op) != std::ranges::end(UnstoredSearchOps);
+}
 }
 
 bool Channel::TakeToken(Clock::time_point now)
@@ -917,6 +1360,21 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
 
     if (request.Op == "ITEMSEARCH")
         return RunItemSearch(request, now);
+
+    if (request.Op == "NPCSEARCH")
+        return RunCreatureSearch(request, now);
+
+    if (request.Op == "NEARBY")
+        return RunNearby(request, now);
+
+    if (request.Op == "SPAWN")
+        return RunSpawn(request, now);
+
+    if (request.Op == "MOVESPAWN")
+        return RunMoveSpawn(request);
+
+    if (request.Op == "DELSPAWN")
+        return RunDeleteSpawn(request);
 
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
@@ -982,7 +1440,8 @@ bool Channel::Reply(Message const& request, Message answer, Clock::time_point no
     }
 
     bool caps = answer.Op == "CAPS";
-    if (request.Op != "ITEMSEARCH")
+    bool rateLimited = answer.Op == "ERR" && !answer.Payload.empty() && answer.Payload.front().second == ErrorCodeName(ErrorCode::RateLimited);
+    if (!IsUnstoredSearch(request.Op) && !rateLimited)
     {
         if (_answers.size() >= RememberedAnswers)
             _answers.pop_front();
@@ -1095,14 +1554,266 @@ Message Channel::RunItemSearch(Message const& request, Clock::time_point now)
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_ITEM_GRANT))
         return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_ITEM_GRANT);
 
-    Optional<ItemQuery> query = ParseItemQuery(request.Payload);
+    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
     if (!query)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
 
-    if (!TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, ItemSearchBurst, ItemSearchPerSecond))
+    if (!TakeSearchToken(now))
         return ErrorMessage(ErrorCode::RateLimited, request.Id);
 
     return ItemSearchMessage(request.Id, _session.FindItems(*query));
+}
+
+Message Channel::RunCreatureSearch(Message const& request, Clock::time_point now)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+
+    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
+    if (!query)
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    return CreatureSearchMessage(request.Id, _session.FindCreatures(*query));
+}
+
+bool Channel::TakeSearchToken(Clock::time_point now)
+{
+    return TakeBucketToken(_searchTokenMicros, _lastSearchRefill, now, SearchBurst, SearchPerSecond);
+}
+
+AdminRequest Channel::AdminRequestFor(Message const& request, Actor const& actor)
+{
+    return AdminRequest{ .Context = { .OperatorAccountId = actor.GameAccountId,
+        .RequestId = Trinity::StringFormat("addon:{}:{}:{}", actor.GameAccountId, request.Id, ++_submitted) } };
+}
+
+void Channel::AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code)
+{
+    if (!_session.AuditAvailable())
+        return;
+
+    _session.Publish(ActionEvent(request, _session.Operator(), action, "", 0, std::move(parameters), reason, ErrorCodeName(code)));
+}
+
+Optional<Message> Channel::OpenSpawner(Message const& request, std::string_view action, bool parsed)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
+    {
+        AuditSpawner(request, action, "{}", GivenReason(request.Payload), ErrorCode::PermissionDenied);
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+    }
+
+    if (!_session.AuditAvailable())
+    {
+        TC_LOG_WARN("server.admin", "FCADM: account {} cannot run {}: no Admin API event stream is listening to audit it",
+            _session.Operator().GameAccountId, request.Op);
+        return ErrorMessage(ErrorCode::Unavailable, request.Id);
+    }
+
+    if (!parsed)
+        return RefuseSpawner(request, action, "{}", GivenReason(request.Payload), ErrorCode::Invalid);
+
+    return {};
+}
+
+Message Channel::RefuseSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code)
+{
+    AuditSpawner(request, action, std::move(parameters), reason, code);
+    return ErrorMessage(code, request.Id);
+}
+
+Message Channel::DenyPersistent(Message const& request, std::string_view action, std::string parameters, std::string_view reason)
+{
+    AuditSpawner(request, action, std::move(parameters), reason, ErrorCode::PermissionDenied);
+    return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT);
+}
+
+Optional<Message> Channel::RunSpawn(Message const& request, Clock::time_point now)
+{
+    constexpr std::string_view Action = "spawn";
+    Optional<SpawnOrder> order = ParseSpawnOrder(request.Payload);
+    if (Optional<Message> refused = OpenSpawner(request, Action, order.has_value()))
+        return refused;
+
+    if (order->Persistent && !_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
+        return DenyPersistent(request, Action, SpawnParameters(*order, nullptr, nullptr), order->Reason);
+
+    if (order->Place.Position == SpawnPosition::Map)
+    {
+        Optional<Location> here = _session.Whereabouts();
+        if (here && here->MapId != order->Place.MapId && !TakeSearchToken(now))
+            return ErrorMessage(ErrorCode::RateLimited, request.Id);
+    }
+
+    std::variant<Location, ErrorCode> found = _session.SpawnSpot(order->Place);
+    if (ErrorCode const* code = std::get_if<ErrorCode>(&found))
+        return RefuseSpawner(request, Action, SpawnParameters(*order, nullptr, nullptr), order->Reason, *code);
+
+    Location const spot = std::get<Location>(found);
+    Actor const actor = _session.Operator();
+    AdminRequest admin = AdminRequestFor(request, actor);
+    admin.Op = Trinity::Admin::Operation::SpawnCreature;
+    admin.Spawn = { .Entry = order->Entry, .MapId = spot.MapId, .InstanceId = spot.InstanceId, .PositionX = spot.X, .PositionY = spot.Y,
+        .PositionZ = spot.Z, .Orientation = spot.Orientation, .Persistent = order->Persistent, .PhaseId = spot.PhaseId, .Reason = order->Reason };
+
+    _inFlight.push_back({ .Request = request, .Conclude = [request, actor, order = *order, spot](AdminResponse const& response) -> Concluded
+    {
+        if (SpawnResult const* result = std::get_if<SpawnResult>(&response.Result))
+        {
+            Trinity::Admin::SpawnInfo const& spawn = result->Spawn;
+            Message ok{ .Id = request.Id, .Op = "OK", .Payload = { { "entry", std::to_string(spawn.Entry) }, { "name", spawn.Name } } };
+            ok.Payload.push_back(SpawnKey::Of(spawn).AsField());
+            ok.Payload.insert(ok.Payload.end(), { { "map", std::to_string(spawn.MapId) }, { "x", Coordinate(spawn.PositionX) },
+                { "y", Coordinate(spawn.PositionY) }, { "z", Coordinate(spawn.PositionZ) } });
+            TC_LOG_INFO("server.admin", "FCADM: account {} spawned creature {} on map {}: {}", actor.GameAccountId, spawn.Entry, spawn.MapId,
+                order.Reason);
+            return { std::move(ok), ActionEvent(request, actor, "spawn", "", 0, SpawnParameters(order, &spot, &spawn), order.Reason, "success") };
+        }
+
+        Settled failed = SpawnerFailure(request, actor, "spawn", SpawnParameters(order, &spot, nullptr), order.Reason, response,
+            Trinity::StringFormat("spawn creature {}", order.Entry));
+        return { std::move(failed.Answer), std::move(failed.Event) };
+    }, .Audited = true, .Response = _session.Submit(admin) });
+    return {};
+}
+
+Optional<Message> Channel::RunMoveSpawn(Message const& request)
+{
+    constexpr std::string_view Action = "move_spawn";
+    Optional<SpawnTarget> target = ParseSpawnTarget(request.Payload);
+    if (Optional<Message> refused = OpenSpawner(request, Action, target.has_value()))
+        return refused;
+
+    if (target->SpawnId && !_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
+        return DenyPersistent(request, Action, MoveParameters(*target, nullptr, nullptr), target->Reason);
+
+    Optional<Location> here = _session.Whereabouts();
+    if (!here)
+        return RefuseSpawner(request, Action, MoveParameters(*target, nullptr, nullptr), target->Reason, ErrorCode::Failed);
+
+    if (target->SpawnId)
+    {
+        Optional<uint32> spawnMap = _session.CreatureSpawnMap(target->SpawnId);
+        if (!spawnMap)
+            return RefuseSpawner(request, Action, MoveParameters(*target, &*here, nullptr), target->Reason, ErrorCode::SpawnNotFound);
+        if (*spawnMap != here->MapId)
+            return RefuseSpawner(request, Action, MoveParameters(*target, &*here, nullptr), target->Reason, ErrorCode::Failed);
+    }
+    else if (target->Guid.GetMapId() != here->MapId || !_session.IsAdminTemporary(target->Guid))
+        return RefuseSpawner(request, Action, MoveParameters(*target, &*here, nullptr), target->Reason, ErrorCode::Failed);
+
+    Actor const actor = _session.Operator();
+    AdminRequest admin = AdminRequestFor(request, actor);
+    admin.Op = Trinity::Admin::Operation::MoveSpawn;
+    admin.MoveSpawn = { .Spawn = { .Kind = Trinity::Admin::SpawnKind::Creature, .SpawnId = target->SpawnId, .Guid = target->Guid,
+        .MapId = here->MapId, .InstanceId = here->InstanceId }, .PositionX = here->X, .PositionY = here->Y, .PositionZ = here->Z,
+        .Orientation = here->Orientation, .Reason = target->Reason };
+
+    _inFlight.push_back({ .Request = request, .Conclude = [request, actor, target = *target, here = *here](AdminResponse const& response) -> Concluded
+    {
+        Field const key = target.Key().AsField();
+        if (SpawnResult const* moved = std::get_if<SpawnResult>(&response.Result))
+        {
+            Message ok{ .Id = request.Id, .Op = "OK", .Payload = { key, { "x", Coordinate(moved->Spawn.PositionX) },
+                { "y", Coordinate(moved->Spawn.PositionY) }, { "z", Coordinate(moved->Spawn.PositionZ) } } };
+            TC_LOG_INFO("server.admin", "FCADM: account {} moved creature spawn {}: {}", actor.GameAccountId, key.second, target.Reason);
+            return { std::move(ok), ActionEvent(request, actor, "move_spawn", "", 0, MoveParameters(target, &here, &moved->Spawn), target.Reason,
+                "success") };
+        }
+
+        Settled failed = SpawnerFailure(request, actor, "move_spawn", MoveParameters(target, &here, nullptr), target.Reason, response,
+            Trinity::StringFormat("change creature spawn {}", key.second));
+        return { std::move(failed.Answer), std::move(failed.Event) };
+    }, .Audited = true, .Response = _session.Submit(admin) });
+    return {};
+}
+
+Optional<Message> Channel::RunDeleteSpawn(Message const& request)
+{
+    constexpr std::string_view Action = "delete_spawn";
+    Optional<SpawnTarget> target = ParseSpawnTarget(request.Payload);
+    if (Optional<Message> refused = OpenSpawner(request, Action, target.has_value()))
+        return refused;
+
+    if (target->SpawnId && !_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
+        return DenyPersistent(request, Action, DeleteParameters(*target, nullptr), target->Reason);
+
+    Optional<Location> here = _session.Whereabouts();
+    if (!here)
+        return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::Failed);
+
+    if (target->SpawnId)
+    {
+        Optional<uint32> spawnMap = _session.CreatureSpawnMap(target->SpawnId);
+        if (!spawnMap)
+            return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::SpawnNotFound);
+        if (*spawnMap != here->MapId)
+            return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::Failed);
+    }
+    else if (!_session.IsAdminTemporary(target->Guid))
+        return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::Failed);
+
+    Actor const actor = _session.Operator();
+    AdminRequest admin = AdminRequestFor(request, actor);
+    admin.Op = Trinity::Admin::Operation::DeleteSpawn;
+    admin.DeleteSpawn = { .Spawn = { .Kind = Trinity::Admin::SpawnKind::Creature, .SpawnId = target->SpawnId, .Guid = target->Guid,
+        .MapId = target->SpawnId ? 0 : here->MapId, .InstanceId = target->SpawnId ? 0 : here->InstanceId }, .Reason = target->Reason };
+
+    _inFlight.push_back({ .Request = request, .Conclude = [request, actor, target = *target](AdminResponse const& response) -> Concluded
+    {
+        Field const key = target.Key().AsField();
+        if (DeleteSpawnResponse const* deleted = std::get_if<DeleteSpawnResponse>(&response.Result))
+        {
+            Message ok{ .Id = request.Id, .Op = "OK", .Payload = { key, { "entry", std::to_string(deleted->Spawn.Entry) },
+                { "removed", std::to_string(deleted->ObjectsRemoved) } } };
+            TC_LOG_INFO("server.admin", "FCADM: account {} deleted creature spawn {}: {}", actor.GameAccountId, key.second, target.Reason);
+            return { std::move(ok), ActionEvent(request, actor, "delete_spawn", "", 0, DeleteParameters(target, deleted), target.Reason, "success") };
+        }
+
+        Settled failed = SpawnerFailure(request, actor, "delete_spawn", DeleteParameters(target, nullptr), target.Reason, response,
+            Trinity::StringFormat("change creature spawn {}", key.second));
+        return { std::move(failed.Answer), std::move(failed.Event) };
+    }, .Audited = true, .Response = _session.Submit(admin) });
+    return {};
+}
+
+Optional<Message> Channel::RunNearby(Message const& request, Clock::time_point now)
+{
+    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
+        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
+
+    if (request.Payload.size() != 1 || request.Payload[0].first != "radius")
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    Optional<uint32> radius = ReadNumber(request.Payload[0].second, MaxNearbyRadius);
+    if (!radius)
+        return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
+
+    Optional<Location> here = _session.Whereabouts();
+    if (!here)
+        return ErrorMessage(ErrorCode::Failed, request.Id);
+
+    AdminRequest admin = AdminRequestFor(request, _session.Operator());
+    admin.Op = Trinity::Admin::Operation::ListSpawnsNear;
+    admin.ListSpawnsNear = { .MapId = here->MapId, .InstanceId = here->InstanceId, .PositionX = here->X, .PositionY = here->Y,
+        .PositionZ = here->Z, .Radius = float(*radius), .Limit = uint32(MaxNearbySpawns), .Kind = Trinity::Admin::SpawnKind::Creature };
+
+    _inFlight.push_back({ .Request = request, .Conclude = [id = request.Id](AdminResponse const& response) -> Concluded
+    {
+        if (ListSpawnsNearResponse const* list = std::get_if<ListSpawnsNearResponse>(&response.Result))
+            return { NearbyMessage(id, *list), {} };
+        if (Rejection const* rejection = std::get_if<Rejection>(&response.Result);
+            rejection && rejection->Code == Trinity::Admin::RejectionCode::PermissionDenied)
+            return { PermissionDenied(id, rejection->RequiredPermission ? rejection->RequiredPermission : rbac::RBAC_PERM_ADMIN_WORLD_SPAWN), {} };
+        return { ErrorMessage(ErrorCode::Failed, id), {} };
+    }, .Response = _session.Submit(admin) });
+    return {};
 }
 
 void Channel::Update(Clock::time_point now)
@@ -1139,7 +1850,15 @@ void Channel::Update(Clock::time_point now)
         {
             AdminResponse response = finished.Response.valid() ? finished.Response.get()
                 : AdminResponse{ .Result = Rejection{ .Code = Trinity::Admin::RejectionCode::Unavailable } };
-            answer = Finish(finished.Request, finished.Target, finished.Character, finished.Operator, response);
+            if (finished.Conclude)
+            {
+                Concluded concluded = finished.Conclude(response);
+                if (concluded.Event && _session.AuditAvailable())
+                    _session.Publish(std::move(*concluded.Event));
+                answer = std::move(concluded.Answer);
+            }
+            else
+                answer = Finish(finished.Request, finished.Target, finished.Character, finished.Operator, response);
         }
 
         Reply(finished.Request, std::move(answer), now);
@@ -1162,6 +1881,18 @@ Channel::~Channel()
         if (running.Loaded || !running.Response.valid())
             continue;
 
+        if (running.Conclude)
+        {
+            if (!running.Audited)
+                continue;
+
+            _session.Detach({ .Response = std::move(running.Response), .Audit = [conclude = running.Conclude](AdminResponse const& response)
+            {
+                return conclude(response).Event.value_or(AddonActionEvent{});
+            } });
+            continue;
+        }
+
         _session.Detach({ .Response = std::move(running.Response), .Audit = [request = running.Request, target = running.Target,
             character = running.Character, actor = running.Operator](AdminResponse const& response)
         {
@@ -1174,7 +1905,7 @@ void Channel::AuditRefusal(Message const& request, TargetOp op, ErrorCode code)
 {
     std::string name(FindField(request.Payload, "name").value_or(""));
     Optional<CharacterRef> character = name.empty() ? Optional<CharacterRef>() : _session.FindCharacter(name);
-    Audit(request, op, name, character ? character->Guid : 0, "{}", TrimSpaces(FindField(request.Payload, "reason").value_or("")),
+    Audit(request, op, name, character ? character->Guid : 0, "{}", GivenReason(request.Payload),
         ErrorCodeName(code));
 }
 
@@ -1541,7 +2272,7 @@ void WorldSessionChannel::Detach(DetachedAction action)
     sAdminService.Detach(std::move(action));
 }
 
-std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
+std::vector<ItemHit> WorldSessionChannel::FindItems(SearchQuery const& query)
 {
     LocaleConstant const locale = _worldSession.GetSessionDbcLocale();
     auto hit = [locale](ItemTemplate const& item)
@@ -1558,8 +2289,142 @@ std::vector<ItemHit> WorldSessionChannel::FindItems(ItemQuery const& query)
     }
 
     for (auto const& [entry, item] : sObjectMgr->GetItemTemplateStore())
-        if (ItemNameMatches(item.GetName(locale), query))
+        if (NameMatches(item.GetName(locale), query))
             KeepItemHit(hits, hit(item));
+    return hits;
+}
+
+Optional<Location> WorldSessionChannel::Whereabouts()
+{
+    Player* player = _worldSession.GetPlayer();
+    if (!player || !player->IsInWorld() || player->IsBeingTeleported())
+        return {};
+
+    uint32 phaseId = 0;
+    for (PhaseShift::PhaseRef const& phase : player->GetPhaseShift().GetPhases())
+    {
+        if (!phase.IsPersonal())
+        {
+            phaseId = phase.Id;
+            break;
+        }
+    }
+
+    return Location{ .MapId = player->GetMapId(), .InstanceId = player->GetInstanceId(), .X = player->GetPositionX(), .Y = player->GetPositionY(),
+        .Z = player->GetPositionZ(), .Orientation = player->GetOrientation(), .PhaseId = phaseId };
+}
+
+Optional<uint32> WorldSessionChannel::CreatureSpawnMap(uint64 spawnId)
+{
+    CreatureData const* data = sObjectMgr->GetCreatureData(spawnId);
+    if (!data)
+        return {};
+    return data->mapId;
+}
+
+bool WorldSessionChannel::IsAdminTemporary(ObjectGuid guid)
+{
+    return Trinity::Admin::IsAdminTemporaryCreature(guid);
+}
+
+std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace const& place)
+{
+    constexpr float ClickSearchDistance = MAX_HEIGHT * 2.0f;
+
+    Player* player = _worldSession.GetPlayer();
+    Optional<Location> here = Whereabouts();
+    if (!player || !here)
+        return ErrorCode::Failed;
+
+    switch (place.Position)
+    {
+        case SpawnPosition::Self:
+            return *here;
+        case SpawnPosition::Offset:
+        {
+            auto [x, y] = OffsetPoint(*here, place.Front, place.Right);
+            if (!MapManager::IsValidMapCoord(here->MapId, x, y))
+                return ErrorCode::NoGround;
+
+            Optional<float> const z = OffsetGround(here->Z, place.Front, place.Right, [player, x, y](float probeZ, float searchDistance)
+            {
+                return player->GetMap()->GetHeight(player->GetPhaseShift(), x, y, probeZ, true, searchDistance);
+            });
+            if (!z)
+                return ErrorCode::NoGround;
+
+            return Location{ .MapId = here->MapId, .InstanceId = here->InstanceId, .X = x, .Y = y, .Z = *z, .Orientation = here->Orientation,
+                .PhaseId = here->PhaseId };
+        }
+        case SpawnPosition::Map:
+        {
+            if (!MapManager::IsValidMapCoord(place.MapId, place.X, place.Y))
+                return sMapStore.LookupEntry(place.MapId) ? ErrorCode::NoGround : ErrorCode::Invalid;
+
+            if (place.MapId == here->MapId)
+            {
+                float const z = player->GetMap()->GetHeight(player->GetPhaseShift(), place.X, place.Y, MAX_HEIGHT, true, ClickSearchDistance);
+                if (z <= INVALID_HEIGHT)
+                    return ErrorCode::NoGround;
+
+                return ClickedSpot(*here, place, z);
+            }
+
+            MapEntry const* map = sMapStore.LookupEntry(place.MapId);
+            if (!map || !map->IsWorldMap() || map->IsGarrison() || sObjectMgr->IsTransportMap(place.MapId))
+                return ErrorCode::Invalid;
+
+            std::shared_ptr<TerrainInfo> terrain = sTerrainMgr.LoadTerrain(place.MapId);
+            if (!terrain)
+                return ErrorCode::NoGround;
+
+            float const z = terrain->GetStaticHeight(PhasingHandler::GetEmptyPhaseShift(), place.MapId, place.X, place.Y, MAX_HEIGHT, true,
+                ClickSearchDistance);
+            if (z <= INVALID_HEIGHT)
+                return ErrorCode::NoGround;
+
+            return ClickedSpot(*here, place, z);
+        }
+    }
+
+    return ErrorCode::Invalid;
+}
+
+std::vector<CreatureHit> WorldSessionChannel::FindCreatures(SearchQuery const& query)
+{
+    LocaleConstant const locale = _worldSession.GetSessionDbLocaleIndex();
+    auto nameOf = [locale](CreatureTemplate const& creature) -> std::string const&
+    {
+        if (CreatureLocale const* localized = sObjectMgr->GetCreatureLocale(creature.Entry))
+            if (localized->Name.size() > std::size_t(locale) && !localized->Name[locale].empty())
+                return localized->Name[locale];
+        return creature.Name;
+    };
+    auto hit = [&nameOf](CreatureTemplate const& creature)
+    {
+        CreatureHit found{ .Entry = creature.Entry, .Name = nameOf(creature) };
+        if (CreatureDifficulty const* difficulty = creature.GetDifficulty(DIFFICULTY_NONE))
+        {
+            if (Optional<ContentTuningLevels> levels = sDB2Manager.GetContentTuningData(difficulty->ContentTuningID, {}))
+            {
+                found.MinLevel = uint32(std::max<int16>(levels->MinLevel, 0));
+                found.MaxLevel = uint32(std::max<int16>(levels->MaxLevel, 0));
+            }
+        }
+        return found;
+    };
+
+    std::vector<CreatureHit> hits;
+    if (query.Entry)
+    {
+        if (CreatureTemplate const* creature = sObjectMgr->GetCreatureTemplate(query.Entry))
+            hits.push_back(hit(*creature));
+        return hits;
+    }
+
+    for (auto const& [entry, creature] : sObjectMgr->GetCreatureTemplates())
+        if (NameMatches(nameOf(creature), query))
+            KeepCreatureHit(hits, hit(creature));
     return hits;
 }
 

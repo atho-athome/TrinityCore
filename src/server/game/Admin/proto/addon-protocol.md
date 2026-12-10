@@ -80,16 +80,21 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
 - Per session at most **20 frames per second** on average with bursts of up to **40** (token bucket, 40 tokens,
   20 per second). Frames over the limit are dropped. The first dropped frame of a burst is answered with
   `ERR code=rate_limited` (id of that frame); the next ones get no answer until the bucket has tokens again.
-- `ITEMSEARCH` searches the item templates on the game thread, so it has its own, stricter limit on top of that:
-  at most **2 searches per second** on average with bursts of up to **8** per session (token bucket, 8 tokens,
-  2 per second). A search over it is answered with `ERR code=rate_limited` (id of that request) every time and searches
-  nothing; a request refused with `permission_denied` or `invalid` takes no search token.
+- `ITEMSEARCH`, `NPCSEARCH` and `NEARBY` search on the game thread, so they share their own, stricter limit on top
+  of that: at most **2 searches per second** on average with bursts of up to **8** per session (token bucket, 8
+  tokens, 2 per second, one bucket for all three). A search over it is answered with `ERR code=rate_limited` (id of that request) every time and searches
+  nothing; a request refused with `permission_denied` or `invalid` takes no search token. A `SPAWN` clicked on the
+  world map of another map than the sender's loads that map's terrain on the game thread, so it takes a token from
+  the same bucket and is answered with `ERR code=rate_limited` (not audited, nothing spawned) when the bucket is
+  empty; every other `SPAWN` takes none.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
   its id is among the stored ones (a different op or payload, or later than 30 seconds).
-- Answers to `ITEMSEARCH` are not stored and do not count towards the 16, so searching cannot push the answer to a
-  `GIVEITEM` or another action out before its retry; a repeated `ITEMSEARCH` is searched again.
+- Answers to `ITEMSEARCH`, `NPCSEARCH` and `NEARBY` are not stored and do not count towards the 16, so searching
+  cannot push the answer to a `GIVEITEM` or another action out before its retry; a repeated search is searched again.
+  An `ERR code=rate_limited` answer is not stored either, so the retry of a `SPAWN` refused that way is run once the
+  bucket has tokens again.
 - An exact repeat (same id, op and payload) of a request whose answer is still pending (`CHARINFO` and the target
   actions below wait for the database or the Admin service) is dropped without an answer; the original request is
   answered once it finishes.
@@ -117,6 +122,11 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `already_banned` | `BAN`: the account, character or IP is already banned                         |
 | `ip_not_known` | `BAN target=ip`: the account has no last IP to ban                              |
 | `item_not_found` | `GIVEITEM`: no item has that entry                                            |
+| `creature_not_found` | `SPAWN`: no creature has that entry                                       |
+| `spawn_not_found` | `MOVESPAWN`, `DELSPAWN`: no spawn has that spawn id or guid                  |
+| `no_ground`    | `SPAWN`: the map has no ground at that point                                    |
+| `grid_not_loaded` | `SPAWN`: a temporary spawn into a grid that is not loaded                    |
+| `map_not_persistent` | `SPAWN`: a persistent spawn on a map that cannot hold one                 |
 | `unavailable`  | the worldserver cannot run or audit the action now (no audit stream, Admin service stopped or failing) |
 
 ## Operations
@@ -135,7 +145,7 @@ up to 3 tries).
 
 | Field   | Value                                                                                                     |
 |---------|-----------------------------------------------------------------------------------------------------------|
-| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.20`   |
+| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.21`   |
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 
@@ -265,7 +275,86 @@ Both need `ADMIN_ADDON_USE` (1101) and `ADMIN_ITEM_GRANT` (1109); without 1109 t
 | `more`             | `1`, only when more than 20 items matched                                                  |
 | `i1`..`i<count>`   | hits by entry ascending, at most 20: `entry,quality,name` with the quality as a number `0`..`7`; the name is the last item and may contain commas |
 
-### `OK` (worldserver -> addon, answer to a toolbar, target panel or item grant operation)
+### NPC spawner operations (addon -> worldserver)
+
+Each needs `ADMIN_ADDON_USE` (1101) and `ADMIN_WORLD_SPAWN` (1110); without 1110 the answer is
+`ERR code=permission_denied;perm=1110` and nothing runs. A spawn that is or would be persistent (`SPAWN` with
+`persistent=1`, `MOVESPAWN` and `DELSPAWN` with `spawnid`) also needs `ADMIN_WORLD_SPAWN_PERSISTENT` (1121), checked
+after 1110: without it `ERR code=permission_denied;perm=1121`. A request must carry exactly the fields listed,
+otherwise `ERR code=invalid`. Only creatures; game objects stay in the web panel.
+
+| `op`        | Fields | Effect | `OK` fields |
+|-------------|--------|--------|-------------|
+| `NPCSEARCH` | `q` | searches the creature templates like `ITEMSEARCH` the items, see below | see below |
+| `SPAWN`     | `entry`, `persistent` (`0` or `1`), `reason`, and for the position either nothing, or `front` and `right`, or `map`, `x` and `y` | Admin-API `SpawnCreature`, see below | `entry`, `name`, `spawnid` (persistent) or `guid` (temporary), `map`, `x`, `y`, `z` |
+| `NEARBY`    | `radius` | Admin-API `ListSpawnsNear` for creatures around the sender's position, nearest first | see below |
+| `MOVESPAWN` | `spawnid` or `guid`, `reason` | Admin-API `MoveSpawn` to the sender's position and orientation (like `.npc move`) | `spawnid` or `guid`, `x`, `y`, `z` |
+| `DELSPAWN`  | `spawnid` or `guid`, `reason` | Admin-API `DeleteSpawn` | `spawnid` or `guid`, `entry`, `removed` (objects removed from the world) |
+
+- `NPCSEARCH`: `q` as for `ITEMSEARCH` (digits only: the creature with that entry, 0 or 1 hit; otherwise at least
+  3 bytes, matched case-insensitively against the creature name in the session's locale, falling back to enUS),
+  at most 20 hits by entry ascending. It shares the search limit of `ITEMSEARCH` (2 per second, bursts of 8,
+  one bucket for `ITEMSEARCH`, `NPCSEARCH` and `NEARBY`), is not audited, needs no audit stream, and its answers
+  are not stored for repeats.
+- `SPAWN` position, always on the sender's map and phase unless clicked on the world map on another map:
+  - no position field: the sender's position and orientation;
+  - `front`, `right`: that many yards in front of and to the right of the sender (negative: behind, to the left),
+    each an optional `-`, digits and optionally `.` and digits, `-100` to `100`, not both `0`; orientation the
+    sender's; `z` is the map height at that point, searched down from the sender's height and from as high above
+    it as the offset is long (a climb of up to 45 degrees, plus 2 yards), whichever ground lies nearer to the
+    sender's height (uphill ground, but indoors the floor rather than the roof);
+  - `map`, `x`, `y` (world map click, `C_Map.GetWorldPosFromMapPos`): `map` digits, `x` and `y` an optional `-`,
+    digits and optionally `.` and digits; on the sender's map in the sender's instance and phase, otherwise the map
+    must be a world map (no instance, battleground or arena) and the spawn goes into its base map in phase `0`; `z` is the highest ground
+    at that point from the map height (terrain and buildings), orientation `0`.
+  - No ground at the point (or outside the map): `ERR code=no_ground`. A temporary spawn into a grid that is not
+    loaded: `ERR code=grid_not_loaded` (a persistent spawn there is written to the database and appears at grid
+    load). A persistent spawn on a map that cannot hold one (instance, battleground, arena):
+    `ERR code=map_not_persistent`. An unknown creature: `ERR code=creature_not_found`; one that cannot be spawned:
+    `invalid`.
+  - `persistent=0` spawns until the next restart, `persistent=1` also writes the `creature` row like `.npc add`.
+- `spawnid`: digits, the database spawn id of a persistent spawn. `guid`: the object guid of a temporary creature
+  as `NEARBY` and `SPAWN` send it; it must be on the sender's map and instance. Unknown: `ERR code=spawn_not_found`.
+  `MOVESPAWN` and `DELSPAWN` of a `spawnid` need the sender on the spawn's map, otherwise `ERR code=failed`;
+  `MOVESPAWN` of a `guid` needs the sender on the map in the guid, otherwise `failed`. A `guid` must name a
+  creature the Admin-API spawned itself (`SPAWN` or the panel's `SpawnCreature`, until it is deleted or the
+  worldserver restarts); any other creature (a script or encounter summon, a pet) is answered with `failed` without
+  asking the Admin-API. `DELSPAWN` of such a `guid` from another map: `ERR code=spawn_not_found`.
+- `NEARBY`: `radius` digits, `1` to `250` yards. Not audited, no audit stream, shares the search limit, answers not
+  stored.
+- `reason` as for the target panel operations: 1 to 255 bytes after trimming, mandatory.
+- `SPAWN`, `MOVESPAWN` and `DELSPAWN` are audited like the target panel actions: the event `addon_action` (14) with
+  the action `spawn`, `move_spawn` or `delete_spawn`, no target character (guid `0`, empty name), the reason and the
+  result (`success` or the error code). Parameters, without the fields not known yet:
+  - `spawn`: `{"kind":"creature","entry":N,"persistent":B,"position":"self"|"offset"|"map","front":F,"right":F,
+    "mapId":N,"instanceId":N,"x":F,"y":F,"z":F,"orientation":F,"spawnId":N|"guid":S,"inWorld":B}` (`front` and
+    `right` only for `offset`; `spawnId` or `guid` and `inWorld` on success);
+  - `move_spawn`: `{"kind":"creature","spawnId":N|"guid":S,"mapId":N,"instanceId":N,"x":F,"y":F,"z":F,
+    "orientation":F,"inWorld":B}` (`inWorld` on success);
+  - `delete_spawn`: `{"kind":"creature","spawnId":N|"guid":S,"entry":N,"objectsRemoved":N}` (`entry` and
+    `objectsRemoved` on success);
+  - an `invalid` request `{}`.
+  Without an audit stream they are not run and get `ERR code=unavailable`, which is only logged.
+
+### `OK` to `NPCSEARCH`
+
+| Field              | Content                                                                                    |
+|--------------------|--------------------------------------------------------------------------------------------|
+| `count`            | number of hits sent, `0` when nothing matched                                              |
+| `more`             | `1`, only when more than 20 creatures matched                                              |
+| `c1`..`c<count>`   | hits by entry ascending, at most 20: `entry,minlevel,maxlevel,name`; the name is the last item and may contain commas |
+
+### `OK` to `NEARBY`
+
+| Field              | Content                                                                                    |
+|--------------------|--------------------------------------------------------------------------------------------|
+| `count`            | number of spawns sent, `0` when none                                                       |
+| `more`             | `1`, only when more than 20 creature spawns are in the radius                              |
+| `s1`..`s<count>`   | nearest first, at most 20: `spawnid,guid,entry,dist,state,name`; `spawnid` `0` for a temporary spawn, `guid` empty when the creature is not in the world, `dist` in yards with one decimal, `state` `alive`, `dead`, `respawning`, `grid_not_loaded` or `not_spawned`; the name is the last item and may contain commas |
+
+Positions in `OK` (`x`, `y`, `z`) have two decimals.
+
+### `OK` (worldserver -> addon, answer to a toolbar, target panel, item grant or NPC spawner operation)
 
 Carries the id of the request and the fields of the tables above.
 

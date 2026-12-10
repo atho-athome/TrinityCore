@@ -331,6 +331,18 @@ Optional<Refusal> CheckPersistentRef(std::string_view field, SpawnRef const& ref
     return {};
 }
 
+TemporaryCreatures& AdminTemporaries()
+{
+    static TemporaryCreatures temporaries;
+    return temporaries;
+}
+
+bool CreatureAlive(ObjectGuid guid, uint32 instanceId)
+{
+    Map* map = sMapMgr->FindMap(guid.GetMapId(), instanceId);
+    return map && map->GetCreature(guid);
+}
+
 Optional<Refusal> FindTemporaryMap(std::string_view field, SpawnRef const& ref, Map*& map)
 {
     map = sMapMgr->FindMap(ref.MapId, ref.InstanceId);
@@ -423,6 +435,7 @@ SpawnOutcome SpawnTemporary(std::string_view field, SpawnKind kind, SpawnRequest
         if (spawn.PhaseId)
             PhasingHandler::AddPhase(summon, spawn.PhaseId, true);
 
+        AdminTemporaries().Add(summon->GetGUID(), map->GetInstanceId(), CreatureAlive);
         return DescribeTemporary(SpawnKind::Creature, static_cast<Creature const&>(*summon));
     }
 
@@ -879,6 +892,7 @@ AdminResponse HandleDeleteSpawn(AdminRequest const& request)
                 return Refuse(request, std::move(*refusal));
 
             response.Spawn = DescribeTemporary(SpawnKind::Creature, *creature);
+            AdminTemporaries().Remove(creature->GetGUID());
             if (TempSummon* summon = creature->ToTempSummon())
                 summon->UnSummon();
             else
@@ -964,6 +978,21 @@ AdminResponse HandleListSpawnsNear(AdminRequest const& request)
         found.resize(list.Limit);
     response.Spawns = std::move(found);
     return { .RequestId = request.Context.RequestId, .Result = std::move(response) };
+}
+
+void TemporaryCreatures::Add(ObjectGuid guid, uint32 instanceId, std::function<bool(ObjectGuid guid, uint32 instanceId)> const& alive)
+{
+    if (_known.size() >= _pruneAt)
+    {
+        std::erase_if(_known, [&alive](auto const& known) { return !alive(known.first, known.second); });
+        _pruneAt = std::max(PruneAt, _known.size() * 2);
+    }
+    _known[guid] = instanceId;
+}
+
+bool IsAdminTemporaryCreature(ObjectGuid guid)
+{
+    return AdminTemporaries().Contains(guid);
 }
 
 std::variant<LocatedSpawn, AdminResponse> LocateSpawn(AdminRequest const& request, std::string_view field, std::string_view spawnField, SpawnRef const& ref)
