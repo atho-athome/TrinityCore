@@ -127,6 +127,7 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `no_ground`    | `SPAWN`: the map has no ground at that point                                    |
 | `grid_not_loaded` | `SPAWN`: a temporary spawn into a grid that is not loaded                    |
 | `map_not_persistent` | `SPAWN`: a persistent spawn on a map that cannot hold one                 |
+| `no_target`    | `INSPECT`: no creature selected, or no gameobject within 30 yards               |
 | `unavailable`  | the worldserver cannot run or audit the action now (no audit stream, Admin service stopped or failing) |
 
 ## Operations
@@ -354,7 +355,49 @@ otherwise `ERR code=invalid`. Only creatures; game objects stay in the web panel
 
 Positions in `OK` (`x`, `y`, `z`) have two decimals.
 
-### `OK` (worldserver -> addon, answer to a toolbar, target panel, item grant or NPC spawner operation)
+### Inspector operations (addon -> worldserver)
+
+`INSPECT` needs `ADMIN_ADDON_USE` (1101) and `ADMIN_CONTENT_VIEW` (1117); without 1117 the answer is
+`ERR code=permission_denied;perm=1117` and nothing is read. A request must carry exactly the field `kind`, otherwise
+`ERR code=invalid`.
+
+| `kind`       | Inspected object                                                                              |
+|--------------|-----------------------------------------------------------------------------------------------|
+| `creature`   | the sender's current selection; it must be a creature in the world on the sender's map and not a pet of a player |
+| `gameobject` | the nearest gameobject in the world within 30 yards of the sender                             |
+
+- Without such an object the answer is `ERR code=no_target`.
+- The values are read the same way as the Admin-API operations `GetTemplate`, `GetLiveObject` and `GetAuras`.
+- `INSPECT` is not audited. After an `OK` it publishes the event `addon_entity_inspected` (16) with the accounts,
+  the sender's guid, `kind` and `entry`; it needs no audit stream. The Admin service may answer with `INSPECTINFO`.
+
+### `OK` to `INSPECT`
+
+Fields in this order; text fields and lists that are empty are left out. An answer that would need more than 32 parts
+is `ERR code=too_large` and publishes no event.
+
+| Field                | Value                                                                                  |
+|----------------------|----------------------------------------------------------------------------------------|
+| `kind`               | `creature` or `gameobject`                                                             |
+| `entry`, `name`      | template entry and name                                                                |
+| `guid`               | low part of the object guid, decimal                                                   |
+| `spawnid`            | DB spawn id, `0` for a temporary spawn                                                 |
+| `map`, `x`, `y`, `z` | live position                                                                          |
+| `state`              | `alive`, `dead` or `respawning`                                                        |
+| `hp`, `maxhp`        | creature only, live health                                                             |
+| `level`              | creature only, template levels `min-max`, one number when both are equal               |
+| `faction`, `npcflag` | creature only, template values                                                         |
+| `type`, `display`    | gameobject only, template type and display id                                          |
+| `dbpos`              | `map,x,y,z` of the DB spawn, only when `spawnid` is not `0`                            |
+| `respawn`            | DB respawn time in seconds, only when `spawnid` is not `0`                             |
+| `phase`              | live phase ids, comma separated                                                        |
+| `gostate`, `lootstate` | gameobject only, live state and loot state as numbers                                |
+| `ai`, `script`       | AI name and script name                                                                |
+| `qstart`, `qend`     | ids of the quests the object starts and ends, ascending, comma separated               |
+| `auras`              | number of auras on the creature; `0` for a gameobject                                  |
+| `a1`..`a<auras>`     | all auras by spell id ascending: `spell,stacks,remaining,max,flags,name`; durations in milliseconds, `-1` when permanent; `flags` `p` passive, `h` harmful, `ph` both, empty otherwise; the name is the last item and may contain commas |
+
+### `OK` (worldserver -> addon, answer to a toolbar, target panel, item grant, NPC spawner or inspector operation)
 
 Carries the id of the request and the fields of the tables above.
 
@@ -368,6 +411,18 @@ notes the web panel keeps about that character.
 | `guid`         | guid of the character the notes are about                                   |
 | `total`        | number of notes about that character                                        |
 | `n1`..`n3`     | newest notes first: `unix,author,body`; commas in the author become spaces, the body may contain commas |
+
+### `INSPECTINFO` (worldserver -> addon, id `0`)
+
+Sent by the Admin-API operation `AddonInspect` (1117) to the character that inspected an object, with what the web
+panel knows about that entry.
+
+| Field          | Value                                                                       |
+|----------------|-----------------------------------------------------------------------------|
+| `kind`, `entry` | as in the `OK` to `INSPECT`                                                |
+| `rows`         | matrix rows of the entry in the newest matrix run, `0` when it is not in the matrix |
+| `matrix`       | `status:cells` comma list in the order of the request, left out when empty |
+| `findings`, `open` | number of all and of open findings, left out when they are not known    |
 
 ### `PUSH` (worldserver -> addon, id `0`)
 
@@ -394,6 +449,6 @@ Cancelled: `v1|0|1/1|RESTART|in=0;restart=0;reason=;cancel=1`.
 
 ### Who gets server messages
 
-`PUSH`, `NOTES` and `RESTART` go only to sessions whose addon completed `HELLO` (got `CAPS`) since the character logged in and
+`PUSH`, `NOTES`, `INSPECTINFO` and `RESTART` go only to sessions whose addon completed `HELLO` (got `CAPS`) since the character logged in and
 that still hold `ADMIN_ADDON_USE`. A `HELLO` answered while a shutdown is pending gets, right after `CAPS`, one
 `RESTART` with the seconds still remaining.
