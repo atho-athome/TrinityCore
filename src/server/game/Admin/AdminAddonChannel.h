@@ -328,6 +328,7 @@ public:
         virtual Optional<Location> Whereabouts() = 0;
         virtual std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) = 0;
         virtual Optional<uint32> CreatureSpawnMap(uint64 spawnId) = 0;
+        virtual bool IsAdminTemporary(ObjectGuid guid) = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -440,6 +441,7 @@ public:
     Optional<Location> Whereabouts() override;
     std::variant<Location, ErrorCode> SpawnSpot(SpawnPlace const& place) override;
     Optional<uint32> CreatureSpawnMap(uint64 spawnId) override;
+    bool IsAdminTemporary(ObjectGuid guid) override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

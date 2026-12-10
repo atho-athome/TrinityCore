@@ -20,6 +20,7 @@
 #include "AdminApi.h"
 #include "AdminJson.h"
 #include "AdminService.h"
+#include "AdminSpawns.h"
 #include "CharacterCache.h"
 #include "ChatPackets.h"
 #include "CreatureData.h"
@@ -1693,7 +1694,7 @@ Optional<Message> Channel::RunMoveSpawn(Message const& request)
         if (*spawnMap != here->MapId)
             return RefuseSpawner(request, Action, MoveParameters(*target, &*here, nullptr), target->Reason, ErrorCode::Failed);
     }
-    else if (target->Guid.GetMapId() != here->MapId)
+    else if (target->Guid.GetMapId() != here->MapId || !_session.IsAdminTemporary(target->Guid))
         return RefuseSpawner(request, Action, MoveParameters(*target, &*here, nullptr), target->Reason, ErrorCode::Failed);
 
     Actor const actor = _session.Operator();
@@ -1744,6 +1745,8 @@ Optional<Message> Channel::RunDeleteSpawn(Message const& request)
         if (*spawnMap != here->MapId)
             return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::Failed);
     }
+    else if (!_session.IsAdminTemporary(target->Guid))
+        return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::Failed);
 
     Actor const actor = _session.Operator();
     AdminRequest admin = AdminRequestFor(request, actor);
@@ -2309,6 +2312,11 @@ Optional<uint32> WorldSessionChannel::CreatureSpawnMap(uint64 spawnId)
     if (!data)
         return {};
     return data->mapId;
+}
+
+bool WorldSessionChannel::IsAdminTemporary(ObjectGuid guid)
+{
+    return Trinity::Admin::IsAdminTemporaryCreature(guid);
 }
 
 std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace const& place)

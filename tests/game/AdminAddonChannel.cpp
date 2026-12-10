@@ -20,6 +20,7 @@
 #include "AdminAddonChannel.h"
 #include <map>
 #include "AdminApi.h"
+#include "AdminSpawns.h"
 #include "RBAC.h"
 #include "Ruleset.h"
 #include "StringFormat.h"
@@ -157,6 +158,10 @@ struct FakeSession : Channel::Session
             return {};
         return itr->second;
     }
+
+    std::set<ObjectGuid> NotAdminMade;
+
+    bool IsAdminTemporary(ObjectGuid guid) override { return !NotAdminMade.contains(guid); }
 
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
     {
@@ -2537,6 +2542,58 @@ TEST_CASE("Security: DELSPAWN only deletes spawns on the sender's map and answer
     channel.Receive("v1|5|1/1|DELSPAWN|spawnid=80211;reason=Weg", Start);
     REQUIRE(session.Submitted.size() == 1);
     CHECK(session.Submitted[0].DeleteSpawn.Spawn.SpawnId == 80211);
+}
+
+TEST_CASE("Security: MOVESPAWN and DELSPAWN by guid only reach creatures the Admin-API spawned, not script summons", "[admin][addon][audit][security]")
+{
+    FakeSession session = Spawner();
+    ObjectGuid const scripted = ObjectGuid::FromString("Creature-0-1-0-12-448-0000000042");
+    REQUIRE(scripted != ObjectGuid::FromStringFailed);
+    session.NotAdminMade.insert(scripted);
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|MOVESPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Weg", Start);
+    channel.Receive("v1|2|1/1|DELSPAWN|guid=Creature-0-1-0-12-448-0000000042;reason=Weg", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 2);
+    CHECK(session.Sent[0] == "v1|1|1/1|ERR|code=failed");
+    CHECK(session.Sent[1] == "v1|2|1/1|ERR|code=failed");
+    CHECK(ActionEvent(session, 0).Action == "move_spawn");
+    CHECK(ActionEvent(session, 0).Result == "failed");
+    CHECK(ActionEvent(session, 1).Action == "delete_spawn");
+    CHECK(ActionEvent(session, 1).Result == "failed");
+
+    channel.Receive("v1|3|1/1|DELSPAWN|guid=Creature-0-1-0-12-448-0000000043;reason=Weg", Start);
+    REQUIRE(session.Submitted.size() == 1);
+    CHECK(session.Submitted[0].DeleteSpawn.Spawn.Guid.ToString() == "Creature-0-1-0-12-448-0000000043");
+}
+
+TEST_CASE("Security: the Admin-API remembers its temporary creatures and forgets despawned ones once the list grows", "[admin][security]")
+{
+    using Trinity::Admin::TemporaryCreatures;
+
+    auto guid = [](uint64 counter) { return ObjectGuidFactory::CreateWorldObject(HighGuid::Creature, 0, 1, 0, 12, 448, counter); };
+
+    TemporaryCreatures temporaries;
+    std::set<ObjectGuid> alive;
+    auto isAlive = [&alive](ObjectGuid g, uint32) { return alive.contains(g); };
+
+    temporaries.Add(guid(1), 0, isAlive);
+    CHECK(temporaries.Contains(guid(1)));
+    CHECK_FALSE(temporaries.Contains(guid(2)));
+    temporaries.Remove(guid(1));
+    CHECK_FALSE(temporaries.Contains(guid(1)));
+
+    alive.insert(guid(7));
+    for (uint64 counter = 1; counter <= TemporaryCreatures::PruneAt; ++counter)
+        temporaries.Add(guid(counter), 0, isAlive);
+    CHECK(temporaries.Size() == TemporaryCreatures::PruneAt);
+
+    temporaries.Add(guid(5000), 0, isAlive);
+    CHECK(temporaries.Size() == 2);
+    CHECK(temporaries.Contains(guid(7)));
+    CHECK(temporaries.Contains(guid(5000)));
 }
 
 TEST_CASE("A DELSPAWN still running when the session ends is audited when it finishes", "[admin][addon][audit]")
