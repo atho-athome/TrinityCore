@@ -171,6 +171,8 @@ private:
         AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit);
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
+    AdminResponse ReloadShop(AdminRequest const& request);
+    AdminResponse CancelGoldListing(AdminRequest const& request);
     AdminResponse AddonPush(AdminRequest const& request);
     AdminResponse AddonNotes(AdminRequest const& request);
     AdminResponse AddonInspect(AdminRequest const& request);

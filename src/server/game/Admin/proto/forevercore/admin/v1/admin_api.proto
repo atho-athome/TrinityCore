@@ -63,6 +63,8 @@ message AdminRequest {
     AddonPushRequest addon_push = 44;
     AddonNotesRequest addon_notes = 45;
     AddonInspectRequest addon_inspect = 46;
+    ReloadShopRequest reload_shop = 47;
+    CancelGoldListingRequest cancel_gold_listing = 48;
   }
 }
 
@@ -107,6 +109,8 @@ message AdminResponse {
     AddonPushResponse addon_push = 44;
     AddonNotesResponse addon_notes = 45;
     AddonInspectResponse addon_inspect = 46;
+    ReloadShopResponse reload_shop = 47;
+    CancelGoldListingResponse cancel_gold_listing = 48;
   }
 }
 
@@ -155,6 +159,7 @@ enum RejectionDetail {
   REJECTION_DETAIL_COMMAND_NEEDS_CHARACTER = 30;
   REJECTION_DETAIL_TABLE_NOT_RELOADABLE = 31;
   REJECTION_DETAIL_ADDON_NOT_CONNECTED = 32;
+  REJECTION_DETAIL_GOLD_LISTING_NOT_FOUND = 33;
 }
 
 message Rejection {
@@ -802,6 +807,25 @@ message ReloadTableResponse {
   string table = 1;
   bool success = 2;
   repeated string output = 3;
+}
+
+message ReloadShopRequest {
+}
+
+message ReloadShopResponse {
+  uint32 tabs = 1;
+  uint32 products = 2;
+}
+
+message CancelGoldListingRequest {
+  uint32 listing_id = 1;
+}
+
+message CancelGoldListingResponse {
+  uint32 listing_id = 1;
+  uint32 seller_account = 2;
+  uint64 seller_guid = 3;
+  uint32 gold = 4;
 }
 
 enum TemplateKind {

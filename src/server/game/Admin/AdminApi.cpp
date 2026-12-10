@@ -80,7 +80,9 @@ constexpr OperationField OperationFields[] =
     { "getCooldowns", "get_cooldowns", Operation::GetCooldowns },
     { "addonPush", "addon_push", Operation::AddonPush },
     { "addonNotes", "addon_notes", Operation::AddonNotes },
-    { "addonInspect", "addon_inspect", Operation::AddonInspect }
+    { "addonInspect", "addon_inspect", Operation::AddonInspect },
+    { "reloadShop", "reload_shop", Operation::ReloadShop },
+    { "cancelGoldListing", "cancel_gold_listing", Operation::CancelGoldListing }
 };
 
 struct ReloadableTable
@@ -1080,6 +1082,26 @@ void WriteBody(JsonWriter& writer, ReloadTableResponse const& reload)
     for (std::string const& line : reload.Output)
         WriteString(writer, line);
     writer.EndArray();
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, ReloadShopResponse const& reload)
+{
+    writer.Key("reloadShop");
+    writer.StartObject();
+    writer.Key("tabs"); writer.Uint(reload.Tabs);
+    writer.Key("products"); writer.Uint(reload.Products);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, CancelGoldListingResponse const& cancelled)
+{
+    writer.Key("cancelGoldListing");
+    writer.StartObject();
+    writer.Key("listingId"); writer.Uint(cancelled.ListingId);
+    writer.Key("sellerAccount"); writer.Uint(cancelled.SellerAccount);
+    writer.Key("sellerGuid"); WriteUInt64(writer, cancelled.SellerGuid);
+    writer.Key("gold"); writer.Uint(cancelled.Gold);
     writer.EndObject();
 }
 
@@ -2262,6 +2284,16 @@ Optional<std::string> ReadGetQuestHolders(rapidjson::Value const& body, GetQuest
     return {};
 }
 
+Optional<std::string> ReadCancelGoldListing(rapidjson::Value const& body, CancelGoldListingRequest& request)
+{
+    Optional<uint32> listingId = ReadUInt32(FindField(body, "listingId", "listing_id"));
+    if (!listingId || *listingId == 0)
+        return std::string("cancelGoldListing.listingId must be a positive unsigned 32-bit id");
+
+    request.ListingId = *listingId;
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -2330,6 +2362,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadAddonNotes(body, request.AddonNotes);
         case Operation::AddonInspect:
             return ReadAddonInspect(body, request.AddonInspect);
+        case Operation::CancelGoldListing:
+            return ReadCancelGoldListing(body, request.CancelGoldListing);
         default:
             return {};
     }
@@ -2670,6 +2704,9 @@ uint32 RequiredPermission(Operation op)
         case Operation::GetCooldowns:
         case Operation::AddonInspect:
             return rbac::RBAC_PERM_ADMIN_CONTENT_VIEW;
+        case Operation::ReloadShop:
+        case Operation::CancelGoldListing:
+            return rbac::RBAC_PERM_ADMIN_SHOP;
     }
 
     return 0;

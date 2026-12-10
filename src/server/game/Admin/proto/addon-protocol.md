@@ -153,7 +153,7 @@ up to 3 tries).
 
 | Field   | Value                                                                                                     |
 |---------|-----------------------------------------------------------------------------------------------------------|
-| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.23`   |
+| `api`   | Admin-API version of the worldserver, `<major>.<minor>` (as `AdminApi::CurrentApiVersion`), e.g. `1.24`   |
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 | `panel` | base URL of the web panel (`Admin.Addon.PanelUrl`), only when it is set and valid (Admin-API 1.23)       |

@@ -53,6 +53,7 @@
 #include "RBAC.h"
 #include "RealmList.h"
 #include "Ruleset.h"
+#include "ShopAdmin.h"
 #include "StringFormat.h"
 #include "TerrainMgr.h"
 #include "TransmogMgr.h"
@@ -760,6 +761,10 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return AddonNotes(request);
         case Operation::AddonInspect:
             return AddonInspect(request);
+        case Operation::ReloadShop:
+            return ReloadShop(request);
+        case Operation::CancelGoldListing:
+            return CancelGoldListing(request);
         case Operation::SetAccountPermission:
         case Operation::GiveItem:
         case Operation::SendMail:
@@ -2211,6 +2216,33 @@ AdminResponse AdminService::CancelShutdown(AdminRequest const& request)
 
     return { .RequestId = request.Context.RequestId,
         .Result = CancelShutdownResponse{ .WasScheduled = secondsLeft > 0, .SecondsLeft = secondsLeft } };
+}
+
+AdminResponse AdminService::ReloadShop(AdminRequest const& request)
+{
+    Trinity::Shop::ShopCounts counts = Trinity::Shop::ReloadShop();
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} reloads the shop: {} tabs, {} products", request.Context.RequestId,
+        request.Context.OperatorAccountId, counts.Tabs, counts.Products);
+
+    return { .RequestId = request.Context.RequestId, .Result = ReloadShopResponse{ .Tabs = counts.Tabs, .Products = counts.Products } };
+}
+
+AdminResponse AdminService::CancelGoldListing(AdminRequest const& request)
+{
+    uint32 listingId = request.CancelGoldListing.ListingId;
+    Optional<Trinity::Shop::CancelledGoldListing> cancelled = Trinity::Shop::CancelGoldListing(listingId);
+    if (!cancelled)
+    {
+        TC_LOG_INFO("server.admin", "Request {}: operator account {} cannot cancel the Gold Market listing {}: sold or removed already",
+            request.Context.RequestId, request.Context.OperatorAccountId, listingId);
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::GoldListingNotFound,
+            Trinity::StringFormat("the Gold Market listing {} does not exist (sold or removed already)", listingId));
+    }
+
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} cancels the Gold Market listing {}, {} gold mailed back to {}", request.Context.RequestId,
+        request.Context.OperatorAccountId, listingId, cancelled->Gold, cancelled->SellerGuid);
+    return { .RequestId = request.Context.RequestId, .Result = CancelGoldListingResponse{ .ListingId = cancelled->ListingId,
+        .SellerAccount = cancelled->SellerAccount, .SellerGuid = cancelled->SellerGuid, .Gold = cancelled->Gold } };
 }
 
 ServerStatusResponse AdminService::CollectServerStatus() const
