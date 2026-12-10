@@ -1506,7 +1506,7 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
         return RunDeleteSpawn(request);
 
     if (request.Op == "INSPECT")
-        return RunInspect(request);
+        return RunInspect(request, now);
 
     if (Optional<ToolbarOp> op = ToolbarOpFromName(request.Op))
     {
@@ -1948,7 +1948,7 @@ Optional<Message> Channel::RunNearby(Message const& request, Clock::time_point n
     return {};
 }
 
-Message Channel::RunInspect(Message const& request)
+Message Channel::RunInspect(Message const& request, Clock::time_point now)
 {
     if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
         return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
@@ -1959,6 +1959,9 @@ Message Channel::RunInspect(Message const& request)
     Optional<Trinity::Admin::SpawnKind> kind = InspectKindFromName(request.Payload[0].second);
     if (!kind)
         return ErrorMessage(ErrorCode::Invalid, request.Id);
+
+    if (!TakeSearchToken(now))
+        return ErrorMessage(ErrorCode::RateLimited, request.Id);
 
     std::variant<InspectedEntity, ErrorCode> inspected = _session.Inspect(*kind);
     if (ErrorCode const* error = std::get_if<ErrorCode>(&inspected))

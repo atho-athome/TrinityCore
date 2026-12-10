@@ -87,6 +87,9 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
   world map of another map than the sender's loads that map's terrain on the game thread, so it takes a token from
   the same bucket and is answered with `ERR code=rate_limited` (not audited, nothing spawned) when the bucket is
   empty; every other `SPAWN` takes none.
+  `INSPECT` reads the object, its auras and quests on the game thread and makes the Admin service look up its matrix
+  and findings, so it takes a token from the same bucket too and is answered with `ERR code=rate_limited` (nothing
+  read, no event) when the bucket is empty.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
@@ -367,6 +370,9 @@ Positions in `OK` (`x`, `y`, `z`) have two decimals.
 | `creature`   | the sender's current selection; it must be a creature in the world on the sender's map and not a pet of a player |
 | `gameobject` | the nearest gameobject in the world within 30 yards of the sender                             |
 
+- It shares the search limit of `ITEMSEARCH` (2 per second, bursts of 8); over it the answer is
+  `ERR code=rate_limited`, nothing is read and no event is published. A request refused with `permission_denied` or
+  `invalid` takes no token.
 - Without such an object the answer is `ERR code=no_target`.
 - The values are read the same way as the Admin-API operations `GetTemplate`, `GetLiveObject` and `GetAuras`.
 - `INSPECT` is not audited. After an `OK` it publishes the event `addon_entity_inspected` (16) with the accounts,

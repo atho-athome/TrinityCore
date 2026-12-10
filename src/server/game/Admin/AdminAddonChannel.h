@@ -381,7 +381,7 @@ private:
     Optional<Message> RunSpawn(Message const& request, Clock::time_point now);
     Optional<Message> RunMoveSpawn(Message const& request);
     Optional<Message> RunDeleteSpawn(Message const& request);
-    Message RunInspect(Message const& request);
+    Message RunInspect(Message const& request, Clock::time_point now);
     void AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);

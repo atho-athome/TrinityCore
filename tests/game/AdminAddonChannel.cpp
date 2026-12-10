@@ -2905,3 +2905,43 @@ TEST_CASE("A repeated INSPECT is inspected again and answers the current state",
     CHECK(session.Sent[1].starts_with("v1|30|1/2|OK|kind=creature;entry=299;"));
     CHECK(session.Sent[2].starts_with("v1|30|2/2|"));
 }
+
+TEST_CASE("Security: INSPECT shares the search bucket of 8 with ITEMSEARCH, answers more with rate_limited and inspects nothing for them", "[admin][addon][security]")
+{
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 4; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|ITEMSEARCH|q=Donnerzorn", Start);
+    for (uint16 id = 5; id <= 10; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECT|kind=creature", Start);
+
+    CHECK(session.Searches.size() == 4);
+    CHECK(session.Inspects.size() == 4);
+    REQUIRE(session.Sent.size() == 10);
+    CHECK(session.Sent[7] == "v1|8|1/1|ERR|code=no_target");
+    CHECK(session.Sent[8] == "v1|9|1/1|ERR|code=rate_limited");
+    CHECK(session.Sent[9] == "v1|10|1/1|ERR|code=rate_limited");
+
+    channel.Receive("v1|11|1/1|INSPECT|kind=creature", Start + std::chrono::milliseconds(500));
+    CHECK(session.Inspects.size() == 5);
+    CHECK(session.Sent.back() == "v1|11|1/1|ERR|code=no_target");
+}
+
+TEST_CASE("Security: INSPECT requests refused with permission_denied or invalid take no search token", "[admin][addon][security]")
+{
+    FakeSession session = Gm();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 10; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECT|kind=npc", Start);
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    for (uint16 id = 11; id <= 20; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECT|kind=creature", Start);
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
+    for (uint16 id = 21; id <= 28; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|INSPECT|kind=creature", Start);
+
+    CHECK(session.Inspects.size() == SearchBurst);
+    CHECK(session.Sent.back() == "v1|28|1/1|ERR|code=no_target");
+}
