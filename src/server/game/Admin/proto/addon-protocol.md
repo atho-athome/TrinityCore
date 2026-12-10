@@ -380,8 +380,9 @@ Positions in `OK` (`x`, `y`, `z`) have two decimals.
 
 ### `OK` to `INSPECT`
 
-Fields in this order; text fields and lists that are empty are left out. An answer that would need more than 32 parts
-is `ERR code=too_large` and publishes no event.
+Fields in this order; text fields and lists that are empty are left out. When all auras do not fit into 32 parts,
+`auras` still counts all of them and `a1`..`a<n>` carry only the first ones that fit. An answer that would need more
+than 32 parts even without auras is `ERR code=too_large` and publishes no event.
 
 | Field                | Value                                                                                  |
 |----------------------|----------------------------------------------------------------------------------------|
@@ -402,7 +403,7 @@ is `ERR code=too_large` and publishes no event.
 | `ai`, `script`       | AI name and script name                                                                |
 | `qstart`, `qend`     | ids of the quests the object starts and ends, ascending, comma separated               |
 | `auras`              | number of auras on the creature; `0` for a gameobject                                  |
-| `a1`..`a<auras>`     | all auras by spell id ascending: `spell,stacks,remaining,max,flags,name`; durations in milliseconds, `-1` when permanent; `flags` `p` passive, `h` harmful, `ph` both, empty otherwise; the name is the last item and may contain commas |
+| `a1`..`a<n>`         | the auras by spell id ascending, all of them or the first ones that fit: `spell,stacks,remaining,max,flags,name`; durations in milliseconds, `-1` when permanent; `flags` `p` passive, `h` harmful, `ph` both, empty otherwise; the name is the last item and may contain commas |
 
 ### `OK` (worldserver -> addon, answer to a toolbar, target panel, item grant, NPC spawner or inspector operation)
 

@@ -693,7 +693,7 @@ Optional<Trinity::Admin::SpawnKind> InspectKindFromName(std::string_view name)
 }
 }
 
-Message InspectMessage(uint16 id, InspectedEntity const& entity)
+Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t shownAuras)
 {
     Trinity::Admin::GetLiveObjectResponse const& live = entity.Live;
     Trinity::Admin::SpawnInfo const& spawn = live.Spawn;
@@ -740,7 +740,7 @@ Message InspectMessage(uint16 id, InspectedEntity const& entity)
     AddText(message.Payload, "qstart", IdList(entity.QuestStarts));
     AddText(message.Payload, "qend", IdList(entity.QuestEnds));
     message.Payload.emplace_back("auras", std::to_string(entity.Auras.size()));
-    for (std::size_t i = 0; i < entity.Auras.size(); ++i)
+    for (std::size_t i = 0; i < std::min(shownAuras, entity.Auras.size()); ++i)
     {
         Trinity::Admin::ActiveAura const& aura = entity.Auras[i];
         message.Payload.emplace_back("a" + std::to_string(i + 1), Trinity::StringFormat("{},{},{},{},{},{}", aura.SpellId, aura.Stacks, aura.DurationMs,
@@ -1969,6 +1969,20 @@ Message Channel::RunInspect(Message const& request, Clock::time_point now)
 
     InspectedEntity const& entity = std::get<InspectedEntity>(inspected);
     Message answer = InspectMessage(request.Id, entity);
+    if (!Encode(answer) && Encode(InspectMessage(request.Id, entity, 0)))
+    {
+        std::size_t fitting = 0;
+        std::size_t tooMany = entity.Auras.size();
+        while (tooMany - fitting > 1)
+        {
+            std::size_t const middle = fitting + (tooMany - fitting) / 2;
+            if (Encode(InspectMessage(request.Id, entity, middle)))
+                fitting = middle;
+            else
+                tooMany = middle;
+        }
+        answer = InspectMessage(request.Id, entity, fitting);
+    }
     if (Encode(answer))
     {
         Actor const actor = _session.Operator();

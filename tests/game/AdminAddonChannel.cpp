@@ -2816,10 +2816,12 @@ TEST_CASE("INSPECT is answered with the inspected entity and tells the Admin API
     CHECK(inspected->Entry == 1731);
 }
 
-TEST_CASE("An INSPECT answer that does not fit into 32 parts is answered with too_large and tells the Admin API nothing", "[admin][addon]")
+TEST_CASE("An INSPECT answer that does not fit into 32 parts even without auras is answered with too_large and tells the Admin API nothing", "[admin][addon]")
 {
     InspectedEntity wolf = YoungWolf();
     wolf.Auras.assign(300, { .SpellId = 6788, .SpellName = std::string(200, 'x'), .DurationMs = -1, .MaxDurationMs = -1, .Stacks = 1 });
+    for (uint32 quest = 100000; quest < 103000; ++quest)
+        wolf.QuestStarts.push_back(quest);
     FakeSession session = Gm();
     session.Inspected = wolf;
     Channel channel(session);
@@ -2944,4 +2946,42 @@ TEST_CASE("Security: INSPECT requests refused with permission_denied or invalid 
 
     CHECK(session.Inspects.size() == SearchBurst);
     CHECK(session.Sent.back() == "v1|28|1/1|ERR|code=no_target");
+}
+
+TEST_CASE("Security: an INSPECT answer with more auras than fit into 32 parts counts all auras, carries the first ones that fit and tells the Admin API", "[admin][addon][security]")
+{
+    InspectedEntity wolf = YoungWolf();
+    wolf.Auras.clear();
+    for (uint32 i = 0; i < 300; ++i)
+        wolf.Auras.push_back({ .SpellId = 10000 + i, .SpellName = std::string(40, 'x'), .DurationMs = 5000, .MaxDurationMs = 10000, .Stacks = 1, .Positive = true });
+    FakeSession session = Gm();
+    session.Inspected = wolf;
+    Channel channel(session);
+
+    channel.Receive("v1|30|1/1|INSPECT|kind=creature", Start);
+
+    REQUIRE(session.Sent.size() == MaxParts);
+    CHECK(session.Sent[0].starts_with("v1|30|1/32|OK|kind=creature;entry=299;"));
+    std::string data;
+    for (std::string const& frame : session.Sent)
+    {
+        std::size_t start = 0;
+        for (int bar = 0; bar < 4; ++bar)
+            start = frame.find('|', start) + 1;
+        data += frame.substr(start);
+    }
+    Optional<Fields> fields = DecodePayload(data);
+    REQUIRE(fields.has_value());
+    CHECK(FindField(*fields, "auras") == "300");
+    std::string const first = "10000,1,5000,10000,," + std::string(40, 'x');
+    CHECK(FindField(*fields, "a1") == std::string_view(first));
+    std::size_t shown = 0;
+    while (FindField(*fields, "a" + std::to_string(shown + 1)))
+        ++shown;
+    CHECK(shown > 100);
+    CHECK(shown < 300);
+    CHECK(Encode(InspectMessage(30, wolf, shown)).has_value());
+    CHECK_FALSE(Encode(InspectMessage(30, wolf, shown + 1)).has_value());
+    REQUIRE(session.Events.size() == 1);
+    CHECK(std::holds_alternative<Trinity::Admin::AddonEntityInspectedEvent>(session.Events[0]));
 }

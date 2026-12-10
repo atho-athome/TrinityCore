@@ -301,7 +301,7 @@ TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool s
 
 TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);
 
-TC_GAME_API Message InspectMessage(uint16 id, InspectedEntity const& entity);
+TC_GAME_API Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t shownAuras = std::numeric_limits<std::size_t>::max());
 
 TC_GAME_API Message InspectInfoMessage(AddonInspectRequest const& inspect);
 
