@@ -818,7 +818,7 @@ class Handler(BaseHTTPRequestHandler):
         recent = query(auth_db(), 'SELECT id, category, subject, status, updated FROM support_tickets WHERE battlenetAccountId = %s '
                                   'ORDER BY updated DESC LIMIT 5', (s['bnet'],))
         if recent:
-            body += panel('Your latest tickets', self.ticket_rows(recent, False), right='<a href="/tickets">See all</a>', flush=True)
+            body += panel('Your latest tickets', self.ticket_rows(recent), right='<a href="/tickets">See all</a>', flush=True)
         lead = ('Hello %s. ' % char_name(char) if char else 'Hello. ') + 'What can we help you with?'
         self.page('Support', '<div class="stack">%s</div>' % body, lead)
 
