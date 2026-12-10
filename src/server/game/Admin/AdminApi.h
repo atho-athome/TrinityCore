@@ -62,7 +62,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 24 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 25 };
 
 struct HandshakeResponse
 {
@@ -111,7 +111,8 @@ enum class Operation : uint8
     AddonNotes,
     AddonInspect,
     ReloadShop,
-    CancelGoldListing
+    CancelGoldListing,
+    AddonTicketAnswer
 };
 
 enum class BanTarget : uint32
@@ -452,6 +453,29 @@ struct AddonInspectRequest
     uint32 OpenFindings = 0;
 };
 
+enum class AddonTicketAction : uint32
+{
+    Unspecified = 0,
+    List        = 1,
+    Take        = 2,
+    Goto        = 3,
+    Close       = 4
+};
+
+struct AddonField
+{
+    std::string Key;
+    std::string Value;
+};
+
+struct AddonTicketAnswerRequest
+{
+    uint64 ViewerGuid = 0;
+    uint32 MessageId = 0;
+    std::string Error;
+    std::vector<AddonField> Fields;
+};
+
 struct AdminRequest
 {
     RequestContext Context;
@@ -488,6 +512,7 @@ struct AdminRequest
     AddonNotesRequest AddonNotes;
     AddonInspectRequest AddonInspect;
     CancelGoldListingRequest CancelGoldListing;
+    AddonTicketAnswerRequest AddonTicketAnswer;
 };
 
 struct StackableGrant
@@ -999,6 +1024,11 @@ struct CancelGoldListingResponse
     uint32 Gold = 0;
 };
 
+struct AddonTicketAnswerResponse
+{
+    std::string ViewerName;
+};
+
 struct AdminResponse
 {
     std::string RequestId;
@@ -1008,7 +1038,7 @@ struct AdminResponse
         ListSpawnsNearResponse, ListCommandsResponse, RunCommandResponse, ListReloadTablesResponse, ReloadTableResponse,
         GetTemplateResponse, GetSpellInfoResponse, GetLiveObjectResponse, GetQuestHoldersResponse, GetAurasResponse,
         GetCooldownsResponse, AddonPushResponse, AddonNotesResponse, AddonInspectResponse, ReloadShopResponse,
-        CancelGoldListingResponse> Result;
+        CancelGoldListingResponse, AddonTicketAnswerResponse> Result;
 };
 
 struct PlayerLoginEvent
@@ -1069,8 +1099,28 @@ struct AddonEntityInspectedEvent
     uint32 Entry = 0;
 };
 
+struct AddonTicketRequestedEvent
+{
+    uint32 BattlenetAccountId = 0;
+    uint32 GameAccountId = 0;
+    uint64 ViewerGuid = 0;
+    AddonTicketAction Action = AddonTicketAction::Unspecified;
+    uint32 TicketId = 0;
+    uint32 MessageId = 0;
+};
+
+struct TicketCreatedEvent
+{
+    uint32 TicketId = 0;
+    std::string Category;
+    std::string Subject;
+    uint64 CharacterGuid = 0;
+    std::string CharacterName;
+    uint32 Notified = 0;
+};
+
 using EventKind = std::variant<PlayerLoginEvent, PlayerLogoutEvent, ShutdownCountdownEvent, ShutdownCancelledEvent, AddonActionEvent,
-    AddonCharacterViewedEvent, AddonEntityInspectedEvent>;
+    AddonCharacterViewedEvent, AddonEntityInspectedEvent, AddonTicketRequestedEvent, TicketCreatedEvent>;
 
 struct Event
 {

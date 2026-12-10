@@ -67,6 +67,8 @@ enum class ErrorCode : uint8
 
 TC_GAME_API bool IsChannelPrefix(std::string_view prefix);
 
+TC_GAME_API bool IsFieldKey(std::string_view key);
+
 TC_GAME_API std::string_view ErrorCodeName(ErrorCode code);
 
 using Field = std::pair<std::string, std::string>;

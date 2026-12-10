@@ -350,7 +350,7 @@ TEST_CASE("HELLO is answered with CAPS: API version, protocol 1 and the admin pe
 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 1", "[admin][addon]")
@@ -360,7 +360,7 @@ TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 
 
     channel.Receive("v1|2|1/1|HELLO|addon=0.2.0;proto=2", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO without fields or with a protocol below 1 is answered with bad_payload", "[admin][addon]")
@@ -400,7 +400,7 @@ TEST_CASE("A multi-part HELLO is answered once all parts are there", "[admin][ad
     CHECK(session.Sent.empty());
     channel.Receive("v1|10|1/2|HELLO|addon=0.1.0", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A repeated request id gets the stored answer again without running the request again", "[admin][addon]")
@@ -412,8 +412,8 @@ TEST_CASE("A repeated request id gets the stored answer again without running th
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117",
-        "v1|11|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
+        "v1|11|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A request with id 0 is answered with bad_frame: id 0 is reserved for the server", "[admin][addon]")
@@ -437,8 +437,8 @@ TEST_CASE("A request that reuses an id with another operation or payload is run,
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|1|1/1|HELLO|addon=0.2.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("A stored answer is sent again only within 30 seconds of the original request", "[admin][addon]")
@@ -451,8 +451,8 @@ TEST_CASE("A stored answer is sent again only within 30 seconds of the original 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::milliseconds(29999));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(30));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
@@ -468,8 +468,8 @@ TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
     channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Over 40 frames at once: the first dropped frame gets rate_limited, the next ones nothing", "[admin][addon]")
@@ -3112,8 +3112,8 @@ TEST_CASE("HELLO is answered with CAPS that carries panel only when Admin.Addon.
     session.Panel.clear();
     channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117;panel=https://admin.forever.lan",
-        "v1|2|1/1|CAPS|api=1.24;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117;panel=https://admin.forever.lan",
+        "v1|2|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("Security: Admin.Addon.PanelUrl must be an http or https URL of at most 128 bytes without control bytes, spaces or bars", "[admin][addon][security]")
@@ -3654,4 +3654,279 @@ TEST_CASE("INSPECTNEAR sends more=1 when ListSpawnsNear cut the list at 20 spawn
     CHECK(FindField(fields, "s1") == std::string_view("c,1,,100,0.0,alive,N"));
     CHECK(FindField(fields, "s2") == std::string_view("g,2,,101,1.0,alive,N"));
     CHECK(FindField(fields, "s20") == std::string_view("g,20,,119,19.0,alive,N"));
+}
+
+namespace
+{
+FakeSession TicketHandler()
+{
+    FakeSession session = Gm();
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_TICKETS);
+    return session;
+}
+
+Trinity::Admin::AddonTicketRequestedEvent const& TicketEvent(FakeSession const& session, std::size_t index)
+{
+    REQUIRE(session.Events.size() > index);
+    Trinity::Admin::AddonTicketRequestedEvent const* event = std::get_if<Trinity::Admin::AddonTicketRequestedEvent>(&session.Events[index]);
+    REQUIRE(event);
+    return *event;
+}
+
+Message TicketAnswer(uint32 messageId, std::string error, std::vector<Trinity::Admin::AddonField> fields)
+{
+    return TicketAnswerMessage({ .ViewerGuid = 9, .MessageId = messageId, .Error = std::move(error), .Fields = std::move(fields) });
+}
+}
+
+TEST_CASE("TICKETS, TICKETTAKE, TICKETGOTO and TICKETCLOSE are published as addon_ticket_requested and wait for the admin-server", "[admin][addon]")
+{
+    using Trinity::Admin::AddonTicketAction;
+
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+
+    channel.Receive(VectorFrames("tickets_request").at(0), Start);
+    channel.Receive("v1|71|1/1|TICKETTAKE|id=41", Start);
+    channel.Receive("v1|72|1/1|TICKETGOTO|id=4294967295", Start);
+    channel.Receive("v1|73|1/1|TICKETCLOSE|id=1", Start);
+    channel.Update(Start + std::chrono::seconds(9));
+
+    CHECK(session.Sent.empty());
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Events.size() == 4);
+    Trinity::Admin::AddonTicketRequestedEvent const& list = TicketEvent(session, 0);
+    CHECK(list.BattlenetAccountId == 3);
+    CHECK(list.GameAccountId == 5);
+    CHECK(list.ViewerGuid == 9);
+    CHECK(list.Action == AddonTicketAction::List);
+    CHECK(list.TicketId == 0);
+    CHECK(list.MessageId == 70);
+    CHECK(TicketEvent(session, 1).Action == AddonTicketAction::Take);
+    CHECK(TicketEvent(session, 1).TicketId == 41);
+    CHECK(TicketEvent(session, 1).MessageId == 71);
+    CHECK(TicketEvent(session, 2).Action == AddonTicketAction::Goto);
+    CHECK(TicketEvent(session, 2).TicketId == 4294967295u);
+    CHECK(TicketEvent(session, 3).Action == AddonTicketAction::Close);
+    CHECK(TicketEvent(session, 3).TicketId == 1);
+}
+
+TEST_CASE("Security: ticket operations need ADMIN_TICKETS, exactly their fields and an audit stream, and publish nothing otherwise", "[admin][addon][security]")
+{
+    FakeSession denied = Gm();
+    Channel deniedChannel(denied);
+    deniedChannel.Receive("v1|1|1/1|TICKETS|", Start);
+    deniedChannel.Receive("v1|2|1/1|TICKETTAKE|id=41", Start);
+    CHECK(denied.Events.empty());
+    CHECK(denied.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=permission_denied;perm=1113", "v1|2|1/1|ERR|code=permission_denied;perm=1113" });
+
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    std::vector<std::string> const invalid = { "TICKETS|id=1", "TICKETTAKE|", "TICKETTAKE|id=0", "TICKETTAKE|id=4294967296", "TICKETTAKE|id=-1",
+        "TICKETTAKE|id=+1", "TICKETTAKE|id=1.0", "TICKETTAKE|id= 1", "TICKETTAKE|id=", "TICKETGOTO|id=1;x=2", "TICKETCLOSE|ticket=1",
+        "TICKETCLOSE|id=12345678901" };
+    uint16 id = 10;
+    for (std::string const& request : invalid)
+        channel.Receive("v1|" + std::to_string(id++) + "|1/1|" + request, Start);
+    CHECK(session.Events.empty());
+    REQUIRE(session.Sent.size() == invalid.size());
+    for (std::size_t i = 0; i < invalid.size(); ++i)
+        CHECK(session.Sent[i] == "v1|" + std::to_string(10 + i) + "|1/1|ERR|code=invalid");
+
+    FakeSession unaudited = TicketHandler();
+    unaudited.Audit = false;
+    Channel unauditedChannel(unaudited);
+    unauditedChannel.Receive("v1|3|1/1|TICKETS|", Start);
+    unauditedChannel.Receive("v1|4|1/1|TICKETCLOSE|id=41", Start);
+    CHECK(unaudited.Events.empty());
+    CHECK(unaudited.Sent == std::vector<std::string>{ "v1|3|1/1|ERR|code=unavailable", "v1|4|1/1|ERR|code=unavailable" });
+}
+
+TEST_CASE("Security: ticket requests share the search bucket of 8 and 2 per second, and one over it is rate_limited and publishes nothing", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 10; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|TICKETTAKE|id=" + std::to_string(id), Start);
+    CHECK(session.Events.size() == SearchBurst);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|9|1/1|ERR|code=rate_limited", "v1|10|1/1|ERR|code=rate_limited" });
+
+    channel.Receive("v1|11|1/1|TICKETS|", Start + std::chrono::milliseconds(499));
+    CHECK(session.Sent.back() == "v1|11|1/1|ERR|code=rate_limited");
+    channel.Receive("v1|12|1/1|TICKETGOTO|id=4", Start + std::chrono::milliseconds(500));
+    CHECK(session.Events.size() == SearchBurst + 1);
+    CHECK(session.Sent.size() == 3);
+
+    channel.Receive("v1|13|1/1|QUESTSEARCH|q=Donnerzorn", Start + std::chrono::milliseconds(500));
+    CHECK(session.Sent.back() == "v1|13|1/1|ERR|code=rate_limited");
+}
+
+TEST_CASE("The admin-server's answer to a pending ticket request is sent with the request's id, and only once", "[admin][addon]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    channel.Receive("v1|71|1/1|TICKETTAKE|id=41", Start);
+
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "2" },
+        { "t1", "41,open,stuck,1796022000,,Thrall,Hänge fest, bitte helfen" },
+        { "t2", "38,answered,bug,1796000000,Ana,,Quest 176: Ziel fehlt, Belohnung auch" } }), Start + std::chrono::seconds(1)) == TicketAnswerOutcome::Sent);
+    CHECK(channel.AnswerTicket(TicketAnswer(71, "ticket_closed", {}), Start + std::chrono::seconds(1)) == TicketAnswerOutcome::Sent);
+    CHECK(channel.AnswerTicket(TicketAnswer(71, "", { { "id", "41" } }), Start + std::chrono::seconds(2)) == TicketAnswerOutcome::NotPending);
+    CHECK(channel.AnswerTicket(TicketAnswer(99, "", {}), Start + std::chrono::seconds(2)) == TicketAnswerOutcome::NotPending);
+    channel.Update(Start + std::chrono::seconds(20));
+
+    std::vector<std::string> expected = VectorFrames("tickets_answer");
+    expected.push_back("v1|71|1/1|ERR|code=ticket_closed");
+    CHECK(session.Sent == expected);
+}
+
+TEST_CASE("A ticket request that the admin-server does not answer within 10 seconds is answered unavailable, and a late answer is not pending", "[admin][addon]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|72|1/1|TICKETGOTO|id=41", Start);
+    channel.Update(Start + std::chrono::milliseconds(9999));
+    CHECK(session.Sent.empty());
+    channel.Update(Start + std::chrono::seconds(10));
+    CHECK(session.Sent == std::vector<std::string>{ "v1|72|1/1|ERR|code=unavailable" });
+
+    CHECK(channel.AnswerTicket(TicketAnswer(72, "", { { "id", "41" }, { "map", "0" }, { "x", "1.0" }, { "y", "2.0" }, { "z", "3.0" } }),
+        Start + std::chrono::seconds(11)) == TicketAnswerOutcome::NotPending);
+    CHECK(session.Sent.size() == 1);
+}
+
+TEST_CASE("An answer to a ticket request reaches only a session that completed HELLO and still holds ADMIN_ADDON_USE", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "0" } }), Start) == TicketAnswerOutcome::NotConnected);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_ADDON_USE);
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "0" } }), Start) == TicketAnswerOutcome::NotConnected);
+    session.Granted.insert(rbac::RBAC_PERM_ADMIN_ADDON_USE);
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "0" } }), Start) == TicketAnswerOutcome::Sent);
+    CHECK(session.Sent.back() == "v1|70|1/1|OK|count=0");
+}
+
+TEST_CASE("Security: a repeat of a pending ticket request is dropped; answers to TICKETTAKE, TICKETGOTO and TICKETCLOSE are stored, TICKETS lists again", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|71|1/1|TICKETTAKE|id=41", Start);
+    channel.Receive("v1|71|1/1|TICKETTAKE|id=41", Start + std::chrono::seconds(1));
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    channel.Receive("v1|70|1/1|TICKETS|", Start + std::chrono::seconds(1));
+    CHECK(session.Events.size() == 2);
+    CHECK(session.Sent.empty());
+
+    REQUIRE(channel.AnswerTicket(TicketAnswer(71, "", { { "id", "41" }, { "status", "open" }, { "assignee", "Ana" } }), Start + std::chrono::seconds(2))
+        == TicketAnswerOutcome::Sent);
+    REQUIRE(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "0" } }), Start + std::chrono::seconds(2)) == TicketAnswerOutcome::Sent);
+    channel.Receive("v1|71|1/1|TICKETTAKE|id=41", Start + std::chrono::seconds(3));
+    channel.Receive("v1|70|1/1|TICKETS|", Start + std::chrono::seconds(3));
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|71|1/1|OK|id=41;status=open;assignee=Ana", "v1|70|1/1|OK|count=0",
+        "v1|71|1/1|OK|id=41;status=open;assignee=Ana" });
+    REQUIRE(session.Events.size() == 3);
+    CHECK(TicketEvent(session, 2).Action == Trinity::Admin::AddonTicketAction::List);
+}
+
+TEST_CASE("Security: a ticket request reusing the id of another pending ticket request is invalid, so an answer reaches only the request it was meant for", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|70|1/1|TICKETTAKE|id=41", Start);
+    channel.Receive("v1|70|1/1|TICKETCLOSE|id=41", Start);
+    channel.Receive("v1|70|1/1|TICKETTAKE|id=42", Start);
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    REQUIRE(session.Events.size() == 1);
+    CHECK(TicketEvent(session, 0).Action == Trinity::Admin::AddonTicketAction::Take);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|70|1/1|ERR|code=invalid", "v1|70|1/1|ERR|code=invalid",
+        "v1|70|1/1|ERR|code=invalid" });
+
+    REQUIRE(channel.AnswerTicket(TicketAnswer(70, "", { { "id", "41" }, { "status", "open" }, { "assignee", "Ana" } }), Start)
+        == TicketAnswerOutcome::Sent);
+    CHECK(session.Sent.back() == "v1|70|1/1|OK|id=41;status=open;assignee=Ana");
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "id", "41" }, { "status", "closed" } }), Start) == TicketAnswerOutcome::NotPending);
+
+    channel.Receive("v1|70|1/1|TICKETGOTO|id=41", Start + std::chrono::seconds(1));
+    CHECK(session.Events.size() == 2);
+}
+
+TEST_CASE("Security: an answer to a ticket request whose sender lost ADMIN_TICKETS while it waited is permission_denied and lists nothing", "[admin][addon][security]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_TICKETS);
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "1" }, { "t1", "41,open,stuck,1796022000,,Thrall,Hilfe" } }), Start)
+        == TicketAnswerOutcome::Sent);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|70|1/1|ERR|code=permission_denied;perm=1113" });
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", { { "count", "0" } }), Start) == TicketAnswerOutcome::NotPending);
+}
+
+TEST_CASE("An answer that the encoder cannot fit is answered too_large", "[admin][addon]")
+{
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    session.Sent.clear();
+
+    channel.Receive("v1|70|1/1|TICKETS|", Start);
+    std::vector<Trinity::Admin::AddonField> fields;
+    for (int i = 1; i <= 40; ++i)
+        fields.push_back({ "t" + std::to_string(i), std::string(200, 'x') });
+    CHECK(channel.AnswerTicket(TicketAnswer(70, "", std::move(fields)), Start) == TicketAnswerOutcome::Sent);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|70|1/1|ERR|code=too_large" });
+}
+
+TEST_CASE("TICKETNEW is a server message with id 0: id, category, the character when there is one and the subject cut to 60 bytes", "[admin][addon]")
+{
+    Optional<std::vector<std::string>> frames = Encode(TicketNewMessage({ .Id = 42, .Category = "player", .Subject = "Spieler beleidigt; bitte prüfen",
+        .CharacterGuid = 42, .CharacterName = "Thrall" }));
+    REQUIRE(frames.has_value());
+    CHECK(*frames == VectorFrames("ticketnew"));
+
+    Message const anonymous = TicketNewMessage({ .Id = 7, .Category = "account", .Subject = std::string(59, 'a') + "ü" + "b" });
+    CHECK(anonymous.Id == 0);
+    CHECK(anonymous.Op == "TICKETNEW");
+    CHECK(anonymous.Payload == Fields{ { "id", "7" }, { "category", "account" }, { "subject", std::string(59, 'a') } });
+
+    Message const exact = TicketNewMessage({ .Id = 8, .Category = "bug", .Subject = std::string(60, 's') + "t" });
+    CHECK(FindField(exact.Payload, "subject") == std::string_view(std::string(60, 's')));
+}
+
+TEST_CASE("TICKETNEW reaches only a session that completed HELLO and holds ADMIN_ADDON_USE and ADMIN_TICKETS", "[admin][addon][security]")
+{
+    Message const created = TicketNewMessage({ .Id = 42, .Category = "bug", .Subject = "Hilfe" });
+
+    FakeSession session = TicketHandler();
+    Channel channel(session);
+    CHECK_FALSE(channel.Push(created, rbac::RBAC_PERM_ADMIN_TICKETS));
+    channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
+    CHECK(channel.Push(created, rbac::RBAC_PERM_ADMIN_TICKETS));
+    session.Granted.erase(rbac::RBAC_PERM_ADMIN_TICKETS);
+    CHECK_FALSE(channel.Push(created, rbac::RBAC_PERM_ADMIN_TICKETS));
+
+    CHECK(session.Sent.size() == 2);
+    CHECK(session.Sent[1] == "v1|0|1/1|TICKETNEW|id=42;category=bug;subject=Hilfe");
 }

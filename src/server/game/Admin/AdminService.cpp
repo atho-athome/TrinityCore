@@ -629,6 +629,7 @@ void AdminService::Update(uint32 diff)
 
     _diffs.Add(diff);
 
+    PollTickets(diff);
     _queries.ProcessReadyCallbacks();
     _transactions.ProcessReadyCallbacks();
 
@@ -761,6 +762,8 @@ AdminResponse AdminService::Run(AdminRequest const& request)
             return AddonNotes(request);
         case Operation::AddonInspect:
             return AddonInspect(request);
+        case Operation::AddonTicketAnswer:
+            return AddonTicketAnswer(request);
         case Operation::ReloadShop:
             return ReloadShop(request);
         case Operation::CancelGoldListing:
@@ -2173,6 +2176,130 @@ AdminResponse AdminService::AddonNotes(AdminRequest const& request)
     TC_LOG_INFO("server.admin", "Request {}: operator account {} sends {} of {} notes on character {} to character {} ({})",
         request.Context.RequestId, request.Context.OperatorAccountId, notes.Notes.size(), notes.Total, notes.CharacterGuid, notes.ViewerGuid, name);
     return { .RequestId = request.Context.RequestId, .Result = AddonNotesResponse{ .ViewerName = name } };
+}
+
+AdminResponse AdminService::AddonTicketAnswer(AdminRequest const& request)
+{
+    AddonTicketAnswerRequest const& answer = request.AddonTicketAnswer;
+    ObjectGuid guid = ObjectGuid::Create<HighGuid::Player>(answer.ViewerGuid);
+    std::string name;
+    if (!IsLivingCharacter(answer.ViewerGuid) || !sCharacterCache->GetCharacterNameByGuid(guid, name))
+        return Reject(request.Context.RequestId, RejectionCode::NotFound, RejectionDetail::CharacterNotFound,
+            Trinity::StringFormat("addonTicketAnswer.viewerGuid {} is not a character", answer.ViewerGuid));
+
+    Player* player = ObjectAccessor::FindPlayer(guid);
+    if (!player || !player->IsInWorld())
+        return Reject(request.Context.RequestId, RejectionCode::Unavailable, RejectionDetail::CharacterNotOnline,
+            Trinity::StringFormat("addonTicketAnswer.viewerGuid {} is not online", answer.ViewerGuid));
+
+    Addon::WorldSessionChannel* channel = player->GetSession()->GetAdminAddonChannel();
+    Addon::TicketAnswerOutcome outcome = channel ? channel->AnswerTicket(Addon::TicketAnswerMessage(answer)) : Addon::TicketAnswerOutcome::NotConnected;
+    switch (outcome)
+    {
+        case Addon::TicketAnswerOutcome::NotConnected:
+            return Reject(request.Context.RequestId, RejectionCode::Conflict, RejectionDetail::AddonNotConnected,
+                Trinity::StringFormat("addonTicketAnswer.viewerGuid {} has no admin addon connected", answer.ViewerGuid));
+        case Addon::TicketAnswerOutcome::NotPending:
+            return Reject(request.Context.RequestId, RejectionCode::Conflict, RejectionDetail::AddonRequestNotPending,
+                Trinity::StringFormat("addon request {} of addonTicketAnswer.viewerGuid {} is not waiting for an answer", answer.MessageId,
+                    answer.ViewerGuid));
+        case Addon::TicketAnswerOutcome::Sent:
+            break;
+    }
+
+    TC_LOG_INFO("server.admin", "Request {}: operator account {} answers addon request {} of character {} ({}){}{}", request.Context.RequestId,
+        request.Context.OperatorAccountId, answer.MessageId, answer.ViewerGuid, name, answer.Error.empty() ? "" : " with ", answer.Error);
+    return { .RequestId = request.Context.RequestId, .Result = AddonTicketAnswerResponse{ .ViewerName = name } };
+}
+
+void AdminService::PollTickets(uint32 diff)
+{
+    _ticketPollTimer += diff;
+    if (_ticketPolling || _ticketPollTimer < TicketPollIntervalMs)
+        return;
+
+    _ticketPollTimer = 0;
+    _ticketPolling = true;
+    _queries.AddCallback(LoginDatabase.AsyncQuery(
+        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'support_tickets'")
+        .WithChainingCallback([this](QueryCallback& callback, QueryResult result)
+    {
+        if (!result || result->Fetch()[0].GetUInt64() == 0)
+        {
+            TicketReadFailed();
+            return;
+        }
+
+        if (!_lastTicketId)
+        {
+            std::string const sql = Trinity::StringFormat("SELECT COALESCE(MAX(id), 0) FROM support_tickets WHERE realmId = {}", _realmId);
+            callback.SetNextQuery(LoginDatabase.AsyncQuery(sql.c_str()).WithCallback([this](QueryResult baseline)
+            {
+                _ticketPolling = false;
+                if (!baseline)
+                {
+                    TicketReadFailed();
+                    return;
+                }
+
+                _ticketReadFailed = false;
+                _lastTicketId = uint32(baseline->Fetch()[0].GetUInt64());
+            }));
+            return;
+        }
+
+        std::string const sql = Trinity::StringFormat(
+            "SELECT id, category, subject, characterGuid, characterName FROM support_tickets WHERE realmId = {} AND id > {} ORDER BY id LIMIT {}",
+            _realmId, *_lastTicketId, MaxNewTicketsPerPoll);
+        callback.SetNextQuery(LoginDatabase.AsyncQuery(sql.c_str()).WithCallback([this](QueryResult tickets)
+        {
+            ReadNewTickets(std::move(tickets));
+        }));
+    }));
+}
+
+void AdminService::ReadNewTickets(QueryResult result)
+{
+    _ticketPolling = false;
+    _ticketReadFailed = false;
+    if (!result)
+        return;
+
+    do
+    {
+        Field* fields = result->Fetch();
+        Addon::NewTicket ticket{ .Id = fields[0].GetUInt32(), .Category = fields[1].GetString(), .Subject = fields[2].GetString(),
+            .CharacterGuid = fields[3].GetUInt64(), .CharacterName = fields[4].GetString() };
+        _lastTicketId = std::max(_lastTicketId.value_or(0), ticket.Id);
+        NotifyNewTicket(ticket);
+    } while (result->NextRow());
+}
+
+void AdminService::TicketReadFailed()
+{
+    _ticketPolling = false;
+    if (_ticketReadFailed)
+        return;
+
+    _ticketReadFailed = true;
+    TC_LOG_WARN("server.admin", "The Admin service cannot read support_tickets of the auth database; new tickets reach no admin addon until it can");
+}
+
+void AdminService::NotifyNewTicket(Addon::NewTicket const& ticket)
+{
+    Addon::Message const message = Addon::TicketNewMessage(ticket);
+    uint32 notified = 0;
+    for (auto const& [accountId, session] : sWorld->GetAllSessions())
+        if (Addon::WorldSessionChannel* channel = session->GetAdminAddonChannel())
+            if (channel->Push(message, rbac::RBAC_PERM_ADMIN_TICKETS))
+                ++notified;
+
+    TC_LOG_INFO("server.admin", "Support ticket {} ({}) is new; {} admin addon session(s) notified", ticket.Id, ticket.Category, notified);
+    PublishEvent([&]() -> EventKind
+    {
+        return TicketCreatedEvent{ .TicketId = ticket.Id, .Category = ticket.Category, .Subject = ticket.Subject,
+            .CharacterGuid = ticket.CharacterGuid, .CharacterName = ticket.CharacterName, .Notified = notified };
+    });
 }
 
 AdminResponse AdminService::AddonInspect(AdminRequest const& request)

@@ -16,6 +16,7 @@
  */
 
 #include "AdminApi.h"
+#include "AdminAddonChannel.h"
 #include "AdminJson.h"
 #include "ChatCommandHelpers.h"
 #include "Errors.h"
@@ -82,7 +83,8 @@ constexpr OperationField OperationFields[] =
     { "addonNotes", "addon_notes", Operation::AddonNotes },
     { "addonInspect", "addon_inspect", Operation::AddonInspect },
     { "reloadShop", "reload_shop", Operation::ReloadShop },
-    { "cancelGoldListing", "cancel_gold_listing", Operation::CancelGoldListing }
+    { "cancelGoldListing", "cancel_gold_listing", Operation::CancelGoldListing },
+    { "addonTicketAnswer", "addon_ticket_answer", Operation::AddonTicketAnswer }
 };
 
 struct ReloadableTable
@@ -327,6 +329,29 @@ struct InspectKindName
     std::string_view Name;
     InspectKind Kind;
 };
+
+struct AddonTicketActionName
+{
+    std::string_view Name;
+    AddonTicketAction Action;
+};
+
+constexpr AddonTicketActionName AddonTicketActionNames[] =
+{
+    { "ADDON_TICKET_ACTION_UNSPECIFIED", AddonTicketAction::Unspecified },
+    { "ADDON_TICKET_ACTION_LIST", AddonTicketAction::List },
+    { "ADDON_TICKET_ACTION_TAKE", AddonTicketAction::Take },
+    { "ADDON_TICKET_ACTION_GOTO", AddonTicketAction::Goto },
+    { "ADDON_TICKET_ACTION_CLOSE", AddonTicketAction::Close }
+};
+
+std::string_view AddonTicketActionNameOf(AddonTicketAction action)
+{
+    for (AddonTicketActionName const& entry : AddonTicketActionNames)
+        if (entry.Action == action)
+            return entry.Name;
+    return AddonTicketActionNames[0].Name;
+}
 
 constexpr InspectKindName InspectKindNames[] =
 {
@@ -783,6 +808,14 @@ void WriteBody(JsonWriter& writer, AddonNotesResponse const& delivered)
 void WriteBody(JsonWriter& writer, AddonInspectResponse const& delivered)
 {
     writer.Key("addonInspect");
+    writer.StartObject();
+    writer.Key("viewerName"); WriteString(writer, delivered.ViewerName);
+    writer.EndObject();
+}
+
+void WriteBody(JsonWriter& writer, AddonTicketAnswerResponse const& delivered)
+{
+    writer.Key("addonTicketAnswer");
     writer.StartObject();
     writer.Key("viewerName"); WriteString(writer, delivered.ViewerName);
     writer.EndObject();
@@ -1283,6 +1316,32 @@ void WriteKind(JsonWriter& writer, AddonEntityInspectedEvent const& event)
     writer.Key("viewerGuid"); WriteUInt64(writer, event.ViewerGuid);
     writer.Key("kind"); WriteString(writer, InspectKindNameOf(event.Kind));
     writer.Key("entry"); writer.Uint(event.Entry);
+    writer.EndObject();
+}
+
+void WriteKind(JsonWriter& writer, AddonTicketRequestedEvent const& event)
+{
+    writer.Key("addonTicketRequested");
+    writer.StartObject();
+    writer.Key("battlenetAccountId"); writer.Uint(event.BattlenetAccountId);
+    writer.Key("gameAccountId"); writer.Uint(event.GameAccountId);
+    writer.Key("viewerGuid"); WriteUInt64(writer, event.ViewerGuid);
+    writer.Key("action"); WriteString(writer, AddonTicketActionNameOf(event.Action));
+    writer.Key("ticketId"); writer.Uint(event.TicketId);
+    writer.Key("messageId"); writer.Uint(event.MessageId);
+    writer.EndObject();
+}
+
+void WriteKind(JsonWriter& writer, TicketCreatedEvent const& event)
+{
+    writer.Key("ticketCreated");
+    writer.StartObject();
+    writer.Key("ticketId"); writer.Uint(event.TicketId);
+    writer.Key("category"); WriteString(writer, event.Category);
+    writer.Key("subject"); WriteString(writer, event.Subject);
+    writer.Key("characterGuid"); WriteUInt64(writer, event.CharacterGuid);
+    writer.Key("characterName"); WriteString(writer, event.CharacterName);
+    writer.Key("notified"); writer.Uint(event.Notified);
     writer.EndObject();
 }
 }
@@ -2294,6 +2353,70 @@ Optional<std::string> ReadCancelGoldListing(rapidjson::Value const& body, Cancel
     return {};
 }
 
+Optional<std::string> ReadAddonField(rapidjson::Value const& value, std::string const& field, AddonField& parsed)
+{
+    if (!value.IsObject())
+        return field + " must be an object";
+
+    rapidjson::Value const* key = FindField(value, "key", "key");
+    if (!key || !key->IsString() || !Addon::IsFieldKey({ key->GetString(), key->GetStringLength() }))
+        return field + ".key must be 1 to 32 characters of a-z, 0-9 and _";
+
+    rapidjson::Value const* text = FindField(value, "value", "value");
+    if (text && !text->IsNull() && !text->IsString())
+        return field + ".value must be text";
+
+    parsed.Key.assign(key->GetString(), key->GetStringLength());
+    if (text && text->IsString())
+        parsed.Value.assign(text->GetString(), text->GetStringLength());
+    return {};
+}
+
+Optional<std::string> ReadAddonTicketAnswer(rapidjson::Value const& body, AddonTicketAnswerRequest& request)
+{
+    std::string invalid;
+    Optional<uint64> viewer = ReadCharacterGuid(body, "addonTicketAnswer", "viewerGuid", "viewer_guid", invalid);
+    if (!viewer)
+        return invalid;
+
+    Optional<uint32> messageId = ReadUInt32(FindField(body, "messageId", "message_id"));
+    if (!messageId || *messageId == 0 || *messageId > std::numeric_limits<uint16>::max())
+        return std::string("addonTicketAnswer.messageId must be the id of the addon request, 1 to 65535");
+
+    AddonTicketAnswerRequest parsed{ .ViewerGuid = *viewer, .MessageId = *messageId };
+    if (rapidjson::Value const* error = FindField(body, "error", "error"); error && !error->IsNull())
+    {
+        if (!error->IsString())
+            return std::string("addonTicketAnswer.error must be text");
+        parsed.Error.assign(error->GetString(), error->GetStringLength());
+        if (!parsed.Error.empty() && !Addon::IsFieldKey(parsed.Error))
+            return std::string("addonTicketAnswer.error must be empty or an FCADM error code of 1 to 32 characters of a-z, 0-9 and _");
+    }
+
+    if (rapidjson::Value const* list = FindField(body, "fields", "fields"); list && !list->IsNull())
+    {
+        if (!list->IsArray())
+            return std::string("addonTicketAnswer.fields must be a list of key and value pairs");
+
+        for (rapidjson::SizeType i = 0; i < list->Size(); ++i)
+        {
+            AddonField field;
+            if (Optional<std::string> error = ReadAddonField((*list)[i], "addonTicketAnswer.fields[" + std::to_string(i) + "]", field))
+                return error;
+            if (std::ranges::any_of(parsed.Fields, [&](AddonField const& seen) { return seen.Key == field.Key; })
+                || (!parsed.Error.empty() && field.Key == "code"))
+                return "addonTicketAnswer.fields[" + std::to_string(i) + "].key must not repeat a key of the answer";
+            parsed.Fields.push_back(std::move(field));
+        }
+    }
+
+    if (!Addon::Encode(Addon::TicketAnswerMessage(parsed)))
+        return "addonTicketAnswer must fit into " + std::to_string(Addon::MaxParts) + " FCADM frames";
+
+    request = std::move(parsed);
+    return {};
+}
+
 Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminRequest& request)
 {
     switch (request.Op)
@@ -2364,6 +2487,8 @@ Optional<std::string> ReadOperationBody(rapidjson::Value const& body, AdminReque
             return ReadAddonInspect(body, request.AddonInspect);
         case Operation::CancelGoldListing:
             return ReadCancelGoldListing(body, request.CancelGoldListing);
+        case Operation::AddonTicketAnswer:
+            return ReadAddonTicketAnswer(body, request.AddonTicketAnswer);
         default:
             return {};
     }
@@ -2707,6 +2832,8 @@ uint32 RequiredPermission(Operation op)
         case Operation::ReloadShop:
         case Operation::CancelGoldListing:
             return rbac::RBAC_PERM_ADMIN_SHOP;
+        case Operation::AddonTicketAnswer:
+            return rbac::RBAC_PERM_ADMIN_TICKETS;
     }
 
     return 0;

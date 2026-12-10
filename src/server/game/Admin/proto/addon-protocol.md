@@ -90,6 +90,9 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
   `INSPECT` reads the object, its auras and quests (or the quest or spell) on the game thread and makes the Admin
   service look up its matrix and findings, so it takes a token from the same bucket too and is answered with `ERR code=rate_limited` (nothing
   read, no event) when the bucket is empty.
+  `TICKETS`, `TICKETTAKE`, `TICKETGOTO` and `TICKETCLOSE` make the admin-server read or write the ticket database and
+  wait up to 10 seconds for its answer, so each takes a token from the same bucket too and is answered with
+  `ERR code=rate_limited` (no event, nothing waits) when the bucket is empty.
 - The worldserver keeps the answers to the last 16 complete requests of a session. An exact repeat of one of them
   (same id, op and payload) within **30 seconds** of the original request is not run again; the stored answer is sent
   once more. Addon retries therefore reuse the id, op and payload of the request. Any other request is run, even when
@@ -135,6 +138,9 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `no_target`    | `INSPECT`: no creature selected, or no gameobject within 30 yards               |
 | `quest_not_found` | `INSPECT kind=quest`: no quest has that id                                   |
 | `spell_not_found` | `INSPECT kind=spell`: no spell has that id                                   |
+| `ticket_not_found` | `TICKETTAKE`, `TICKETGOTO`, `TICKETCLOSE`: no ticket of this realm has that id |
+| `ticket_closed` | `TICKETTAKE`, `TICKETCLOSE`: the ticket is already closed                       |
+| `no_position`  | `TICKETGOTO`: the ticket carries no position                                    |
 | `unavailable`  | the worldserver cannot run or audit the action now (no audit stream, Admin service stopped or failing) |
 
 ## Operations
@@ -493,7 +499,56 @@ fields are left out until it fits; it is never `too_large`.
 | `catcooldown`        | the sender's remaining category cooldown in milliseconds; left out without one         |
 | `charges`            | `consumed,max,nextms` of the spell's charge category for the sender; left out when the spell has none or no charge is consumed |
 
-### `OK` (worldserver -> addon, answer to a toolbar, target panel, item grant, NPC spawner or inspector operation)
+### Ticket operations (addon -> worldserver, Admin-API 1.25)
+
+Each needs `ADMIN_ADDON_USE` (1101) and `ADMIN_TICKETS` (1113); without 1113 the answer is
+`ERR code=permission_denied;perm=1113` and nothing happens. A request must carry exactly the fields listed, otherwise
+`ERR code=invalid`. The tickets are those of the support site (`support_tickets` in the auth database) and only
+those of this realm. They belong to the admin-server (assignments, audit), so the worldserver does not read them:
+after the checks above it publishes the Admin-API event `addon_ticket_requested` (17) with the Battle.net and game
+account, the sender's guid, the action (`ADDON_TICKET_ACTION_LIST`, `_TAKE`, `_GOTO`, `_CLOSE`), the ticket id (`0`
+for `TICKETS`) and the message id, and sends no answer itself. The admin-server answers with the Admin-API operation
+`AddonTicketAnswer`, which the worldserver sends to the sender as `OK` or `ERR` with the id of the request. When the
+sender has lost 1113 while the request waited, the worldserver sends `ERR code=permission_denied;perm=1113` instead of
+the admin-server's answer.
+
+| `op`          | Fields | Effect | `OK` fields |
+|---------------|--------|--------|-------------|
+| `TICKETS`     | none   | lists the tickets of this realm that are not closed | see below |
+| `TICKETTAKE`  | `id`   | assigns the ticket to the sender's Battle.net account, like "Zuweisen" in the panel | `id`, `status`, `assignee` |
+| `TICKETGOTO`  | `id`   | teleports the sender to the position stored in the ticket (Admin-API `Teleport` as the sender, so it also needs 1108) | `id`, `map`, `x`, `y`, `z` |
+| `TICKETCLOSE` | `id`   | closes the ticket, like "Schließen" in the panel | `id`, `status` |
+
+- `id`: digits only, no sign, `1`..`4294967295`.
+- `status` is `open`, `answered` or `closed`; `assignee` is the name the panel shows for the assigned staff account.
+- Errors from the admin-server: `ticket_not_found` (unknown id or a ticket of another realm), `ticket_closed`
+  (`TICKETTAKE` or `TICKETCLOSE` on a closed ticket; `TICKETGOTO` works on closed tickets too), `no_position`
+  (`TICKETGOTO` on a ticket whose map and position are all `0`), the errors of `Teleport` as for `TPGOTO`
+  (`permission_denied` with `perm`, `failed`, `not_online`), and `unavailable` when the admin-server has no ticket
+  database or cannot read or write it.
+- Without an audit stream (no subscriber to the Admin-API events) the worldserver answers `ERR code=unavailable`
+  at once and publishes nothing. Each ticket request takes a token from the search bucket (see Rate limits); over it the
+  answer is `ERR code=rate_limited` and nothing is published. When no `AddonTicketAnswer` arrives within **10 seconds**, the worldserver answers
+  `ERR code=unavailable` itself; a later `AddonTicketAnswer` for that id is rejected (`CONFLICT`
+  `ADDON_REQUEST_NOT_PENDING`).
+- An exact repeat of a ticket request whose answer is still pending is dropped without an answer, like `CHARINFO`.
+  Any other ticket request with the id of a ticket request whose answer is still pending is answered
+  `ERR code=invalid` and publishes nothing, because the admin-server's answer names only the id.
+  Answers to `TICKETTAKE`, `TICKETGOTO` and `TICKETCLOSE` are stored for repeats like other actions; answers to
+  `TICKETS` are not stored, like searches, so a repeated `TICKETS` lists again.
+- `TICKETS` is not audited. `TICKETTAKE`, `TICKETGOTO` and `TICKETCLOSE` are audited by the admin-server
+  (`ticket.assigned`, `ticket.teleported`, `ticket.closed`, target `ticket:<id>`, with `source` `addon` and the
+  message id), also when they fail.
+
+### `OK` to `TICKETS`
+
+| Field            | Content                                                                                    |
+|------------------|--------------------------------------------------------------------------------------------|
+| `count`          | number of tickets sent, `0` when none is open                                              |
+| `more`           | `1`, only when more than 20 tickets are not closed                                         |
+| `t1`..`t<count>` | at most 20, `open` before `answered`, oldest first within each: `id,status,category,created,assignee,character,subject` with `created` in unix seconds, `assignee` and `character` possibly empty, commas in them replaced with spaces; the subject is the last item, cut to 60 bytes, and may contain commas |
+
+### `OK` (worldserver -> addon, answer to a toolbar, target panel, item grant, NPC spawner, inspector or ticket operation)
 
 Carries the id of the request and the fields of the tables above.
 
@@ -543,8 +598,26 @@ Sent whenever a shutdown or restart is scheduled, and when it is cancelled.
 
 Cancelled: `v1|0|1/1|RESTART|in=0;restart=0;reason=;cancel=1`.
 
+### `TICKETNEW` (worldserver -> addon, id `0`)
+
+Sent by the worldserver itself (Admin-API 1.25) for every new support ticket of this realm, to every session that
+may receive server messages (below) and also holds `ADMIN_TICKETS` (1113). While the Admin service runs
+(`Admin.Enable = 1`), the worldserver looks into `support_tickets` of the auth database every **10 seconds** for
+tickets of its realm with a higher id than the highest it has seen (at start: the highest id there is, so old
+tickets never notify), at most 10 per look, oldest first. Each new ticket is published as the Admin-API event
+`ticket_created` (18: ticket id, category, subject, character guid and name, and `notified`, the number of
+sessions that got `TICKETNEW`) and sent as `TICKETNEW`. When the table cannot be read (no support site), the
+worldserver logs that once and tries again at the next look.
+
+| Field       | Value                                                        |
+|-------------|--------------------------------------------------------------|
+| `id`        | ticket id                                                    |
+| `category`  | `bug`, `stuck`, `account`, `player` or `other`               |
+| `character` | name of the character that opened it, left out when empty    |
+| `subject`   | subject, cut to 60 bytes                                     |
+
 ### Who gets server messages
 
-`PUSH`, `NOTES`, `INSPECTINFO` and `RESTART` go only to sessions whose addon completed `HELLO` (got `CAPS`) since the character logged in and
+`PUSH`, `NOTES`, `INSPECTINFO`, `TICKETNEW` and `RESTART` go only to sessions whose addon completed `HELLO` (got `CAPS`) since the character logged in and
 that still hold `ADMIN_ADDON_USE`. A `HELLO` answered while a shutdown is pending gets, right after `CAPS`, one
 `RESTART` with the seconds still remaining.

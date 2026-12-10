@@ -57,6 +57,8 @@ constexpr std::size_t MaxNearbySpawns = 20;
 constexpr uint32 MaxNearbyRadius = 250;
 constexpr float InspectGameObjectRange = 30.0f;
 constexpr std::size_t MaxPanelUrlBytes = 128;
+constexpr std::chrono::seconds TicketAnswerTimeout{ 10 };
+constexpr std::size_t MaxTicketSubjectBytes = 60;
 
 enum class Route : uint8
 {
@@ -303,6 +305,22 @@ struct InspectedSpell
     Optional<SpellChargeCooldown> Charges;
 };
 
+struct NewTicket
+{
+    uint32 Id = 0;
+    std::string Category;
+    std::string Subject;
+    uint64 CharacterGuid = 0;
+    std::string CharacterName;
+};
+
+enum class TicketAnswerOutcome : uint8
+{
+    Sent,
+    NotConnected,
+    NotPending
+};
+
 struct RestartNotice
 {
     uint32 InSeconds = 0;
@@ -380,6 +398,10 @@ TC_GAME_API std::string_view InspectKindName(InspectKind kind);
 
 TC_GAME_API Message InspectInfoMessage(AddonInspectRequest const& inspect);
 
+TC_GAME_API Message TicketAnswerMessage(AddonTicketAnswerRequest const& answer);
+
+TC_GAME_API Message TicketNewMessage(NewTicket const& ticket);
+
 TC_GAME_API ErrorCode RejectionError(Rejection const& rejection);
 
 TC_GAME_API std::string_view PushKindName(AddonPushKind kind);
@@ -441,6 +463,8 @@ public:
 
     bool CanPush();
     bool Push(Message const& message);
+    bool Push(Message const& message, uint32 permission);
+    TicketAnswerOutcome AnswerTicket(Message const& answer, Clock::time_point now);
 
 private:
     bool TakeToken(Clock::time_point now);
@@ -450,6 +474,7 @@ private:
     Optional<Message> Run(Message const& request, Clock::time_point now);
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
+    Optional<Message> RunTicket(Message const& request, Clock::time_point now);
     template <typename Hit>
     Message RunSearch(Message const& request, Clock::time_point now, uint32 permission,
         std::vector<Hit> (Session::*find)(SearchQuery const&), Message (*answer)(uint16, std::vector<Hit>));
@@ -506,6 +531,7 @@ private:
         Actor Operator;
         std::future<AdminResponse> Response;
         std::shared_ptr<LoadedInfo> Loaded;
+        Optional<Clock::time_point> TicketDeadline;
     };
 
     Session& _session;
@@ -529,6 +555,8 @@ public:
     void Receive(std::string_view frame) { _channel.Receive(frame, Clock::now()); }
     void Update();
     bool Push(Message const& message) { return _channel.Push(message); }
+    bool Push(Message const& message, uint32 permission) { return _channel.Push(message, permission); }
+    TicketAnswerOutcome AnswerTicket(Message const& answer) { return _channel.AnswerTicket(answer, Clock::now()); }
 
     bool HasPermission(uint32 permission) override;
     std::set<uint32> Permissions() override;
