@@ -311,7 +311,7 @@ Without a `db` section the board leaves the faction line out. Needs the `pymysql
 
 | Key | Default | Meaning |
 |---|---|---|
-| `url` | – | The admin panel, e.g. `https://127.0.0.1:8443`. |
+| `url` | – | The admin panel, e.g. `https://127.0.0.1:8443`. Must be `https`; plain `http` only to this machine (`127.0.0.1`, `::1`, `localhost`), otherwise the panel counts as not configured. Redirects are not followed, so the token never goes to another address. |
 | `token` | – | The bot's API token (see [§7](#7-the-panel-api-token)). Empty = no player counts, no Discord → game, no `/register`. |
 | `ca_file` | empty | PEM file with the certificate that signed the panel's TLS certificate. Empty = the system's trusted certificates. A relative path starts from the config's folder. |
 | `timeout_seconds` | `15` | How long one panel request may take. |

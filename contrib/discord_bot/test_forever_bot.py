@@ -48,9 +48,11 @@ class FakePanel:
                 panel.requests.append({'method': self.command, 'path': self.path, 'body': body,
                                        'authorization': self.headers.get('Authorization')})
                 queue = panel.replies.get((self.command, self.path)) or [(404, {'error': 'realm_not_found'})]
-                status, reply = queue.pop(0) if len(queue) > 1 else queue[0]
+                status, reply, *headers = queue.pop(0) if len(queue) > 1 else queue[0]
                 data = json.dumps(reply).encode()
                 self.send_response(status)
+                for name, value in (headers[0] if headers else {}).items():
+                    self.send_header(name, value)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
@@ -119,6 +121,34 @@ class RealmStatusTest(PanelTestCase):
         with self.assertRaises(forever_bot.PanelError) as raised:
             await forever_bot.panel_realm_status(1)
         self.assertEqual(raised.exception.code, 'not_authenticated')
+
+
+class PanelUrlTest(PanelTestCase):
+    def test_http_to_this_machine_is_allowed(self):
+        for url in ('http://127.0.0.1:8443', 'http://localhost:8443', 'http://[::1]:8443', 'https://panel.example.com'):
+            with self.subTest(url=url):
+                forever_bot.CFG['panel']['url'] = url
+
+                self.assertTrue(forever_bot.panel_configured())
+
+    async def test_plain_http_to_another_host_is_refused_without_sending_the_token(self):
+        for url in ('http://panel.example.com', 'http://10.0.0.5:8443', 'ftp://127.0.0.1'):
+            with self.subTest(url=url):
+                forever_bot.CFG['panel']['url'] = url
+
+                self.assertFalse(forever_bot.panel_configured())
+                with self.assertRaises(forever_bot.PanelError) as raised:
+                    await forever_bot.panel_command(1, 'discord say Bob hi')
+                self.assertEqual(raised.exception.code, 'insecure_url')
+
+    async def test_a_redirect_is_not_followed_with_the_token(self):
+        self.panel.reply('GET', '/api/overview/realms/1', (302, {}, {'Location': self.panel.url + '/elsewhere'}))
+        self.panel.reply('GET', '/elsewhere', (200, realm_overview({'playersOnline': 1, 'uptimeSeconds': 1})))
+
+        with self.assertRaises(forever_bot.PanelError) as raised:
+            await forever_bot.panel_realm_status(1)
+        self.assertEqual(raised.exception.code, 'http_302')
+        self.assertEqual([r['path'] for r in self.panel.requests], ['/api/overview/realms/1'])
 
 
 class RunCommandTest(PanelTestCase):

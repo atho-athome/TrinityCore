@@ -14,6 +14,7 @@ Setup and every config key: README.md next to this file. Usage: python forever_b
 """
 import asyncio
 import datetime
+import ipaddress
 import json
 import logging
 import os
@@ -23,6 +24,7 @@ import sys
 import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import discord
@@ -91,19 +93,42 @@ NOT_ALLOWED_ERRORS = {'not_authenticated', 'session_expired', 'permission_denied
 PANEL_COMMAND_BYTES = 255
 
 
+def panel_url_secure(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == 'https':
+        return True
+    if parts.scheme != 'http':
+        return False
+    if parts.hostname == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname or '').is_loopback
+    except ValueError:
+        return False
+
+
 def panel_configured():
     panel = CFG.get('panel') or {}
-    return bool(panel.get('url') and panel.get('token') and not panel['token'].startswith('PUT'))
+    return bool(panel.get('url') and panel.get('token') and not panel['token'].startswith('PUT')
+                and panel_url_secure(panel['url']))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
 def panel_request_sync(method, path, body=None):
     panel = CFG['panel']
+    if not panel_url_secure(panel['url']):
+        raise PanelError('insecure_url')
     data = json.dumps(body).encode() if body is not None else None
     request = urllib.request.Request(panel['url'].rstrip('/') + path, data=data, method=method, headers={
         'Authorization': 'Bearer ' + panel['token'], 'Accept': 'application/json', 'Content-Type': 'application/json'})
     context = ssl.create_default_context(cafile=config_path(panel['ca_file'])) if panel.get('ca_file') else None
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=context))
     try:
-        with urllib.request.urlopen(request, timeout=float(panel.get('timeout_seconds', 15)), context=context) as answer:
+        with opener.open(request, timeout=float(panel.get('timeout_seconds', 15))) as answer:
             return json.loads(answer.read() or b'null')
     except urllib.error.HTTPError as e:
         with e:
@@ -139,7 +164,7 @@ def discord_say_command(sender, text):
 
 async def register_account(realm_ids, email, password):
     if not panel_configured():
-        log.error('/register: no panel API token configured ("panel" in the config)')
+        log.error('/register: no panel API token configured, or panel.url is plain http to another machine ("panel" in the config)')
         return 'unavailable'
     error = None
     for realm_id in realm_ids:
@@ -886,7 +911,7 @@ class ForeverBot(discord.Client):
         if not PASSWORD_RE.match(password):
             return 'The password may only use letters, digits and symbols (no spaces or quotes).'
         if not panel_configured():
-            log.error('/register: no panel API token configured ("panel" in the config)')
+            log.error('/register: no panel API token configured, or panel.url is plain http to another machine ("panel" in the config)')
             return REGISTER_TEXT['unavailable']
         # accounts are shared by all realms (auth database): any running worldserver can create them
         realm_ids = [r['realm_id'] for r in self.realms if r.get('realm_id') is not None]
