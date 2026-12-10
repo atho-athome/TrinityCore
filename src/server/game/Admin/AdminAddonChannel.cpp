@@ -829,7 +829,7 @@ Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t sho
     return message;
 }
 
-Message InspectQuestMessage(uint16 id, InspectedQuest const& quest)
+Message InspectQuestMessage(uint16 id, InspectedQuest const& quest, std::size_t shownObjectives)
 {
     Message message{ .Id = id, .Op = "OK", .Payload = { { "kind", "quest" }, { "entry", std::to_string(quest.Entry) } } };
     AddText(message.Payload, "name", quest.Name);
@@ -841,7 +841,7 @@ Message InspectQuestMessage(uint16 id, InspectedQuest const& quest)
     message.Payload.emplace_back("objectives", std::to_string(quest.Objectives.size()));
     bool const progressing = quest.Status == QuestProgress::Incomplete || quest.Status == QuestProgress::Complete
         || quest.Status == QuestProgress::Failed;
-    for (std::size_t i = 0; i < quest.Objectives.size(); ++i)
+    for (std::size_t i = 0; i < std::min(quest.Objectives.size(), shownObjectives); ++i)
     {
         Trinity::Admin::QuestObjectiveProgress const& objective = quest.Objectives[i];
         message.Payload.emplace_back("o" + std::to_string(i + 1), Trinity::StringFormat("{},{},{}", progressing ? objective.Count : 0,
@@ -2157,6 +2157,11 @@ Message Channel::RunInspectQuest(Message const& request, uint32 questId)
         return ErrorMessage(ErrorCode::QuestNotFound, request.Id);
 
     Message answer = InspectQuestMessage(request.Id, *quest);
+    if (!Encode(answer))
+        answer = InspectQuestMessage(request.Id, *quest, LargestFitting(quest->Objectives.size(), [&](std::size_t shown)
+        {
+            return InspectQuestMessage(request.Id, *quest, shown);
+        }));
     if (Encode(answer))
         PublishInspected(Trinity::Admin::InspectKind::Quest, quest->Entry);
     return answer;

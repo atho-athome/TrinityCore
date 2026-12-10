@@ -3543,6 +3543,36 @@ TEST_CASE("Security: an INSPECT kind=spell answer that does not fit into 32 part
     CHECK(session.Events.empty());
 }
 
+TEST_CASE("Security: an INSPECT kind=quest answer that does not fit into 32 parts leaves out trailing o fields until it fits and keeps the total instead of too_large", "[admin][addon][security]")
+{
+    InspectedQuest quest = WantedHogger();
+    quest.TimerSeconds = 95;
+    for (uint32 objective = 3; objective <= 12; ++objective)
+        quest.Objectives.push_back({ .ObjectiveId = objective, .StorageIndex = int8(objective - 1), .Amount = 1,
+            .Description = std::string(900, 'd') });
+    FakeSession session = Gm();
+    session.Quest = quest;
+    Channel channel(session);
+
+    channel.Receive("v1|62|1/1|INSPECT|kind=quest;id=176", Start);
+
+    REQUIRE(session.Sent.size() > 1);
+    CHECK(session.Sent.size() <= MaxParts);
+    CHECK(session.Sent[0].starts_with("v1|62|1/"));
+    Fields const fields = Reassembled(session.Sent);
+    std::size_t shown = 0;
+    while (FindField(fields, "o" + std::to_string(shown + 1)))
+        ++shown;
+    CHECK(shown > 2);
+    CHECK(shown < 12);
+    CHECK(FindField(fields, "objectives") == std::string_view("12"));
+    CHECK(FindField(fields, "timer") == std::string_view("95"));
+    CHECK(FindField(fields, "o1") == std::string_view("0,1,Hoggers Klaue"));
+    CHECK(Encode(InspectQuestMessage(62, quest, shown)).has_value());
+    CHECK_FALSE(Encode(InspectQuestMessage(62, quest, shown + 1)).has_value());
+    CHECK(session.Events.size() == 1);
+}
+
 TEST_CASE("INSPECTINFO for a quest names kind quest and the quest id as entry", "[admin][addon]")
 {
     Optional<std::vector<std::string>> frames = Encode(InspectInfoMessage({ .ViewerGuid = 9, .Kind = Trinity::Admin::InspectKind::Quest,

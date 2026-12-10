@@ -475,6 +475,9 @@ Fields in this order; fields that are empty are left out.
 | `objectives`         | number of objectives of the quest                                                      |
 | `o1`..`o<n>`         | the objectives in storage order: `done,required,description`; `done` is the sender's progress counted like `GetQuestHolders`, `0` unless `status` is `incomplete`, `complete` or `failed`; the description is the last item and may contain commas |
 
+When the answer does not fit into 32 parts, trailing `o` fields are left out until it fits; `objectives` still
+names all objectives of the quest. A quest that does not fit even without objectives is `ERR code=too_large`.
+
 ### `OK` to `INSPECT kind=spell`
 
 Fields in this order; fields that are empty are left out. When the answer does not fit into 32 parts, trailing `f`

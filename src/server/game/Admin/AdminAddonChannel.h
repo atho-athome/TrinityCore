@@ -372,7 +372,7 @@ TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);
 
 TC_GAME_API Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t shownAuras = std::numeric_limits<std::size_t>::max());
 
-TC_GAME_API Message InspectQuestMessage(uint16 id, InspectedQuest const& quest);
+TC_GAME_API Message InspectQuestMessage(uint16 id, InspectedQuest const& quest, std::size_t shownObjectives = std::numeric_limits<std::size_t>::max());
 
 TC_GAME_API Message InspectSpellMessage(uint16 id, InspectedSpell const& spell, std::size_t shownFields = std::numeric_limits<std::size_t>::max());
 
