@@ -93,6 +93,8 @@ The receiver collects the parts of a message by `<id>`, in any order. All parts 
   its id is among the stored ones (a different op or payload, or later than 30 seconds).
 - Answers to `ITEMSEARCH`, `NPCSEARCH` and `NEARBY` are not stored and do not count towards the 16, so searching
   cannot push the answer to a `GIVEITEM` or another action out before its retry; a repeated search is searched again.
+  An `ERR code=rate_limited` answer is not stored either, so the retry of a `SPAWN` refused that way is run once the
+  bucket has tokens again.
 - An exact repeat (same id, op and payload) of a request whose answer is still pending (`CHARINFO` and the target
   actions below wait for the database or the Admin service) is dropped without an answer; the original request is
   answered once it finishes.

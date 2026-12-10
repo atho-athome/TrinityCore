@@ -1440,7 +1440,8 @@ bool Channel::Reply(Message const& request, Message answer, Clock::time_point no
     }
 
     bool caps = answer.Op == "CAPS";
-    if (!IsUnstoredSearch(request.Op))
+    bool rateLimited = answer.Op == "ERR" && !answer.Payload.empty() && answer.Payload.front().second == ErrorCodeName(ErrorCode::RateLimited);
+    if (!IsUnstoredSearch(request.Op) && !rateLimited)
     {
         if (_answers.size() >= RememberedAnswers)
             _answers.pop_front();

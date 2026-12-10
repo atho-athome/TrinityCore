@@ -2252,6 +2252,25 @@ TEST_CASE("Security: a SPAWN on the world map of another map shares the search b
     CHECK(session.Sent[2] == "v1|12|1/1|ERR|code=rate_limited");
 }
 
+TEST_CASE("Security: a SPAWN refused as rate_limited runs when the addon retries the same frame", "[admin][addon][security]")
+{
+    FakeSession session = Spawner();
+    Channel channel(session);
+
+    for (uint16 id = 1; id <= 9; ++id)
+        channel.Receive("v1|" + std::to_string(id) + "|1/1|SPAWN|entry=448;persistent=0;reason=Test;map=1;x=1600.5;y=-4400.25", Start);
+
+    REQUIRE(session.Submitted.size() == 8);
+    REQUIRE(session.Sent.size() == 1);
+    CHECK(session.Sent[0] == "v1|9|1/1|ERR|code=rate_limited");
+
+    channel.Receive("v1|9|1/1|SPAWN|entry=448;persistent=0;reason=Test;map=1;x=1600.5;y=-4400.25", Start + std::chrono::seconds(5));
+
+    REQUIRE(session.Submitted.size() == 9);
+    CHECK(session.Submitted[8].Spawn.MapId == 1);
+    CHECK(session.Sent.size() == 1);
+}
+
 TEST_CASE("A SPAWN still running when the session ends is audited when it finishes", "[admin][addon][audit]")
 {
     using namespace Trinity::Admin;
