@@ -2390,6 +2390,17 @@ std::variant<Location, ErrorCode> WorldSessionChannel::SpawnSpot(SpawnPlace cons
     return ErrorCode::Invalid;
 }
 
+namespace
+{
+std::pair<uint32, uint32> TemplateLevels(CreatureTemplate const& creature)
+{
+    if (CreatureDifficulty const* difficulty = creature.GetDifficulty(DIFFICULTY_NONE))
+        if (Optional<ContentTuningLevels> levels = sDB2Manager.GetContentTuningData(difficulty->ContentTuningID, {}))
+            return { uint32(std::max<int16>(levels->MinLevel, 0)), uint32(std::max<int16>(levels->MaxLevel, 0)) };
+    return { 0, 0 };
+}
+}
+
 std::vector<CreatureHit> WorldSessionChannel::FindCreatures(SearchQuery const& query)
 {
     LocaleConstant const locale = _worldSession.GetSessionDbLocaleIndex();
@@ -2402,16 +2413,8 @@ std::vector<CreatureHit> WorldSessionChannel::FindCreatures(SearchQuery const& q
     };
     auto hit = [&nameOf](CreatureTemplate const& creature)
     {
-        CreatureHit found{ .Entry = creature.Entry, .Name = nameOf(creature) };
-        if (CreatureDifficulty const* difficulty = creature.GetDifficulty(DIFFICULTY_NONE))
-        {
-            if (Optional<ContentTuningLevels> levels = sDB2Manager.GetContentTuningData(difficulty->ContentTuningID, {}))
-            {
-                found.MinLevel = uint32(std::max<int16>(levels->MinLevel, 0));
-                found.MaxLevel = uint32(std::max<int16>(levels->MaxLevel, 0));
-            }
-        }
-        return found;
+        auto [minLevel, maxLevel] = TemplateLevels(creature);
+        return CreatureHit{ .Entry = creature.Entry, .MinLevel = minLevel, .MaxLevel = maxLevel, .Name = nameOf(creature) };
     };
 
     std::vector<CreatureHit> hits;
