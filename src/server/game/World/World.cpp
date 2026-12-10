@@ -594,13 +594,13 @@ std::vector<World::GameRule> const& World::GetGameRules() const
     return ClassicOpcodes::IsClassicClient() ? _gameRules : _retailGameRules;
 }
 
-/// Initialize config values
 std::string World::GetAddonPanelUrl() const
 {
     std::lock_guard lock(_addonPanelUrlLock);
     return _addonPanelUrl;
 }
 
+/// Initialize config values
 void World::LoadConfigSettings(bool reload)
 {
     if (reload)

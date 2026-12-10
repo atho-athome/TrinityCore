@@ -459,35 +459,11 @@ Message SearchMessage(uint16 id, std::vector<Hit> hits, char prefix, Format form
         message.Payload.emplace_back(prefix + std::to_string(i + 1), format(hits[i]));
     return message;
 }
-
-template <typename Hit>
-void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
-{
-    auto byEntry = [](Hit const& left, Hit const& right) { return left.Entry < right.Entry; };
-    if (hits.size() <= MaxSearchHits)
-    {
-        hits.push_back(std::move(hit));
-        std::ranges::push_heap(hits, byEntry);
-        return;
-    }
-
-    if (hit.Entry >= hits.front().Entry)
-        return;
-
-    std::ranges::pop_heap(hits, byEntry);
-    hits.back() = std::move(hit);
-    std::ranges::push_heap(hits, byEntry);
-}
 }
 
 Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits)
 {
     return SearchMessage(id, std::move(hits), 'i', [](ItemHit const& hit) { return Trinity::StringFormat("{},{},{}", hit.Entry, hit.Quality, hit.Name); });
-}
-
-void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit)
-{
-    KeepLowestHit(hits, std::move(hit));
 }
 
 Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits)
@@ -498,29 +474,14 @@ Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits)
     });
 }
 
-void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit)
-{
-    KeepLowestHit(hits, std::move(hit));
-}
-
 Message QuestSearchMessage(uint16 id, std::vector<QuestHit> hits)
 {
     return SearchMessage(id, std::move(hits), 'q', [](QuestHit const& hit) { return Trinity::StringFormat("{},{},{}", hit.Entry, hit.Level, hit.Name); });
 }
 
-void KeepQuestHit(std::vector<QuestHit>& hits, QuestHit hit)
-{
-    KeepLowestHit(hits, std::move(hit));
-}
-
 Message SpellSearchMessage(uint16 id, std::vector<SpellHit> hits)
 {
     return SearchMessage(id, std::move(hits), 's', [](SpellHit const& hit) { return Trinity::StringFormat("{},{}", hit.Entry, hit.Name); });
-}
-
-void KeepSpellHit(std::vector<SpellHit>& hits, SpellHit hit)
-{
-    KeepLowestHit(hits, std::move(hit));
 }
 
 namespace
@@ -1674,10 +1635,10 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
         return RunTarget(request, *op);
 
     if (request.Op == "ITEMSEARCH")
-        return RunItemSearch(request, now);
+        return RunSearch(request, now, rbac::RBAC_PERM_ADMIN_ITEM_GRANT, &Session::FindItems, ItemSearchMessage);
 
     if (request.Op == "NPCSEARCH")
-        return RunCreatureSearch(request, now);
+        return RunSearch(request, now, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN, &Session::FindCreatures, CreatureSearchMessage);
 
     if (request.Op == "NEARBY")
         return RunNearby(request, now);
@@ -1695,10 +1656,10 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
         return RunInspect(request, now);
 
     if (request.Op == "QUESTSEARCH")
-        return RunQuestSearch(request, now);
+        return RunSearch(request, now, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW, &Session::FindQuests, QuestSearchMessage);
 
     if (request.Op == "SPELLSEARCH")
-        return RunSpellSearch(request, now);
+        return RunSearch(request, now, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW, &Session::FindSpells, SpellSearchMessage);
 
     if (request.Op == "INSPECTNEAR")
         return RunInspectNear(request, now);
@@ -1876,10 +1837,12 @@ Optional<Message> Channel::RunTarget(Message const& request, TargetOp op)
     return {};
 }
 
-Message Channel::RunItemSearch(Message const& request, Clock::time_point now)
+template <typename Hit>
+Message Channel::RunSearch(Message const& request, Clock::time_point now, uint32 permission,
+    std::vector<Hit> (Session::*find)(SearchQuery const&), Message (*answer)(uint16, std::vector<Hit>))
 {
-    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_ITEM_GRANT))
-        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_ITEM_GRANT);
+    if (!_session.HasPermission(permission))
+        return PermissionDenied(request.Id, permission);
 
     Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
     if (!query)
@@ -1888,52 +1851,7 @@ Message Channel::RunItemSearch(Message const& request, Clock::time_point now)
     if (!TakeSearchToken(now))
         return ErrorMessage(ErrorCode::RateLimited, request.Id);
 
-    return ItemSearchMessage(request.Id, _session.FindItems(*query));
-}
-
-Message Channel::RunCreatureSearch(Message const& request, Clock::time_point now)
-{
-    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN))
-        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_WORLD_SPAWN);
-
-    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
-    if (!query)
-        return ErrorMessage(ErrorCode::Invalid, request.Id);
-
-    if (!TakeSearchToken(now))
-        return ErrorMessage(ErrorCode::RateLimited, request.Id);
-
-    return CreatureSearchMessage(request.Id, _session.FindCreatures(*query));
-}
-
-Message Channel::RunQuestSearch(Message const& request, Clock::time_point now)
-{
-    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
-        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
-
-    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
-    if (!query)
-        return ErrorMessage(ErrorCode::Invalid, request.Id);
-
-    if (!TakeSearchToken(now))
-        return ErrorMessage(ErrorCode::RateLimited, request.Id);
-
-    return QuestSearchMessage(request.Id, _session.FindQuests(*query));
-}
-
-Message Channel::RunSpellSearch(Message const& request, Clock::time_point now)
-{
-    if (!_session.HasPermission(rbac::RBAC_PERM_ADMIN_CONTENT_VIEW))
-        return PermissionDenied(request.Id, rbac::RBAC_PERM_ADMIN_CONTENT_VIEW);
-
-    Optional<SearchQuery> query = ParseSearchQuery(request.Payload);
-    if (!query)
-        return ErrorMessage(ErrorCode::Invalid, request.Id);
-
-    if (!TakeSearchToken(now))
-        return ErrorMessage(ErrorCode::RateLimited, request.Id);
-
-    return SpellSearchMessage(request.Id, _session.FindSpells(*query));
+    return answer(request.Id, (_session.*find)(*query));
 }
 
 bool Channel::TakeSearchToken(Clock::time_point now)
@@ -2740,7 +2658,7 @@ std::vector<ItemHit> WorldSessionChannel::FindItems(SearchQuery const& query)
 
     for (auto const& [entry, item] : sObjectMgr->GetItemTemplateStore())
         if (NameMatches(item.GetName(locale), query))
-            KeepItemHit(hits, hit(item));
+            KeepLowestHit(hits, hit(item));
     return hits;
 }
 
@@ -2877,7 +2795,7 @@ std::vector<CreatureHit> WorldSessionChannel::FindCreatures(SearchQuery const& q
 
     for (auto const& [entry, creature] : sObjectMgr->GetCreatureTemplates())
         if (NameMatches(nameOf(creature), query))
-            KeepCreatureHit(hits, hit(creature));
+            KeepLowestHit(hits, hit(creature));
     return hits;
 }
 
@@ -3124,7 +3042,7 @@ std::vector<QuestHit> WorldSessionChannel::FindQuests(SearchQuery const& query)
 
     for (auto const& [id, quest] : sObjectMgr->GetQuestTemplates())
         if (std::string title = QuestTitle(*quest, locale); NameMatches(title, query))
-            KeepQuestHit(hits, hit(*quest, std::move(title)));
+            KeepLowestHit(hits, hit(*quest, std::move(title)));
     return hits;
 }
 
@@ -3145,7 +3063,7 @@ std::vector<SpellHit> WorldSessionChannel::FindSpells(SearchQuery const& query)
             return;
         std::string name = LocalizedSpellName(*spell, locale);
         if (!name.empty() && NameMatches(name, query))
-            KeepSpellHit(hits, { .Entry = spell->Id, .Name = std::move(name) });
+            KeepLowestHit(hits, { .Entry = spell->Id, .Name = std::move(name) });
     });
     return hits;
 }

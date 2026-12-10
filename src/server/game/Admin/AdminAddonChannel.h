@@ -24,6 +24,7 @@
 #include "ObjectGuid.h"
 #include "QueryCallback.h"
 #include "SharedDefines.h"
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <future>
@@ -326,21 +327,32 @@ TC_GAME_API Optional<SearchQuery> ParseSearchQuery(Fields const& fields);
 
 TC_GAME_API bool NameMatches(std::string_view name, SearchQuery const& query);
 
-TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
+template <typename Hit>
+void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
+{
+    auto byEntry = [](Hit const& left, Hit const& right) { return left.Entry < right.Entry; };
+    if (hits.size() <= MaxSearchHits)
+    {
+        hits.push_back(std::move(hit));
+        std::ranges::push_heap(hits, byEntry);
+        return;
+    }
 
-TC_GAME_API void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit);
+    if (hit.Entry >= hits.front().Entry)
+        return;
+
+    std::ranges::pop_heap(hits, byEntry);
+    hits.back() = std::move(hit);
+    std::ranges::push_heap(hits, byEntry);
+}
+
+TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
 
 TC_GAME_API Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits);
 
-TC_GAME_API void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit);
-
 TC_GAME_API Message QuestSearchMessage(uint16 id, std::vector<QuestHit> hits);
 
-TC_GAME_API void KeepQuestHit(std::vector<QuestHit>& hits, QuestHit hit);
-
 TC_GAME_API Message SpellSearchMessage(uint16 id, std::vector<SpellHit> hits);
-
-TC_GAME_API void KeepSpellHit(std::vector<SpellHit>& hits, SpellHit hit);
 
 TC_GAME_API Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response);
 
@@ -438,10 +450,9 @@ private:
     Optional<Message> Run(Message const& request, Clock::time_point now);
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
-    Message RunItemSearch(Message const& request, Clock::time_point now);
-    Message RunCreatureSearch(Message const& request, Clock::time_point now);
-    Message RunQuestSearch(Message const& request, Clock::time_point now);
-    Message RunSpellSearch(Message const& request, Clock::time_point now);
+    template <typename Hit>
+    Message RunSearch(Message const& request, Clock::time_point now, uint32 permission,
+        std::vector<Hit> (Session::*find)(SearchQuery const&), Message (*answer)(uint16, std::vector<Hit>));
     bool TakeSearchToken(Clock::time_point now);
     Optional<Message> RunNearby(Message const& request, Clock::time_point now);
     Optional<Message> RunInspectNear(Message const& request, Clock::time_point now);

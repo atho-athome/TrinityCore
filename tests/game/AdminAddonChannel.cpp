@@ -118,7 +118,7 @@ struct FakeSession : Channel::Session
         std::vector<CreatureHit> hits;
         for (CreatureHit const& creature : Creatures)
             if (query.Entry ? creature.Entry == query.Entry : NameMatches(creature.Name, query))
-                KeepCreatureHit(hits, creature);
+                KeepLowestHit(hits, creature);
         return hits;
     }
 
@@ -183,7 +183,7 @@ struct FakeSession : Channel::Session
         std::vector<QuestHit> hits;
         for (QuestHit const& quest : Quests)
             if (query.Entry ? quest.Entry == query.Entry : NameMatches(quest.Name, query))
-                KeepQuestHit(hits, quest);
+                KeepLowestHit(hits, quest);
         return hits;
     }
 
@@ -196,7 +196,7 @@ struct FakeSession : Channel::Session
         std::vector<SpellHit> hits;
         for (SpellHit const& spell : Spells)
             if (query.Entry ? spell.Entry == query.Entry : NameMatches(spell.Name, query))
-                KeepSpellHit(hits, spell);
+                KeepLowestHit(hits, spell);
         return hits;
     }
 
@@ -1675,9 +1675,9 @@ TEST_CASE("Security: an item search keeps only the 21 lowest entries however man
 {
     std::vector<ItemHit> hits;
     for (uint32 entry = 100000; entry > 0; --entry)
-        KeepItemHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
+        KeepLowestHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
     for (uint32 entry = 200000; entry > 100000; --entry)
-        KeepItemHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
+        KeepLowestHit(hits, { .Entry = entry, .Quality = 1, .Name = "Item" });
 
     REQUIRE(hits.size() == MaxSearchHits + 1);
     std::vector<uint32> entries;
@@ -1817,7 +1817,7 @@ TEST_CASE("Security: a creature search keeps only the 21 lowest entries however 
 {
     std::vector<CreatureHit> hits;
     for (uint32 entry = 1000; entry > 0; --entry)
-        KeepCreatureHit(hits, { .Entry = entry, .Name = "N" });
+        KeepLowestHit(hits, { .Entry = entry, .Name = "N" });
 
     REQUIRE(hits.size() == MaxSearchHits + 1);
     CHECK(std::ranges::max(hits, {}, &CreatureHit::Entry).Entry == 21);
