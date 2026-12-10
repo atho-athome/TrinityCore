@@ -752,3 +752,129 @@ field entry=1731
 field rows=0
 frame v1|0|1/1|INSPECTINFO|kind=gameobject;entry=1731;rows=0
 end
+
+# Inspector search (Admin-API 1.23): QUESTSEARCH, SPELLSEARCH, INSPECT kind=quest/spell, INSPECTNEAR, CAPS panel.
+
+encode caps_panel
+id 1
+op CAPS
+field api=1.23
+field proto=1
+field perms=1100,1101,1117
+field panel=https://admin.forever.lan
+frame v1|1|1/1|CAPS|api=1.23;proto=1;perms=1100,1101,1117;panel=https://admin.forever.lan
+end
+
+encode questsearch_request
+id 60
+op QUESTSEARCH
+field q=Hogger
+frame v1|60|1/1|QUESTSEARCH|q=Hogger
+end
+
+encode questsearch_answer
+id 60
+op OK
+field count=2
+field q1=176,10,Gesucht: Hogger
+field q2=26510,-1,Hogger, der Ausbrecher
+frame v1|60|1/1|OK|count=2;q1=176,10,Gesucht: Hogger;q2=26510,-1,Hogger, der Ausbrecher
+end
+
+encode spellsearch_request
+id 61
+op SPELLSEARCH
+field q=Feuerball
+frame v1|61|1/1|SPELLSEARCH|q=Feuerball
+end
+
+encode spellsearch_answer
+id 61
+op OK
+field count=2
+field s1=133,Feuerball
+field s2=143,Feuerball, Rang 2
+frame v1|61|1/1|OK|count=2;s1=133,Feuerball;s2=143,Feuerball, Rang 2
+end
+
+encode inspect_quest
+id 62
+op INSPECT
+field kind=quest
+field id=176
+frame v1|62|1/1|INSPECT|kind=quest;id=176
+end
+
+encode ok_inspect_quest
+id 62
+op OK
+field kind=quest
+field entry=176
+field name=Gesucht: Hogger
+field level=10
+field minlevel=7
+field status=incomplete
+field objectives=2
+field o1=0,1,Hoggers Klaue
+field o2=3,5,Gnolle getötet; Westfall, Elwynn
+frame v1|62|1/1|OK|kind=quest;entry=176;name=Gesucht: Hogger;level=10;minlevel=7;status=incomplete;objectives=2;o1=0,1,Hoggers Klaue;o2=3,5,Gnolle getötet%3B Westfall, Elwynn
+end
+
+encode inspect_spell
+id 63
+op INSPECT
+field kind=spell
+field id=133
+frame v1|63|1/1|INSPECT|kind=spell;id=133
+end
+
+encode ok_inspect_spell
+id 63
+op OK
+field kind=spell
+field entry=133
+field name=Feuerball
+field provenance=1
+field f1=castTimeMs,classic,classic_spell_info,3500
+field f2=durationMs,db2,,8000
+field f3=recoveryTime,hotfix,hotfix_data,0
+field f4=rangeMax,db2,,35
+field f5=schoolMask,db2,,4
+field f6=powerCosts[0].powerType,db2,,0
+field f7=manaCost,classic,classic_spell_cost,30
+field f8=effects[0].effect,db2,,2
+field f9=effects[0].basePoints,correction,spell_misc,13
+field f10=effects[1].applyAuraName,serverside,serverside_spell_effect,3
+field cooldown=1500
+field charges=1,2,9000
+frame v1|63|1/2|OK|kind=spell;entry=133;name=Feuerball;provenance=1;f1=castTimeMs,classic,classic_spell_info,3500;f2=durationMs,db2,,8000;f3=recoveryTime,hotfix,hotfix_data,0;f4=rangeMax,db2,,35;f5=schoolMask,db2,,4;f6=powerCosts[0].powerType,db2,,0;f7=manaCost
+frame v1|63|2/2|OK|,classic,classic_spell_cost,30;f8=effects[0].effect,db2,,2;f9=effects[0].basePoints,correction,spell_misc,13;f10=effects[1].applyAuraName,serverside,serverside_spell_effect,3;cooldown=1500;charges=1,2,9000
+end
+
+encode inspectnear_request
+id 64
+op INSPECTNEAR
+field radius=30
+frame v1|64|1/1|INSPECTNEAR|radius=30
+end
+
+encode inspectnear_answer
+id 64
+op OK
+field count=2
+field s1=c,3110567,Creature-0-1-0-12-448-0000000017,448,4.2,alive,Hogger
+field s2=g,5021,GameObject-0-1-0-12-1731-0000000384,1731,9.8,alive,Kupferader, Ader
+frame v1|64|1/1|OK|count=2;s1=c,3110567,Creature-0-1-0-12-448-0000000017,448,4.2,alive,Hogger;s2=g,5021,GameObject-0-1-0-12-1731-0000000384,1731,9.8,alive,Kupferader, Ader
+end
+
+encode inspectinfo_quest
+id 0
+op INSPECTINFO
+field kind=quest
+field entry=176
+field rows=1
+field matrix=ok:3
+field findings=1
+field open=0
+frame v1|0|1/1|INSPECTINFO|kind=quest;entry=176;rows=1;matrix=ok:3;findings=1;open=0
+end

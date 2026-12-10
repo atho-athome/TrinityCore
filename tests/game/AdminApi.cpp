@@ -1310,11 +1310,11 @@ TEST_CASE("A rejection is written with its code as the proto enum name", "[admin
     CHECK(json == R"({"requestId":"req-3","rejection":{"code":"REJECTION_CODE_PERMISSION_DENIED","message":"no","requiredPermission":1102,"detail":"REJECTION_DETAIL_UNSPECIFIED"}})");
 }
 
-TEST_CASE("The handshake answers with API version 1.22, the build and the realm", "[admin]")
+TEST_CASE("The handshake answers with API version 1.23, the build and the realm", "[admin]")
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":22},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":23},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1374,10 +1374,19 @@ TEST_CASE("An addon character viewed event names the viewing accounts and charac
 TEST_CASE("An addon entity inspected event names the viewing accounts and character and the inspected kind and entry", "[admin]")
 {
     Event event{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = AddonEntityInspectedEvent{ .BattlenetAccountId = 3, .GameAccountId = 5,
-        .ViewerGuid = 18446744073709551615ull, .Kind = SpawnKind::GameObject, .Entry = 1731 } };
+        .ViewerGuid = 18446744073709551615ull, .Kind = InspectKind::GameObject, .Entry = 1731 } };
 
     CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022000","addonEntityInspected":{"battlenetAccountId":3,"gameAccountId":5,)"
-        R"("viewerGuid":"18446744073709551615","kind":"SPAWN_KIND_GAME_OBJECT","entry":1731}})");
+        R"("viewerGuid":"18446744073709551615","kind":"INSPECT_KIND_GAME_OBJECT","entry":1731}})");
+}
+
+TEST_CASE("An addon entity inspected event for a quest names INSPECT_KIND_QUEST and the quest id as entry", "[admin]")
+{
+    Event event{ .RealmId = 1, .OccurredAtUnix = 1796022000, .Kind = AddonEntityInspectedEvent{ .BattlenetAccountId = 3, .GameAccountId = 5,
+        .ViewerGuid = 7, .Kind = InspectKind::Quest, .Entry = 176 } };
+
+    CHECK(ToJson(event) == R"({"realmId":1,"occurredAtUnix":"1796022000","addonEntityInspected":{"battlenetAccountId":3,"gameAccountId":5,)"
+        R"("viewerGuid":"7","kind":"INSPECT_KIND_QUEST","entry":176}})");
 }
 
 TEST_CASE("The HTTP status follows the outcome", "[admin]")
@@ -3496,13 +3505,13 @@ TEST_CASE("An AddonNotes answer names the viewer", "[admin]")
 
 TEST_CASE("An AddonInspect request names the viewer, the entity, its matrix rows and statuses and its findings", "[admin]")
 {
-    auto parsed = ParseAdminRequest(OperationJson("addonInspect", R"({"viewerGuid":"7","kind":"SPAWN_KIND_CREATURE","entry":299,"matrixRows":2,)"
+    auto parsed = ParseAdminRequest(OperationJson("addonInspect", R"({"viewerGuid":"7","kind":"INSPECT_KIND_CREATURE","entry":299,"matrixRows":2,)"
         R"("matrixStatuses":[{"status":"ok","cells":5},{"status":"diff","cells":1}],"findingsKnown":true,"findings":4,"openFindings":1})"));
     REQUIRE(std::holds_alternative<AdminRequest>(parsed));
     AdminRequest const& request = std::get<AdminRequest>(parsed);
     CHECK(request.Op == Operation::AddonInspect);
     CHECK(request.AddonInspect.ViewerGuid == 7);
-    CHECK(request.AddonInspect.Kind == SpawnKind::Creature);
+    CHECK(request.AddonInspect.Kind == InspectKind::Creature);
     CHECK(request.AddonInspect.Entry == 299);
     CHECK(request.AddonInspect.MatrixRows == 2);
     REQUIRE(request.AddonInspect.MatrixStatuses.size() == 2);
@@ -3514,10 +3523,10 @@ TEST_CASE("An AddonInspect request names the viewer, the entity, its matrix rows
     CHECK(request.AddonInspect.Findings == 4);
     CHECK(request.AddonInspect.OpenFindings == 1);
 
-    auto snake = ParseAdminRequest(OperationJson("addon_inspect", R"({"viewer_guid":7,"kind":"SPAWN_KIND_GAME_OBJECT","entry":1731})"));
+    auto snake = ParseAdminRequest(OperationJson("addon_inspect", R"({"viewer_guid":7,"kind":"INSPECT_KIND_GAME_OBJECT","entry":1731})"));
     REQUIRE(std::holds_alternative<AdminRequest>(snake));
     AddonInspectRequest const& unknown = std::get<AdminRequest>(snake).AddonInspect;
-    CHECK(unknown.Kind == SpawnKind::GameObject);
+    CHECK(unknown.Kind == InspectKind::GameObject);
     CHECK(unknown.Entry == 1731);
     CHECK(unknown.MatrixRows == 0);
     CHECK(unknown.MatrixStatuses.empty());
@@ -3530,33 +3539,54 @@ TEST_CASE("An AddonInspect request names the viewer, the entity, its matrix rows
     CHECK(std::holds_alternative<AdminRequest>(longest));
 }
 
+TEST_CASE("An AddonInspect request for a quest carries INSPECT_KIND_QUEST and the quest id as entry", "[admin]")
+{
+    auto named = ParseAdminRequest(OperationJson("addonInspect", R"({"viewerGuid":"7","kind":"INSPECT_KIND_QUEST","entry":176,"matrixRows":1,)"
+        R"("matrixStatuses":[{"status":"ok","cells":3}],"findingsKnown":true,"findings":2,"openFindings":0})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(named));
+    AddonInspectRequest const& quest = std::get<AdminRequest>(named).AddonInspect;
+    CHECK(quest.ViewerGuid == 7);
+    CHECK(quest.Kind == InspectKind::Quest);
+    CHECK(quest.Entry == 176);
+    CHECK(quest.MatrixRows == 1);
+    CHECK(quest.Findings == 2);
+
+    auto numbered = ParseAdminRequest(OperationJson("addon_inspect", R"({"viewer_guid":7,"kind":3,"entry":176})"));
+    REQUIRE(std::holds_alternative<AdminRequest>(numbered));
+    CHECK(std::get<AdminRequest>(numbered).AddonInspect.Kind == InspectKind::Quest);
+
+    CHECK(RejectionOf(OperationJson("addonInspect", R"({"viewerGuid":7,"kind":4,"entry":176})")).Code == RejectionCode::InvalidRequest);
+    CHECK(RejectionOf(OperationJson("addonInspect", R"({"viewerGuid":7,"kind":"INSPECT_KIND_SPELL","entry":133})")).Code == RejectionCode::InvalidRequest);
+}
+
 TEST_CASE("Security: an AddonInspect request without viewer, kind or entry, or with a status that does not fit the INSPECTINFO list, is rejected as invalid", "[admin][security]")
 {
     std::string statuses;
     for (int i = 0; i < 17; ++i)
         statuses += std::string(statuses.empty() ? "" : ",") + R"({"status":"s)" + std::to_string(i) + R"(","cells":1})";
     std::vector<std::string> const bodies = {
-        R"({"kind":"SPAWN_KIND_CREATURE","entry":299})",
-        R"({"viewerGuid":0,"kind":"SPAWN_KIND_CREATURE","entry":299})",
+        R"({"kind":"INSPECT_KIND_CREATURE","entry":299})",
+        R"({"viewerGuid":0,"kind":"INSPECT_KIND_CREATURE","entry":299})",
         R"({"viewerGuid":7,"entry":299})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_UNSPECIFIED","entry":299})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_PLAYER","entry":299})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE"})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":0})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixRows":-1})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":{}})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[)" + statuses + "]}",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":["ok"]})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[{"cells":1}]})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"","cells":1}]})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":")" + std::string(33, 'a') + R"(","cells":1}]})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"ok,diff","cells":1}]})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"ok:1","cells":1}]})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"o\tk","cells":1}]})",
-        "{\"viewerGuid\":7,\"kind\":\"SPAWN_KIND_CREATURE\",\"entry\":299,\"matrixStatuses\":[{\"status\":\"\xC3\x28\",\"cells\":1}]}",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"ok","cells":-1}]})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"findingsKnown":"yes"})",
-        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299,"findingsKnown":true,"findings":1,"openFindings":2})" };
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_UNSPECIFIED","entry":299})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_PLAYER","entry":299})",
+        R"({"viewerGuid":7,"kind":"SPAWN_KIND_CREATURE","entry":299})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE"})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":0})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixRows":-1})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":{}})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[)" + statuses + "]}",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":["ok"]})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[{"cells":1}]})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"","cells":1}]})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":")" + std::string(33, 'a') + R"(","cells":1}]})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"ok,diff","cells":1}]})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"ok:1","cells":1}]})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"o\tk","cells":1}]})",
+        "{\"viewerGuid\":7,\"kind\":\"INSPECT_KIND_CREATURE\",\"entry\":299,\"matrixStatuses\":[{\"status\":\"\xC3\x28\",\"cells\":1}]}",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"matrixStatuses":[{"status":"ok","cells":-1}]})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"findingsKnown":"yes"})",
+        R"({"viewerGuid":7,"kind":"INSPECT_KIND_CREATURE","entry":299,"findingsKnown":true,"findings":1,"openFindings":2})" };
 
     for (std::string const& body : bodies)
     {

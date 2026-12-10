@@ -24,6 +24,7 @@
 #include "ObjectGuid.h"
 #include "QueryCallback.h"
 #include "SharedDefines.h"
+#include <algorithm>
 #include <deque>
 #include <functional>
 #include <future>
@@ -55,6 +56,7 @@ constexpr uint64 SearchPerSecond = 2;
 constexpr std::size_t MaxNearbySpawns = 20;
 constexpr uint32 MaxNearbyRadius = 250;
 constexpr float InspectGameObjectRange = 30.0f;
+constexpr std::size_t MaxPanelUrlBytes = 128;
 
 enum class Route : uint8
 {
@@ -210,6 +212,19 @@ struct CreatureHit
     std::string Name;
 };
 
+struct QuestHit
+{
+    uint32 Entry = 0;
+    int32 Level = 0;
+    std::string Name;
+};
+
+struct SpellHit
+{
+    uint32 Entry = 0;
+    std::string Name;
+};
+
 struct Location
 {
     uint32 MapId = 0;
@@ -257,6 +272,37 @@ struct InspectedEntity
     std::vector<ActiveAura> Auras;
 };
 
+enum class QuestProgress : uint8
+{
+    None,
+    Incomplete,
+    Complete,
+    Failed,
+    Rewarded
+};
+
+struct InspectedQuest
+{
+    uint32 Entry = 0;
+    std::string Name;
+    int32 Level = 0;
+    uint32 MinLevel = 0;
+    QuestProgress Status = QuestProgress::None;
+    Optional<int64> TimerSeconds;
+    std::vector<QuestObjectiveProgress> Objectives;
+};
+
+struct InspectedSpell
+{
+    uint32 Entry = 0;
+    std::string Name;
+    bool Provenance = false;
+    std::vector<SpellInfoField> Fields;
+    Optional<SpellCooldown> Cooldown;
+    int64 CategoryRemainingMs = 0;
+    Optional<SpellChargeCooldown> Charges;
+};
+
 struct RestartNotice
 {
     uint32 InSeconds = 0;
@@ -281,15 +327,38 @@ TC_GAME_API Optional<SearchQuery> ParseSearchQuery(Fields const& fields);
 
 TC_GAME_API bool NameMatches(std::string_view name, SearchQuery const& query);
 
-TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
+template <typename Hit>
+void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
+{
+    auto byEntry = [](Hit const& left, Hit const& right) { return left.Entry < right.Entry; };
+    if (hits.size() <= MaxSearchHits)
+    {
+        hits.push_back(std::move(hit));
+        std::ranges::push_heap(hits, byEntry);
+        return;
+    }
 
-TC_GAME_API void KeepItemHit(std::vector<ItemHit>& hits, ItemHit hit);
+    if (hit.Entry >= hits.front().Entry)
+        return;
+
+    std::ranges::pop_heap(hits, byEntry);
+    hits.back() = std::move(hit);
+    std::ranges::push_heap(hits, byEntry);
+}
+
+TC_GAME_API Message ItemSearchMessage(uint16 id, std::vector<ItemHit> hits);
 
 TC_GAME_API Message CreatureSearchMessage(uint16 id, std::vector<CreatureHit> hits);
 
-TC_GAME_API void KeepCreatureHit(std::vector<CreatureHit>& hits, CreatureHit hit);
+TC_GAME_API Message QuestSearchMessage(uint16 id, std::vector<QuestHit> hits);
+
+TC_GAME_API Message SpellSearchMessage(uint16 id, std::vector<SpellHit> hits);
 
 TC_GAME_API Message NearbyMessage(uint16 id, ListSpawnsNearResponse const& response);
+
+TC_GAME_API Message InspectNearMessage(uint16 id, ListSpawnsNearResponse const& response);
+
+TC_GAME_API Optional<std::string> PanelBaseUrl(std::string_view configured);
 
 TC_GAME_API std::pair<float, float> OffsetPoint(Location const& from, float front, float right);
 
@@ -302,6 +371,12 @@ TC_GAME_API Message CharInfoMessage(uint16 id, CharacterInfo const& info, bool s
 TC_GAME_API Message NotesMessage(AddonNotesRequest const& notes);
 
 TC_GAME_API Message InspectMessage(uint16 id, InspectedEntity const& entity, std::size_t shownAuras = std::numeric_limits<std::size_t>::max());
+
+TC_GAME_API Message InspectQuestMessage(uint16 id, InspectedQuest const& quest, std::size_t shownObjectives = std::numeric_limits<std::size_t>::max());
+
+TC_GAME_API Message InspectSpellMessage(uint16 id, InspectedSpell const& spell, std::size_t shownFields = std::numeric_limits<std::size_t>::max());
+
+TC_GAME_API std::string_view InspectKindName(InspectKind kind);
 
 TC_GAME_API Message InspectInfoMessage(AddonInspectRequest const& inspect);
 
@@ -348,6 +423,11 @@ public:
         virtual Optional<uint32> CreatureSpawnMap(uint64 spawnId) = 0;
         virtual bool IsAdminTemporary(ObjectGuid guid) = 0;
         virtual std::variant<InspectedEntity, ErrorCode> Inspect(SpawnKind kind) = 0;
+        virtual std::vector<QuestHit> FindQuests(SearchQuery const& query) = 0;
+        virtual std::vector<SpellHit> FindSpells(SearchQuery const& query) = 0;
+        virtual Optional<InspectedQuest> InspectQuest(uint32 questId) = 0;
+        virtual Optional<InspectedSpell> InspectSpell(uint32 spellId) = 0;
+        virtual std::string PanelUrl() = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -370,10 +450,14 @@ private:
     Optional<Message> Run(Message const& request, Clock::time_point now);
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
-    Message RunItemSearch(Message const& request, Clock::time_point now);
-    Message RunCreatureSearch(Message const& request, Clock::time_point now);
+    template <typename Hit>
+    Message RunSearch(Message const& request, Clock::time_point now, uint32 permission,
+        std::vector<Hit> (Session::*find)(SearchQuery const&), Message (*answer)(uint16, std::vector<Hit>));
     bool TakeSearchToken(Clock::time_point now);
     Optional<Message> RunNearby(Message const& request, Clock::time_point now);
+    Optional<Message> RunInspectNear(Message const& request, Clock::time_point now);
+    Optional<Message> ListNearby(Message const& request, Clock::time_point now, uint32 permission, SpawnKind kind,
+        Message (*answer)(uint16, ListSpawnsNearResponse const&));
     AdminRequest AdminRequestFor(Message const& request, Actor const& actor);
     Optional<Message> OpenSpawner(Message const& request, std::string_view action, bool parsed);
     Message RefuseSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
@@ -382,6 +466,9 @@ private:
     Optional<Message> RunMoveSpawn(Message const& request);
     Optional<Message> RunDeleteSpawn(Message const& request);
     Message RunInspect(Message const& request, Clock::time_point now);
+    Message RunInspectQuest(Message const& request, uint32 questId);
+    Message RunInspectSpell(Message const& request, uint32 spellId);
+    void PublishInspected(InspectKind kind, uint32 entry);
     void AuditSpawner(Message const& request, std::string_view action, std::string parameters, std::string_view reason, ErrorCode code);
     Message Finish(Message const& request, TargetRequest const& target, CharacterRef const& character, Actor const& actor,
         AdminResponse const& response);
@@ -463,6 +550,11 @@ public:
     Optional<uint32> CreatureSpawnMap(uint64 spawnId) override;
     bool IsAdminTemporary(ObjectGuid guid) override;
     std::variant<InspectedEntity, ErrorCode> Inspect(SpawnKind kind) override;
+    std::vector<QuestHit> FindQuests(SearchQuery const& query) override;
+    std::vector<SpellHit> FindSpells(SearchQuery const& query) override;
+    Optional<InspectedQuest> InspectQuest(uint32 questId) override;
+    Optional<InspectedSpell> InspectSpell(uint32 spellId) override;
+    std::string PanelUrl() override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

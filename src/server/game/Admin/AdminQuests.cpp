@@ -39,28 +39,33 @@ Optional<QuestHolderStatus> QuestHolderStatusOf(QuestStatus status)
     }
 }
 
-namespace
+QuestLogProgress DescribeQuestProgress(Player const& player, Quest const& quest)
 {
-QuestHolder DescribeHolder(Player const& player, Quest const& quest, QuestHolderStatus status)
-{
-    QuestHolder holder{ .Guid = player.GetGUID().GetCounter(), .Name = player.GetName(), .AccountId = player.GetSession()->GetAccountId(),
-        .Level = player.GetLevel(), .Race = player.GetRace(), .ClassId = player.GetClass(), .MapId = player.GetMapId(), .ZoneId = player.GetZoneId(),
-        .Status = status };
-
+    QuestLogProgress progress;
     uint16 slot = player.FindQuestSlot(quest.GetQuestId());
     bool inLog = slot < MAX_QUEST_LOG_SIZE;
     if (inLog)
-        holder.TimerEndsAtUnix = player.GetQuestSlotEndTime(slot);
+        progress.TimerEndsAtUnix = player.GetQuestSlotEndTime(slot);
 
     for (QuestObjective const& objective : quest.GetObjectives())
     {
         bool stored = objective.StorageIndex >= 0 && objective.StorageIndex < MAX_QUEST_COUNTS;
-        holder.Objectives.push_back({ .ObjectiveId = objective.ID, .StorageIndex = objective.StorageIndex, .Type = objective.Type,
+        progress.Objectives.push_back({ .ObjectiveId = objective.ID, .StorageIndex = objective.StorageIndex, .Type = objective.Type,
             .ObjectId = objective.ObjectID, .Amount = objective.Amount, .Count = inLog && stored ? player.GetQuestSlotObjectiveData(slot, objective) : 0,
             .Complete = inLog && player.IsQuestObjectiveComplete(slot, &quest, objective), .Description = objective.Description });
     }
 
-    return holder;
+    return progress;
+}
+
+namespace
+{
+QuestHolder DescribeHolder(Player const& player, Quest const& quest, QuestHolderStatus status)
+{
+    QuestLogProgress progress = DescribeQuestProgress(player, quest);
+    return QuestHolder{ .Guid = player.GetGUID().GetCounter(), .Name = player.GetName(), .AccountId = player.GetSession()->GetAccountId(),
+        .Level = player.GetLevel(), .Race = player.GetRace(), .ClassId = player.GetClass(), .MapId = player.GetMapId(), .ZoneId = player.GetZoneId(),
+        .Status = status, .TimerEndsAtUnix = progress.TimerEndsAtUnix, .Objectives = std::move(progress.Objectives) };
 }
 }
 

@@ -60,7 +60,9 @@ enum class ErrorCode : uint8
     NoGround,
     GridNotLoaded,
     MapNotPersistent,
-    NoTarget
+    NoTarget,
+    QuestNotFound,
+    SpellNotFound
 };
 
 TC_GAME_API bool IsChannelPrefix(std::string_view prefix);

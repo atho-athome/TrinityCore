@@ -21,9 +21,18 @@
 #include "AdminApi.h"
 #include "QuestDef.h"
 
+class Player;
+
 namespace Trinity::Admin
 {
+struct QuestLogProgress
+{
+    int64 TimerEndsAtUnix = 0;
+    std::vector<QuestObjectiveProgress> Objectives;
+};
+
 TC_GAME_API Optional<QuestHolderStatus> QuestHolderStatusOf(QuestStatus status);
+TC_GAME_API QuestLogProgress DescribeQuestProgress(Player const& player, Quest const& quest);
 AdminResponse HandleGetQuestHolders(AdminRequest const& request);
 }
 

@@ -699,6 +699,8 @@ class TC_GAME_API World
         /// Get the string for new characters (first login)
         std::string const& GetNewCharString() const { return m_newCharString; }
 
+        std::string GetAddonPanelUrl() const;
+
         LocaleConstant GetDefaultDbcLocale() const { return m_defaultDbcLocale; }
 
         /// Get the path where data (dbc, maps) are stored on disk
@@ -967,6 +969,9 @@ class TC_GAME_API World
 
         std::string _guidWarningMsg;
         std::string _alertRestartReason;
+
+        mutable std::mutex _addonPanelUrlLock;
+        std::string _addonPanelUrl;
 
         std::mutex _guidAlertLock;
 

@@ -3770,6 +3770,18 @@ Admin.AllowedClientCN = ""
 Admin.Addon.Enable = 0
 
 #
+#    Admin.Addon.PanelUrl
+#        Description: Base URL of the web panel that the GM addon "ForeverCore Admin" links to from
+#                     its inspector (sent as the field panel of CAPS). Must start with http:// or
+#                     https://, have at most 128 bytes and contain no control byte, space or |;
+#                     a trailing / is removed. An invalid value is logged as an error and not sent.
+#                     Empty: the addon shows the panel paths without a host. Reloadable.
+#        Example:     "https://admin.forever.lan"
+#        Default:     ""
+
+Admin.Addon.PanelUrl = ""
+
+#
 ###################################################################################################
 
 ###################################################################################################
