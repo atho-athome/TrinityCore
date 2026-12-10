@@ -48,6 +48,9 @@ namespace Trinity::Admin
 {
 struct MutualTlsConfig;
 
+constexpr uint32 TicketPollIntervalMs = 10000;
+constexpr uint32 MaxNewTicketsPerPoll = 10;
+
 class AdminHttpSocket final : public Trinity::Net::Http::SslSocket
 {
 public:
@@ -177,6 +180,11 @@ private:
     AdminResponse AddonPush(AdminRequest const& request);
     AdminResponse AddonNotes(AdminRequest const& request);
     AdminResponse AddonInspect(AdminRequest const& request);
+    AdminResponse AddonTicketAnswer(AdminRequest const& request);
+    void PollTickets(uint32 diff);
+    void ReadNewTickets(QueryResult result);
+    void TicketReadFailed();
+    void NotifyNewTicket(Addon::NewTicket const& ticket);
     ServerStatusResponse CollectServerStatus() const;
     ListOnlinePlayersResponse ListOnlinePlayers() const;
     GetCharacterResponse GetCharacter(GetCharacterRequest const& request) const;
@@ -200,6 +208,11 @@ private:
 
     QueryCallbackProcessor _queries;
     AsyncCallbackProcessor<TransactionCallback> _transactions;
+
+    uint32 _ticketPollTimer = TicketPollIntervalMs;
+    bool _ticketPolling = false;
+    bool _ticketReadFailed = false;
+    Optional<uint32> _lastTicketId;
 };
 
 TC_GAME_API AdminResponse CancelGoldListingAnswer(std::string requestId, Trinity::Shop::CancelGoldListingResult const& result);
