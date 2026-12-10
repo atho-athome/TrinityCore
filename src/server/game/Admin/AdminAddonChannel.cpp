@@ -1732,11 +1732,16 @@ Optional<Message> Channel::RunDeleteSpawn(Message const& request)
     if (target->SpawnId && !_session.HasPermission(rbac::RBAC_PERM_ADMIN_WORLD_SPAWN_PERSISTENT))
         return DenyPersistent(request, Action, DeleteParameters(*target, nullptr), target->Reason);
 
-    Optional<Location> here;
-    if (!target->SpawnId)
+    Optional<Location> here = _session.Whereabouts();
+    if (!here)
+        return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::Failed);
+
+    if (target->SpawnId)
     {
-        here = _session.Whereabouts();
-        if (!here)
+        Optional<uint32> spawnMap = _session.CreatureSpawnMap(target->SpawnId);
+        if (!spawnMap)
+            return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::SpawnNotFound);
+        if (*spawnMap != here->MapId)
             return RefuseSpawner(request, Action, DeleteParameters(*target, nullptr), target->Reason, ErrorCode::Failed);
     }
 
@@ -1744,7 +1749,7 @@ Optional<Message> Channel::RunDeleteSpawn(Message const& request)
     AdminRequest admin = AdminRequestFor(request, actor);
     admin.Op = Trinity::Admin::Operation::DeleteSpawn;
     admin.DeleteSpawn = { .Spawn = { .Kind = Trinity::Admin::SpawnKind::Creature, .SpawnId = target->SpawnId, .Guid = target->Guid,
-        .MapId = here ? here->MapId : 0, .InstanceId = here ? here->InstanceId : 0 }, .Reason = target->Reason };
+        .MapId = target->SpawnId ? 0 : here->MapId, .InstanceId = target->SpawnId ? 0 : here->InstanceId }, .Reason = target->Reason };
 
     _inFlight.push_back({ .Request = request, .Conclude = [request, actor, target = *target](AdminResponse const& response) -> Concluded
     {

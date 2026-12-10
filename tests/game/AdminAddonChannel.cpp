@@ -2463,7 +2463,7 @@ TEST_CASE("DELSPAWN deletes a persistent spawn or a temporary creature on the se
     using namespace Trinity::Admin;
 
     FakeSession session = Persister();
-    session.Here = Location{ .MapId = 1, .InstanceId = 4, .X = 1.0f, .Y = 2.0f, .Z = 3.0f };
+    session.Here = Location{ .MapId = 0, .InstanceId = 4, .X = 1.0f, .Y = 2.0f, .Z = 3.0f };
     Channel channel(session);
 
     channel.Receive("v1|57|1/1|DELSPAWN|spawnid=3110567;reason=Doppelt", Start);
@@ -2475,7 +2475,9 @@ TEST_CASE("DELSPAWN deletes a persistent spawn or a temporary creature on the se
     CHECK(session.Submitted[0].DeleteSpawn.Spawn.SpawnId == 3110567);
     CHECK(session.Submitted[0].DeleteSpawn.Reason == "Doppelt");
     CHECK(session.Submitted[1].DeleteSpawn.Spawn.Guid.ToString() == "Creature-0-1-0-12-448-0000000042");
-    CHECK(session.Submitted[1].DeleteSpawn.Spawn.MapId == 1);
+    CHECK(session.Submitted[0].DeleteSpawn.Spawn.MapId == 0);
+    CHECK(session.Submitted[0].DeleteSpawn.Spawn.InstanceId == 0);
+    CHECK(session.Submitted[1].DeleteSpawn.Spawn.MapId == 0);
     CHECK(session.Submitted[1].DeleteSpawn.Spawn.InstanceId == 4);
 
     session.Answer(0, DeleteSpawnResponse{ .Spawn = { .Kind = SpawnKind::Creature, .Entry = 448, .Persistent = true, .SpawnId = 3110567 },
@@ -2508,6 +2510,33 @@ TEST_CASE("DELSPAWN of a temporary creature fails when the sender is not in the 
     CHECK(session.Sent[0] == "v1|58|1/1|ERR|code=failed");
     CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","guid":"Creature-0-1-0-12-448-0000000042"})");
     CHECK(ActionEvent(session, 0).Result == "failed");
+}
+
+TEST_CASE("Security: DELSPAWN only deletes spawns on the sender's map and answers spawn_not_found for an unknown one", "[admin][addon][audit][security]")
+{
+    FakeSession session = Persister();
+    session.Here = Location{ .MapId = 1, .InstanceId = 4, .X = 1.0f, .Y = 2.0f, .Z = 3.0f };
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|DELSPAWN|spawnid=3110567;reason=Weg", Start);
+    channel.Receive("v1|2|1/1|DELSPAWN|spawnid=999;reason=Weg", Start);
+    session.Here.reset();
+    channel.Receive("v1|3|1/1|DELSPAWN|spawnid=80211;reason=Weg", Start);
+
+    CHECK(session.Submitted.empty());
+    REQUIRE(session.Sent.size() == 3);
+    CHECK(session.Sent[0] == "v1|1|1/1|ERR|code=failed");
+    CHECK(session.Sent[1] == "v1|2|1/1|ERR|code=spawn_not_found");
+    CHECK(session.Sent[2] == "v1|3|1/1|ERR|code=failed");
+    CHECK(ActionEvent(session, 0).ParametersJson == R"({"kind":"creature","spawnId":3110567})");
+    CHECK(ActionEvent(session, 0).Result == "failed");
+    CHECK(ActionEvent(session, 1).Result == "spawn_not_found");
+    CHECK(ActionEvent(session, 2).Result == "failed");
+
+    session.Here = Location{ .MapId = 1, .InstanceId = 4, .X = 1.0f, .Y = 2.0f, .Z = 3.0f };
+    channel.Receive("v1|5|1/1|DELSPAWN|spawnid=80211;reason=Weg", Start);
+    REQUIRE(session.Submitted.size() == 1);
+    CHECK(session.Submitted[0].DeleteSpawn.Spawn.SpawnId == 80211);
 }
 
 TEST_CASE("A DELSPAWN still running when the session ends is audited when it finishes", "[admin][addon][audit]")
