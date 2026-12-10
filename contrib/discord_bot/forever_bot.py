@@ -137,6 +137,8 @@ def panel_request_sync(method, path, body=None):
             except (ValueError, AttributeError):
                 code = 'http_%d' % e.code
         raise PanelError(code) from None
+    except TimeoutError:
+        raise PanelError('timeout') from None
     except (OSError, ValueError) as e:
         raise PanelError('unreachable', str(getattr(e, 'reason', e))) from None
 
@@ -172,6 +174,9 @@ async def register_account(realm_ids, email, password):
             success, output = await panel_command(realm_id, 'bnetaccount create %s %s' % (email, password))
         except PanelError as e:
             error = e
+            if e.code == 'timeout':
+                log.error('/register %s: no answer from the panel in time; the account may have been created', email)
+                return 'timeout'
             if e.code in REALM_DOWN_ERRORS:
                 continue
             if e.code in NOT_ALLOWED_ERRORS:
@@ -196,6 +201,8 @@ REGISTER_TEXT = {
     'offline': 'The game servers are offline, so no account can be created right now. Please try again later.',
     'unavailable': 'Account creation is not available right now. Please tell a game master.',
     'failed': 'The account could not be created. Please tell a game master.',
+    'timeout': 'The game server took too long to answer, so the account may or may not have been created. '
+               'Try logging in with it; if that does not work, please tell a game master.',
 }
 
 

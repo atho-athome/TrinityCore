@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 import threading
+import time
 import types
 import unittest
 
@@ -38,6 +39,7 @@ class FakePanel:
 
     def __init__(self):
         self.replies = {}
+        self.delays = {}
         self.requests = []
         panel = self
 
@@ -49,6 +51,7 @@ class FakePanel:
                                        'authorization': self.headers.get('Authorization')})
                 queue = panel.replies.get((self.command, self.path)) or [(404, {'error': 'realm_not_found'})]
                 status, reply, *headers = queue.pop(0) if len(queue) > 1 else queue[0]
+                time.sleep(panel.delays.get((self.command, self.path), 0))
                 data = json.dumps(reply).encode()
                 self.send_response(status)
                 for name, value in (headers[0] if headers else {}).items():
@@ -225,6 +228,17 @@ class RegisterTest(PanelTestCase):
         forever_bot.CFG['panel']['url'] = 'http://127.0.0.1:9'
 
         self.assertEqual(await forever_bot.register_account([1], 'new@example.com', 'secret12'), 'offline')
+
+    async def test_a_timeout_does_not_try_the_next_realm(self):
+        forever_bot.CFG['panel']['timeout_seconds'] = 0.2
+        self.panel.delays[('POST', '/api/realms/1/commands')] = 1
+        self.panel.reply('POST', '/api/realms/1/commands', self.CREATED)
+        self.panel.reply('POST', '/api/realms/2/commands',
+                         (200, command_run(False, 'Account with this name already exist!')))
+
+        self.assertEqual(await forever_bot.register_account([1, 2], 'new@example.com', 'secret12'), 'timeout')
+        self.assertEqual([r['path'] for r in self.panel.requests], ['/api/realms/1/commands'])
+        self.assertIn('timeout', forever_bot.REGISTER_TEXT)
 
     async def test_an_existing_account_is_reported(self):
         self.panel.reply('POST', '/api/realms/1/commands', (200, command_run(False, 'Account with this name already exist!')))
