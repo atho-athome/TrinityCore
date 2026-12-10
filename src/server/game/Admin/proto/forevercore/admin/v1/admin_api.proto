@@ -62,6 +62,7 @@ message AdminRequest {
     GetCooldownsRequest get_cooldowns = 43;
     AddonPushRequest addon_push = 44;
     AddonNotesRequest addon_notes = 45;
+    AddonInspectRequest addon_inspect = 46;
   }
 }
 
@@ -105,6 +106,7 @@ message AdminResponse {
     GetCooldownsResponse get_cooldowns = 43;
     AddonPushResponse addon_push = 44;
     AddonNotesResponse addon_notes = 45;
+    AddonInspectResponse addon_inspect = 46;
   }
 }
 
@@ -713,6 +715,26 @@ message AddonNotesResponse {
   string viewer_name = 1;
 }
 
+message AddonMatrixStatus {
+  string status = 1;
+  uint32 cells = 2;
+}
+
+message AddonInspectRequest {
+  uint64 viewer_guid = 1;
+  SpawnKind kind = 2;
+  uint32 entry = 3;
+  uint32 matrix_rows = 4;
+  repeated AddonMatrixStatus matrix_statuses = 5;
+  bool findings_known = 6;
+  uint32 findings = 7;
+  uint32 open_findings = 8;
+}
+
+message AddonInspectResponse {
+  string viewer_name = 1;
+}
+
 message SpawnResponse {
   SpawnInfo spawn = 1;
 }
@@ -891,6 +913,7 @@ message Event {
     ShutdownCancelledEvent shutdown_cancelled = 13;
     AddonActionEvent addon_action = 14;
     AddonCharacterViewedEvent addon_character_viewed = 15;
+    AddonEntityInspectedEvent addon_entity_inspected = 16;
   }
 }
 
@@ -935,4 +958,12 @@ message AddonCharacterViewedEvent {
   uint32 game_account_id = 2;
   uint64 viewer_guid = 3;
   uint64 character_guid = 4;
+}
+
+message AddonEntityInspectedEvent {
+  uint32 battlenet_account_id = 1;
+  uint32 game_account_id = 2;
+  uint64 viewer_guid = 3;
+  SpawnKind kind = 4;
+  uint32 entry = 5;
 }

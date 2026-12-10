@@ -658,3 +658,97 @@ error escape_not_hex
 frame v1|40|1/1|ECHO|a=%G1
 code bad_payload
 end
+
+# Inspector (Admin-API 1.22): INSPECT, its OK and the INSPECTINFO push.
+
+encode inspect_creature
+id 30
+op INSPECT
+field kind=creature
+frame v1|30|1/1|INSPECT|kind=creature
+end
+
+encode inspect_gameobject
+id 31
+op INSPECT
+field kind=gameobject
+frame v1|31|1/1|INSPECT|kind=gameobject
+end
+
+encode ok_inspect_creature
+id 30
+op OK
+field kind=creature
+field entry=299
+field name=Junger Wolf
+field guid=12345
+field spawnid=48012
+field map=0
+field x=-8913.25
+field y=-133.50
+field z=80.53
+field state=alive
+field hp=42
+field maxhp=55
+field level=2-3
+field faction=32
+field npcflag=0
+field dbpos=0,-8910.00,-130.00,80.50
+field respawn=120
+field phase=0
+field ai=SmartAI
+field script=npc_young_wolf
+field qend=33
+field auras=3
+field a1=6788,1,-1,-1,p,Passive Aura; Test
+field a2=7353,1,1500,30000,,Gemütliches Feuer
+field a3=11971,5,24500,30000,h,Rüstung zerreißen, Stufe 1
+frame v1|30|1/2|OK|kind=creature;entry=299;name=Junger Wolf;guid=12345;spawnid=48012;map=0;x=-8913.25;y=-133.50;z=80.53;state=alive;hp=42;maxhp=55;level=2-3;faction=32;npcflag=0;dbpos=0,-8910.00,-130.00,80.50;respawn=120;phase=0;ai=SmartAI;script=npc_young_wolf
+frame v1|30|2/2|OK|;qend=33;auras=3;a1=6788,1,-1,-1,p,Passive Aura%3B Test;a2=7353,1,1500,30000,,Gemütliches Feuer;a3=11971,5,24500,30000,h,Rüstung zerreißen, Stufe 1
+end
+
+encode ok_inspect_gameobject
+id 31
+op OK
+field kind=gameobject
+field entry=1731
+field name=Kupferader
+field guid=900
+field spawnid=5021
+field map=0
+field x=-9001.10
+field y=-80.00
+field z=88.00
+field state=alive
+field type=3
+field display=310
+field dbpos=0,-9001.10,-80.00,88.00
+field respawn=300
+field phase=0
+field gostate=1
+field lootstate=1
+field qstart=5
+field auras=0
+frame v1|31|1/1|OK|kind=gameobject;entry=1731;name=Kupferader;guid=900;spawnid=5021;map=0;x=-9001.10;y=-80.00;z=88.00;state=alive;type=3;display=310;dbpos=0,-9001.10,-80.00,88.00;respawn=300;phase=0;gostate=1;lootstate=1;qstart=5;auras=0
+end
+
+encode inspectinfo
+id 0
+op INSPECTINFO
+field kind=creature
+field entry=299
+field rows=2
+field matrix=ok:5,diff:1
+field findings=4
+field open=1
+frame v1|0|1/1|INSPECTINFO|kind=creature;entry=299;rows=2;matrix=ok:5,diff:1;findings=4;open=1
+end
+
+encode inspectinfo_unknown
+id 0
+op INSPECTINFO
+field kind=gameobject
+field entry=1731
+field rows=0
+frame v1|0|1/1|INSPECTINFO|kind=gameobject;entry=1731;rows=0
+end
