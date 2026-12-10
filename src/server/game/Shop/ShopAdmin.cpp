@@ -16,6 +16,7 @@
  */
 
 #include "ShopAdmin.h"
+#include "CharacterCache.h"
 #include "DatabaseEnv.h"
 #include "Log.h"
 #include "Mail.h"
@@ -48,6 +49,12 @@ public:
 
         return CancelledGoldListing{ .ListingId = listingId, .SellerAccount = (*result)[0].GetUInt32(), .SellerGuid = (*result)[1].GetUInt64(),
             .Gold = (*result)[2].GetUInt32() };
+    }
+
+    bool IsLivingSeller(uint64 sellerGuid) override
+    {
+        CharacterCacheEntry const* character = sCharacterCache->GetCharacterCacheByGuid(ObjectGuid::Create<HighGuid::Player>(sellerGuid));
+        return character && !character->IsDeleted;
     }
 
     GuardedCommitResult RemoveAndRefund(CancelledGoldListing const& listing) override
@@ -84,6 +91,9 @@ CancelGoldListingResult CancelGoldListing(GoldListingStore& store, uint32 listin
     Optional<CancelledGoldListing> listing = store.Find(listingId);
     if (!listing)
         return { .Status = CancelGoldListingStatus::NotFound, .Listing = { .ListingId = listingId } };
+
+    if (!listing->SellerGuid || !store.IsLivingSeller(listing->SellerGuid))
+        return { .Status = CancelGoldListingStatus::SellerGone, .Listing = *listing };
 
     switch (store.RemoveAndRefund(*listing))
     {

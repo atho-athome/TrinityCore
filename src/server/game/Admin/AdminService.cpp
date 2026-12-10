@@ -2235,6 +2235,10 @@ AdminResponse CancelGoldListingAnswer(std::string requestId, Trinity::Shop::Canc
         case Trinity::Shop::CancelGoldListingStatus::Cancelled:
             return { .RequestId = std::move(requestId), .Result = CancelGoldListingResponse{ .ListingId = listing.ListingId,
                 .SellerAccount = listing.SellerAccount, .SellerGuid = listing.SellerGuid, .Gold = listing.Gold } };
+        case Trinity::Shop::CancelGoldListingStatus::SellerGone:
+            return Reject(std::move(requestId), RejectionCode::NotFound, RejectionDetail::CharacterNotFound,
+                Trinity::StringFormat("the seller character {} of the Gold Market listing {} no longer exists, the listing stays", listing.SellerGuid,
+                    listing.ListingId));
         case Trinity::Shop::CancelGoldListingStatus::Failed:
             return Reject(std::move(requestId), RejectionCode::Internal,
                 Trinity::StringFormat("the Gold Market listing {} could not be removed (database error), try again", listing.ListingId));

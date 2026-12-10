@@ -42,6 +42,7 @@ enum class CancelGoldListingStatus
 {
     Cancelled,
     NotFound,
+    SellerGone,
     Failed
 };
 
@@ -56,6 +57,7 @@ class TC_GAME_API GoldListingStore
 public:
     virtual ~GoldListingStore() = default;
     virtual Optional<CancelledGoldListing> Find(uint32 listingId) = 0;
+    virtual bool IsLivingSeller(uint64 sellerGuid) = 0;
     virtual GuardedCommitResult RemoveAndRefund(CancelledGoldListing const& listing) = 0;
 };
 

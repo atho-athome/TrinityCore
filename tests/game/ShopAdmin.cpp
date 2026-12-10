@@ -20,6 +20,7 @@
 #include "AdminService.h"
 #include "ShopAdmin.h"
 #include <map>
+#include <set>
 
 using namespace Trinity::Shop;
 
@@ -36,6 +37,11 @@ public:
         return itr->second;
     }
 
+    bool IsLivingSeller(uint64 sellerGuid) override
+    {
+        return LivingSellers.contains(sellerGuid);
+    }
+
     GuardedCommitResult RemoveAndRefund(CancelledGoldListing const& listing) override
     {
         ++RemoveCalls;
@@ -48,6 +54,7 @@ public:
     }
 
     std::map<uint32, CancelledGoldListing> Listings;
+    std::set<uint64> LivingSellers;
     std::map<uint64, uint64> RefundedGold;
     GuardedCommitResult Outcome = GuardedCommitResult::Committed;
     uint32 RemoveCalls = 0;
@@ -57,6 +64,7 @@ FakeGoldListingStore StoreWithListing()
 {
     FakeGoldListingStore store;
     store.Listings[12] = { .ListingId = 12, .SellerAccount = 5, .SellerGuid = 77, .Gold = 150 };
+    store.LivingSellers.insert(77);
     return store;
 }
 }
@@ -89,6 +97,27 @@ TEST_CASE("A Gold Market listing sold between lookup and removal is not found an
     CHECK(Trinity::Admin::HttpStatusFor(answer) == 404);
     REQUIRE(std::holds_alternative<Trinity::Admin::Rejection>(answer.Result));
     CHECK(std::get<Trinity::Admin::Rejection>(answer.Result).Detail == Trinity::Admin::RejectionDetail::GoldListingNotFound);
+}
+
+TEST_CASE("A Gold Market listing whose seller is deleted is kept instead of mailing the gold to nobody", "[admin][security]")
+{
+    for (uint64 seller : { uint64(77), uint64(0) })
+    {
+        FakeGoldListingStore store = StoreWithListing();
+        store.Listings[12].SellerGuid = seller;
+        store.LivingSellers.clear();
+
+        CancelGoldListingResult result = CancelGoldListing(store, 12);
+
+        CHECK(result.Status == CancelGoldListingStatus::SellerGone);
+        CHECK(store.RemoveCalls == 0);
+        CHECK(store.Listings.contains(12));
+
+        Trinity::Admin::AdminResponse answer = Trinity::Admin::CancelGoldListingAnswer("r", result);
+        CHECK(Trinity::Admin::HttpStatusFor(answer) == 404);
+        REQUIRE(std::holds_alternative<Trinity::Admin::Rejection>(answer.Result));
+        CHECK(std::get<Trinity::Admin::Rejection>(answer.Result).Detail == Trinity::Admin::RejectionDetail::CharacterNotFound);
+    }
 }
 
 TEST_CASE("A database error while cancelling a Gold Market listing is an internal error, not a missing listing", "[admin][security]")

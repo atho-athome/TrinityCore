@@ -229,6 +229,9 @@ public:
         {
             case Trinity::Shop::CancelGoldListingStatus::Cancelled:
                 break;
+            case Trinity::Shop::CancelGoldListingStatus::SellerGone:
+                handler->SendSysMessage("ERROR the seller character no longer exists");
+                return true;
             case Trinity::Shop::CancelGoldListingStatus::Failed:
                 handler->SendSysMessage("ERROR database error, try again");
                 return true;
