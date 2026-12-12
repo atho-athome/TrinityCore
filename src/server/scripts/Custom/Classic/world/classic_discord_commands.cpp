@@ -16,7 +16,7 @@
  */
 
 // ".discord say <name> <text>": the Discord bot (contrib/discord_bot) posts a Discord message into the in-game Discord channel
-// (DiscordChannel.h), shown as [Discord] [<name>]: <text>. Used from the console / Remote Access.
+// (DiscordChannel.h), shown as [Discord] [<name>]: <text>. The bot runs it through the admin panel API.
 
 #include "ScriptMgr.h"
 #include "Chat.h"
@@ -36,7 +36,7 @@ public:
     {
         static ChatCommandTable discordCommandTable =
         {
-            { "say", HandleSayCommand, rbac::RBAC_PERM_COMMAND_ANNOUNCE, Console::Yes },
+            { "say", HandleSayCommand, rbac::RBAC_PERM_COMMAND_DISCORD_SAY, Console::Yes },
         };
         static ChatCommandTable commandTable =
         {

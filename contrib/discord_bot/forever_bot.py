@@ -7,21 +7,25 @@ One bot for the whole server:
   - chat: each realm's worldserver writes its General / Trade / LookingForGroup / city channel chat to its own Chat.log
     (TrinityCore's chat_log script, enabled with a Logger in worldserver.conf); the bot posts new lines to that realm's
     Discord channel as "[General] <Name> hi guys".
-  - /register: a form for e-mail + password; the account is created with "bnetaccount create" through a worldserver's
-    Remote Access (RA), logged in with the launcher's console account.
+  - /register: a form for e-mail + password; the account is created with "bnetaccount create", run on a worldserver
+    through the admin panel API with the bot's API token (player counts and Discord -> game chat use the panel too).
 
 Setup and every config key: README.md next to this file. Usage: python forever_bot.py [discord_bot.json]
 """
 import asyncio
 import datetime
+import ipaddress
 import json
 import logging
 import os
 import re
-import socket
+import ssl
 import sys
 import time
 import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
 
 import discord
 from discord import app_commands
@@ -50,17 +54,6 @@ def load_config(path):
         CFG = json.load(f)
     CFG_DIR = os.path.dirname(os.path.abspath(path))
     STATE_PATH = config_path(CFG.get('state_file') or 'discord_bot_state.json')
-    # no RA account of its own: use the launcher's console account (localservers.json "consoleUser"/"consolePassword")
-    ra = CFG.setdefault('ra', {})
-    if not ra.get('user') and ra.get('localservers'):
-        try:
-            with open(config_path(os.path.expandvars(ra['localservers'])), encoding='utf-8-sig') as f:
-                for server in json.load(f).values():
-                    if server.get('consoleUser'):
-                        ra['user'], ra['password'] = server['consoleUser'], server.get('consolePassword', '')
-                        break
-        except (OSError, ValueError) as e:
-            log.warning('RA account from localservers.json: %s', e)
 
 
 def load_state():
@@ -87,35 +80,130 @@ def channel_id(value):
         return 0
 
 
-# ---------------------------------------------------------------- remote access (worldserver console)
+# ---------------------------------------------------------------- admin panel API
 
-def ra_command_sync(port, command):
-    """Runs one console command on a worldserver through RA (worldserver.conf Ra.Enable) and returns its output."""
-    ra = CFG['ra']
-    with socket.create_connection((ra.get('host', '127.0.0.1'), int(port)), timeout=15) as sock:
-        def read_until(*marks):
-            buf = b''
-            while not any(m in buf for m in marks):
-                chunk = sock.recv(4096)
-                if not chunk:
-                    break
-                buf += chunk
-            return buf.decode('utf-8', 'replace')
-
-        read_until(b'Username: ')
-        sock.sendall(ra['user'].encode() + b'\r\n')
-        read_until(b'Password: ')
-        sock.sendall(ra.get('password', '').encode() + b'\r\n')
-        if 'Authentication failed' in read_until(b'TC>', b'Authentication failed'):
-            raise RuntimeError('RA login failed (check ra.user / ra.password; the account needs Ra.MinLevel on realm -1)')
-        sock.sendall(command.encode('utf-8') + b'\r\n')
-        out = read_until(b'TC>')
-        sock.sendall(b'quit\r\n')
-    return out.replace('TC>', '').strip()
+class PanelError(Exception):
+    def __init__(self, code, detail=''):
+        super().__init__('%s%s' % (code, ': ' + detail if detail else ''))
+        self.code = code
 
 
-async def ra_command(port, command):
-    return await asyncio.to_thread(ra_command_sync, port, command)
+REALM_DOWN_ERRORS = {'worldserver_unavailable', 'realm_stopping', 'realm_not_found', 'unreachable'}
+NOT_ALLOWED_ERRORS = {'not_authenticated', 'session_expired', 'permission_denied', 'command_not_permitted'}
+PANEL_COMMAND_BYTES = 255
+
+
+def panel_url_secure(url):
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == 'https':
+        return True
+    if parts.scheme != 'http':
+        return False
+    if parts.hostname == 'localhost':
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname or '').is_loopback
+    except ValueError:
+        return False
+
+
+def panel_configured():
+    panel = CFG.get('panel') or {}
+    return bool(panel.get('url') and panel.get('token') and not panel['token'].startswith('PUT')
+                and panel_url_secure(panel['url']))
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def panel_request_sync(method, path, body=None):
+    panel = CFG['panel']
+    if not panel_url_secure(panel['url']):
+        raise PanelError('insecure_url')
+    data = json.dumps(body).encode() if body is not None else None
+    request = urllib.request.Request(panel['url'].rstrip('/') + path, data=data, method=method, headers={
+        'Authorization': 'Bearer ' + panel['token'], 'Accept': 'application/json', 'Content-Type': 'application/json'})
+    context = ssl.create_default_context(cafile=config_path(panel['ca_file'])) if panel.get('ca_file') else None
+    opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=context))
+    try:
+        with opener.open(request, timeout=float(panel.get('timeout_seconds', 15))) as answer:
+            return json.loads(answer.read() or b'null')
+    except urllib.error.HTTPError as e:
+        with e:
+            try:
+                code = json.loads(e.read()).get('error') or 'http_%d' % e.code
+            except (ValueError, AttributeError):
+                code = 'http_%d' % e.code
+        raise PanelError(code) from None
+    except TimeoutError:
+        raise PanelError('timeout') from None
+    except (OSError, ValueError) as e:
+        raise PanelError('unreachable', str(getattr(e, 'reason', e))) from None
+
+
+async def panel_request(method, path, body=None):
+    return await asyncio.to_thread(panel_request_sync, method, path, body)
+
+
+async def panel_realm_status(realm_id):
+    status = (await panel_request('GET', '/api/overview/realms/%d' % int(realm_id))).get('status')
+    if not status:
+        return None, None
+    return status.get('playersOnline'), short_uptime(int(status.get('uptimeSeconds') or 0))
+
+
+async def panel_command(realm_id, text):
+    run = await panel_request('POST', '/api/realms/%d/commands' % int(realm_id), {'text': text})
+    return bool(run.get('success')), list(run.get('output') or [])
+
+
+def discord_say_command(sender, text):
+    command = 'discord say %s %s' % (sender, text)
+    return command.encode()[:PANEL_COMMAND_BYTES].decode(errors='ignore')
+
+
+async def register_account(realm_ids, email, password):
+    if not panel_configured():
+        log.error('/register: no panel API token configured, or panel.url is plain http to another machine ("panel" in the config)')
+        return 'unavailable'
+    error = None
+    for realm_id in realm_ids:
+        try:
+            success, output = await panel_command(realm_id, 'bnetaccount create %s %s' % (email, password))
+        except PanelError as e:
+            error = e
+            if e.code == 'timeout':
+                log.error('/register %s: no answer from the panel in time; the account may have been created', email)
+                return 'timeout'
+            if e.code in REALM_DOWN_ERRORS:
+                continue
+            if e.code in NOT_ALLOWED_ERRORS:
+                log.error('/register %s: the panel refused it (%s): the token needs role 1196 and its account the '
+                          'bnetaccount create permission (README.md)', email, e.code)
+                return 'unavailable'
+            log.error('/register %s: %s', email, e)
+            return 'failed'
+        text = '\n'.join(output)
+        if 'already exist' in text.lower():
+            return 'exists'
+        if success and 'account created' in text.lower():      # "Battle.net account created: x with game account N#1"
+            return 'created'
+        log.error('/register %s: unexpected answer: %s', email, text)
+        return 'failed'
+    log.error('/register %s: %s', email, error or 'no realm configured with a realm_id')
+    return 'offline'
+
+
+REGISTER_TEXT = {
+    'exists': 'An account with that e-mail already exists.',
+    'offline': 'The game servers are offline, so no account can be created right now. Please try again later.',
+    'unavailable': 'Account creation is not available right now. Please tell a game master.',
+    'failed': 'The account could not be created. Please tell a game master.',
+    'timeout': 'The game server took too long to answer, so the account may or may not have been created. '
+               'Try logging in with it; if that does not work, please tell a game master.',
+}
 
 
 # ---------------------------------------------------------------- status
@@ -134,8 +222,8 @@ class Target:
         self.up = None              # None = not checked yet
         self.fails = 0
         self.since = None           # when the bot saw it go up or down (None: already so when the bot started)
-        self.players = None         # realms: "Connected players" from RA "server info"
-        self.uptime = None          # realms: "Server uptime" from RA "server info", e.g. "3 Hour(s) 12 Minute(s)"
+        self.players = None         # realms: players online from the panel overview
+        self.uptime = None          # realms: uptime from the panel overview, e.g. "3h 12m"
         self.factions = None        # realms: (alliance, horde) online characters from the characters database
 
 
@@ -152,16 +240,10 @@ async def probe(host, port, timeout):
     return True
 
 
-PLAYERS_RE = re.compile(r'Connected players:\s*(\d+)', re.IGNORECASE)
-UPTIME_RE = re.compile(r'Server uptime:\s*([^\r\n]+)', re.IGNORECASE)
-UPTIME_PART_RE = re.compile(r'(\d+)\s*(Day|Hour|Minute|Second)', re.IGNORECASE)
-
-
-def short_uptime(text):
-    """'2 Day(s) 3 Hour(s) 12 Minute(s) 5 Second(s)' -> '2d 3h 12m' (seconds only while under a minute)."""
-    parts = [(int(n), unit[0].lower()) for n, unit in UPTIME_PART_RE.findall(text)]
-    shown = [f'{n}{u}' for n, u in parts if u != 's' and n] or [f'{n}{u}' for n, u in parts if u == 's']
-    return ' '.join(shown) or text
+def short_uptime(seconds):
+    """Seconds -> '2d 3h 12m' (seconds only while under a minute)."""
+    parts = [(seconds // 86400, 'd'), (seconds // 3600 % 24, 'h'), (seconds // 60 % 60, 'm')]
+    return ' '.join('%d%s' % (n, u) for n, u in parts if n) or '%ds' % seconds
 
 # Faction of each playable race (server RaceMask.h RACEMASK_ALLIANCE: Skyborne 95 = High Order / Alliance, 96 = Windshaper /
 # Horde); 24 = Pandaren before choosing a faction; every other playable race is Horde
@@ -260,13 +342,14 @@ def format_chat_line(line, realm):
 
 CUSTOM_EMOJI_RE = re.compile(r'<a?(:\w+:)\d+>')         # <:pepe:1234> -> :pepe:
 NAME_KEEP_RE = re.compile(r'[^\w\-]', re.UNICODE)
+CONTROL_RE = re.compile('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 
 
 def discord_to_game(message):
     """(sender, text) of a Discord message for the game, plain text only, or None when nothing is left to send.
     Attachments, embeds, stickers and reactions are dropped; mentions become plain names (clean_content); no '|' (WoW escapes),
-    no line breaks; the server cuts the text to 255 characters."""
-    text = CUSTOM_EMOJI_RE.sub(r'\1', message.clean_content)
+    no line breaks; the ".discord say" command is cut to 255 bytes (discord_say_command)."""
+    text = CONTROL_RE.sub('', CUSTOM_EMOJI_RE.sub(r'\1', message.clean_content))
     text = ' '.join(text.replace('|', '/').split())
     if not text:
         return None                 # only an image, a sticker...
@@ -365,8 +448,8 @@ def lfg_embed(ev, realm_name):
 
 # ---------------------------------------------------------------- accounts
 
-EMAIL_RE = re.compile(r'^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$')
-PASSWORD_RE = re.compile(r'^[!#$%&()*+,\-./0-9:;<=>?@A-Z\[\]^_a-z{|}~]+$')   # printable ASCII without spaces and quotes
+EMAIL_RE = re.compile(r'^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+\Z')
+PASSWORD_RE = re.compile(r'^[!#$%&()*+,\-./0-9:;<=>?@A-Z\[\]^_a-z{|}~]+\Z')   # printable ASCII without spaces and quotes
 
 
 def account_settings():
@@ -400,9 +483,9 @@ class ForeverBot(discord.Client):
         self.game_feeds = {}
         for r in self.realms:
             cid = channel_id(r.get('chat_channel_id'))
-            if self.from_discord and cid and r.get('ra_port'):
+            if self.from_discord and cid and r.get('realm_id') is not None:
                 self.game_feeds.setdefault(cid, []).append(r)
-        self.feed_locks = {}            # ra port -> lock: one console command at a time per realm, in order
+        self.feed_locks = {}            # realm id -> lock: one console command at a time per realm, in order
         # Group Finder: realm -> its log; no LFG channel set = nothing posted for that realm
         self.lfg = [(r, LfgLog(config_path(r['lfg_log']))) for r in self.realms
                     if r.get('lfg_log') and channel_id(r.get('lfg_channel_id'))]
@@ -413,7 +496,7 @@ class ForeverBot(discord.Client):
         self.started = False
         self.last_register = {}         # discord user id -> time of the last /register try
         self.register_lock = asyncio.Lock()
-        self.ra_error = None
+        self.panel_error = None
         self.db_error = None
         self.add_commands()
 
@@ -451,19 +534,20 @@ class ForeverBot(discord.Client):
         if not realms or message.author.bot or message.webhook_id or message.type not in (discord.MessageType.default, discord.MessageType.reply):
             return                      # bots include this one: what it posts from the game never goes back in
         out = discord_to_game(message)
-        if not out or not CFG['ra'].get('user'):
+        if not out or not panel_configured():
             return
         sender, text = out
         for realm in realms:
-            port = realm['ra_port']
-            lock = self.feed_locks.setdefault(port, asyncio.Lock())
+            realm_id = realm['realm_id']
+            lock = self.feed_locks.setdefault(realm_id, asyncio.Lock())
             async with lock:
                 try:
-                    reply = await ra_command(port, 'discord say %s %s' % (sender, text))
-                    if 'sent to' not in reply:
+                    success, reply = await panel_command(realm_id, discord_say_command(sender, text))
+                    reply = ' '.join(reply)
+                    if not success or 'sent to' not in reply:
                         log.warning('Discord -> %s: %s', realm['name'], reply.strip()[:200])
-                except Exception as e:
-                    log.warning('Discord -> %s (RA port %s): %s', realm['name'], port, e)
+                except PanelError as e:
+                    log.warning('Discord -> %s (panel realm %s): %s', realm['name'], realm_id, e)
 
     async def guard(self, loop_fn):
         """Keeps a background loop alive through unexpected errors (Discord hiccups, a log file in use...)."""
@@ -633,22 +717,18 @@ class ForeverBot(discord.Client):
                     if str(e) != self.db_error:
                         self.db_error = str(e)
                         log.warning('faction counts from %s (database %s): %s', t.name, t.realm['characters_db'], e)
-        if not CFG['ra'].get('user'):
+        if not panel_configured():
             return
         for t in self.targets:
-            if t.realm and t.up and t.realm.get('ra_port'):
+            if t.realm and t.up and t.realm.get('realm_id') is not None:
                 try:
-                    info = await ra_command(t.realm['ra_port'], 'server info')
-                    m = PLAYERS_RE.search(info)
-                    t.players = int(m.group(1)) if m else None
-                    m = UPTIME_RE.search(info)
-                    t.uptime = short_uptime(m.group(1).strip()) if m else None
-                    self.ra_error = None
-                except Exception as e:
-                    t.players = None
-                    if str(e) != self.ra_error:     # say it once, not every minute
-                        self.ra_error = str(e)
-                        log.warning('player count from %s (RA port %s): %s', t.name, t.realm['ra_port'], e)
+                    t.players, t.uptime = await panel_realm_status(t.realm['realm_id'])
+                    self.panel_error = None
+                except PanelError as e:
+                    t.players = t.uptime = None
+                    if str(e) != self.panel_error:     # say it once, not every minute
+                        self.panel_error = str(e)
+                        log.warning('player count from %s (panel realm %s): %s', t.name, t.realm['realm_id'], e)
 
     def board_embed(self, offline=False):
         sc = self.status_cfg()
@@ -838,33 +918,20 @@ class ForeverBot(discord.Client):
             return 'The password must be %d to %d characters long.' % (a['password_min'], a['password_max'])
         if not PASSWORD_RE.match(password):
             return 'The password may only use letters, digits and symbols (no spaces or quotes).'
-        if not CFG['ra'].get('user'):
-            log.error('/register: no RA account configured (ra.user or ra.localservers)')
-            return 'Account creation is not available right now. Please tell a game master.'
+        if not panel_configured():
+            log.error('/register: no panel API token configured, or panel.url is plain http to another machine ("panel" in the config)')
+            return REGISTER_TEXT['unavailable']
         # accounts are shared by all realms (auth database): any running worldserver can create them
-        ports = [r['ra_port'] for r in self.realms if r.get('ra_port')]
-        ports.sort(key=lambda p: not any(t.realm and t.realm.get('ra_port') == p and t.up for t in self.targets))
+        realm_ids = [r['realm_id'] for r in self.realms if r.get('realm_id') is not None]
+        realm_ids.sort(key=lambda i: not any(t.realm and t.realm.get('realm_id') == i and t.up for t in self.targets))
         async with self.register_lock:
             # the same user sending the form twice at once
             if a['max_per_user'] > 0 and len(STATE['accounts'].get(str(interaction.user.id), [])) >= a['max_per_user']:
                 return 'You already created an account.'
             self.last_register[interaction.user.id] = time.time()
-            out, error = None, None
-            for port in ports:
-                try:
-                    out = await ra_command(port, 'bnetaccount create %s %s' % (email, password))
-                    break
-                except Exception as e:
-                    error = e
-            if out is None:
-                log.error('/register %s: %s', email, error)
-                return 'The game servers are offline, so no account can be created right now. Please try again later.'
-            low = out.lower()
-            if 'already exist' in low:
-                return 'An account with that e-mail already exists.'
-            if 'account created' not in low:       # "Battle.net account created: x with game account N#1"
-                log.error('/register %s: unexpected answer: %s', email, out)
-                return 'The account could not be created. Please tell a game master.'
+            outcome = await register_account(realm_ids, email, password)
+            if outcome != 'created':
+                return REGISTER_TEXT[outcome]
             STATE['accounts'].setdefault(str(interaction.user.id), []).append(
                 {'email': email, 'discord': str(interaction.user), 'created': int(time.time())})
             save_state()
