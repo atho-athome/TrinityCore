@@ -58,8 +58,9 @@ SOURCES = ('foreverdb', 'wowhead', 'client')
 MIN_SAMPLES = 50
 Z99 = 2.5758293035489    # two-sided 99%
 
-FINDING_DOC = ('{kind, id, name, field, verdict, ours, foreverdb, wowhead, client, evidence:[source labels with a '
-               'value], status_suggestion, actionable, note, questiedb, questiedb_layer:[trace|generated|null], '
+FINDING_DOC = ('{kind, id, name, field, verdict, ours, foreverdb, wowhead, client:[the client after the hotfixes], '
+               'client_db2:[the client DB2 alone], client_hotfix:[the hotfixes database alone], evidence:[source labels '
+               'with a value], status_suggestion, actionable, note, questiedb, questiedb_layer:[trace|generated|null], '
                'warcraftdb, confirmed_by:[independent groups agreeing with confirmed_value: foreverdb|questie|wowhead|'
                'warcraftdb|client], confirmed_value:[sources|ours|null], lookup_confirmed:[n groups only the lookup '
                'sources add], lookup_differs:[lookup labels that disagree with confirmed_value], '
@@ -200,6 +201,7 @@ def finding(kind, eid, name, field, verdict, ours=None, srcs=None, evidence=(), 
     srcs = srcs or {}
     f = {'kind': kind, 'id': eid, 'name': name, 'field': field, 'verdict': verdict, 'ours': ours,
          'foreverdb': srcs.get('foreverdb'), 'wowhead': srcs.get('wowhead'), 'client': srcs.get('client'),
+         'client_db2': srcs.get('client_db2'), 'client_hotfix': srcs.get('client_hotfix'),
          'evidence': list(evidence), 'status_suggestion': STATUS[verdict],
          'actionable': actionable(verdict, evidence, de_text), 'note': note,
          'questiedb': None, 'questiedb_layer': None, 'warcraftdb': None, 'confirmed_by': [], 'confirmed_value': None,
@@ -950,7 +952,21 @@ def item_starters(core, quest_ids):
     return out
 
 
-def check_quests(ids, db, wh, core, client_ids):
+def quest_client_ids(core):
+    """(ids in the client QuestV2.db2, ids in hotfixes.quest_v2), each None when that layer was not read."""
+    db2 = hotfix = None
+    if core and core.data_dir:
+        qv = core.db2('QuestV2')
+        db2 = set(qv) if qv else None
+    if core and core.hotfix:
+        try:
+            hotfix = {int(r[0]) for r in core.q('SELECT ID FROM quest_v2 WHERE VerifiedBuild > 0', hotfix=True)}
+        except common.ToolError as e:
+            core.warnings.append('hotfixes quest_v2 not read: %s' % e.message)
+    return db2, hotfix
+
+
+def check_quests(ids, db, wh, core, client_ids=(None, None)):
     ours = our_quests(core, ids) if core and core.db else {}
     no_db = not (core and core.db)
     ents = []
@@ -968,7 +984,9 @@ def check_quests(ids, db, wh, core, client_ids):
         if f and f.get('forever_evidence'):
             f_ex = not (fval(f, 'likely_not_in_forever') or fval(f, 'unavailable'))
         w_ex = True if wl else None
-        c_ex = True if client_ids is not None and qid in client_ids else None
+        c_db2 = True if client_ids[0] is not None and qid in client_ids[0] else None
+        c_hotfix = True if client_ids[1] is not None and qid in client_ids[1] else None
+        c_ex = True if c_db2 or c_hotfix else None
         notes = []
         if w and not wl and w.get('found', True) is not False:
             notes.append('Wowhead page exists but is not listed for Forever')
@@ -976,12 +994,15 @@ def check_quests(ids, db, wh, core, client_ids):
             notes.append('ForeverDB knows it only from non-Forever sources (%s)' % ', '.join(f['known_in']))
         if f_ex is False:
             notes.append('ForeverDB: likely not in Forever / unavailable')
-        if c_ex:
+        if c_db2:
             notes.append('client QuestV2 has the record')
+        if c_hotfix:
+            notes.append('hotfixes quest_v2 has the record')
         # the client's QuestV2 row is only noted: the client also ships quests that are not in the game
         srcs = {'foreverdb': f_ex, 'wowhead': w_ex}
         if no_db:
-            out.append(finding(k, qid, name, 'exists', 'no_data', None, dict(srcs, client=c_ex),
+            out.append(finding(k, qid, name, 'exists', 'no_data', None,
+                               dict(srcs, client=c_ex, client_db2=c_db2, client_hotfix=c_hotfix),
                                sorted(x for x in srcs if srcs[x] is not None), 'no database (--no-db)'))
             ents.append(entity(k, qid, name, out))
             continue
@@ -998,8 +1019,8 @@ def check_quests(ids, db, wh, core, client_ids):
             v = ('agree' if len(have) >= 2 else 'single_source') if our_ex else 'missing_in_ours'
         else:
             v = 'ours_differs' if our_ex else 'agree'
-        srcs['client'] = c_ex
-        out.append(finding(k, qid, name, 'exists', v, our_ex, srcs, ev, '; '.join(notes) or None))
+        out.append(finding(k, qid, name, 'exists', v, our_ex,
+                           dict(srcs, client=c_ex, client_db2=c_db2, client_hotfix=c_hotfix), ev, '; '.join(notes) or None))
         if not our_ex:
             ents.append(entity(k, qid, name, out))
             continue
@@ -2119,11 +2140,7 @@ def cmd_quest(args):
     db, wh, core, warn, timing = _setup(args)
     ids = select_ids(args, 'quest', db, wh)
     t = time.time()
-    client = None
-    if core and core.data_dir:
-        qv = core.db2('QuestV2')
-        client = set(qv) if qv else None
-    ents = check_quests(ids, db, wh, core, client)
+    ents = check_quests(ids, db, wh, core, quest_client_ids(core))
     timing['check_s'] = round(time.time() - t, 2)
     lk = _lookups(args, ents, db, warn, timing)
     if core:
@@ -2269,7 +2286,8 @@ def _lookups(args, ents, db, warn, timing, active=None):
 
 SOURCES_KINDS = ('quest', 'npc', 'object')
 SOURCES_COLS = ('ours', 'foreverdb', 'wowhead', 'client', 'questiedb', 'warcraftdb')
-SOURCES_DOC = ('{kind, id, name, verdict, fields: {<field>: {ours, foreverdb, wowhead, client, questiedb, '
+SOURCES_DOC = ('{kind, id, name, verdict, fields: {<field>: {ours, foreverdb, wowhead, client, client_db2, '
+               'client_hotfix, questiedb, '
                'questiedb_layer, warcraftdb, verdict, actionable, confirmed_by, confirmed_value, lookup_confirmed, '
                'lookup_differs, note}}, records: {foreverdb, wowhead, questiedb, warcraftdb: the full record of each '
                'source or null}}; foreverdb / wowhead / client decide verdict and actionable, questiedb / warcraftdb '
@@ -2283,11 +2301,7 @@ def cmd_sources(args):
     lk = load_lookups(args, warn)
     active = {}
     if kind == 'quest':
-        client = None
-        if core and core.data_dir:
-            qv = core.db2('QuestV2')
-            client = set(qv) if qv else None
-        ents = check_quests([i], db, wh, core, client)
+        ents = check_quests([i], db, wh, core, quest_client_ids(core))
     elif kind == 'npc':
         ents = check_npcs([i], db, wh, core, active)
     else:
@@ -2315,7 +2329,8 @@ def cmd_sources(args):
         'warcraftdb': lk.wcdb.record(kind, i) if lk.wcdb else None}
     fields = {}
     for f in e['findings']:
-        fields[f['field']] = {k: f.get(k) for k in ('ours', 'foreverdb', 'wowhead', 'client', 'questiedb',
+        fields[f['field']] = {k: f.get(k) for k in ('ours', 'foreverdb', 'wowhead', 'client', 'client_db2',
+                                                    'client_hotfix', 'questiedb',
                                                     'questiedb_layer', 'warcraftdb', 'verdict', 'actionable',
                                                     'confirmed_by', 'confirmed_value', 'lookup_confirmed',
                                                     'lookup_differs', 'note')}

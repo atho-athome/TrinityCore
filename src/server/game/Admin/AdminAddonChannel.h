@@ -99,6 +99,7 @@ enum class ToolbarOutcome : uint8
     Done,
     NotFound,
     NotOnline,
+    HigherSecurity,
     Failed
 };
 
@@ -345,6 +346,8 @@ TC_GAME_API Optional<SearchQuery> ParseSearchQuery(Fields const& fields);
 
 TC_GAME_API bool NameMatches(std::string_view name, SearchQuery const& query);
 
+TC_GAME_API bool IsInspectable(bool ownedByPlayer, bool pet, bool inSenderPhase);
+
 template <typename Hit>
 void KeepLowestHit(std::vector<Hit>& hits, Hit hit)
 {
@@ -450,6 +453,7 @@ public:
         virtual Optional<InspectedQuest> InspectQuest(uint32 questId) = 0;
         virtual Optional<InspectedSpell> InspectSpell(uint32 spellId) = 0;
         virtual std::string PanelUrl() = 0;
+        virtual uint32 RealmId() = 0;
     };
 
     explicit Channel(Session& session) : _session(session) { }
@@ -583,6 +587,7 @@ public:
     Optional<InspectedQuest> InspectQuest(uint32 questId) override;
     Optional<InspectedSpell> InspectSpell(uint32 spellId) override;
     std::string PanelUrl() override;
+    uint32 RealmId() override;
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);

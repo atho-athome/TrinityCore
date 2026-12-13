@@ -637,6 +637,61 @@ void AdminService::Update(uint32 diff)
         Execute(std::move(operation));
 }
 
+namespace
+{
+std::vector<uint32> TargetAccounts(AdminRequest const& request)
+{
+    std::vector<uint64> characterGuids;
+    switch (request.Op)
+    {
+        case Operation::Kick:
+            characterGuids = { request.Kick.CharacterGuid };
+            break;
+        case Operation::Mute:
+            characterGuids = { request.Mute.CharacterGuid };
+            break;
+        case Operation::Ban:
+            characterGuids = { request.Ban.CharacterGuid };
+            break;
+        case Operation::Summon:
+            characterGuids = { request.Summon.CharacterGuid };
+            break;
+        case Operation::TeleportToPlayer:
+            characterGuids = { request.TeleportToPlayer.CharacterGuid, request.TeleportToPlayer.TargetCharacterGuid };
+            break;
+        default:
+            break;
+    }
+
+    std::vector<uint32> accountIds;
+    for (uint64 characterGuid : characterGuids)
+    {
+        uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid::Create<HighGuid::Player>(characterGuid));
+        if (accountId && std::ranges::find(accountIds, accountId) == accountIds.end())
+            accountIds.push_back(accountId);
+    }
+    return accountIds;
+}
+}
+
+void AdminService::LoadTargetSecurity(std::shared_ptr<PendingOperation> operation, std::vector<uint32> accountIds)
+{
+    if (accountIds.empty())
+    {
+        Execute(std::move(operation));
+        return;
+    }
+
+    uint32 accountId = accountIds.back();
+    accountIds.pop_back();
+    _queries.AddCallback(AccountMgr::GetSecurityAsync(accountId, _realmId,
+        [this, operation, accountId, accountIds = std::move(accountIds)](uint32 security) mutable
+    {
+        (*operation->TargetSecurity)[accountId] = security;
+        LoadTargetSecurity(std::move(operation), std::move(accountIds));
+    }));
+}
+
 void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
 {
     AdminRequest const& request = operation->Request;
@@ -654,6 +709,18 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
             request.Context.OperatorAccountId, denied->RequiredPermission, OperationName(request.Op));
         operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(*denied) });
         return;
+    }
+
+    if (!operation->TargetSecurity)
+    {
+        std::vector<uint32> accountIds = TargetAccounts(request);
+        if (!accountIds.empty())
+        {
+            operation->Granted = permissions;
+            operation->TargetSecurity.emplace();
+            LoadTargetSecurity(std::move(operation), std::move(accountIds));
+            return;
+        }
     }
 
     TC_LOG_DEBUG("server.admin", "Request {}: operator account {} runs {}", request.Context.RequestId,
@@ -1090,9 +1157,18 @@ void AdminService::GiveItem(std::shared_ptr<PendingOperation> operation)
     std::string done = Trinity::StringFormat("gives {}x item {} to character {} ({} in bags, {} by {} mails{})", grant.Count, grant.ItemId,
         grant.CharacterGuid, countInBags, countMailed, mailIds.size(), connected ? ", online" : "");
 
-    AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
-        .Result = GiveItemResponse{ .Delivery = delivery, .Online = connected != nullptr, .CountInBags = countInBags,
-            .CountMailed = countMailed, .MailIds = std::move(mailIds) } }, std::move(done), grant.Reason);
+    GiveItemResponse given{ .Delivery = delivery, .Online = connected != nullptr, .CountInBags = countInBags, .CountMailed = countMailed,
+        .MailIds = std::move(mailIds) };
+    Optional<AdminResponse> unsaved;
+    if (countInBags || (countMailed && connected))
+    {
+        GiveItemResponse saveFailed = given;
+        saveFailed.SaveFailed = true;
+        unsaved = AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(saveFailed) };
+    }
+
+    AnswerAfterCommit(std::move(operation), CharacterDatabase.AsyncCommitTransaction(transaction), "characters",
+        AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(given) }, std::move(done), grant.Reason, {}, std::move(unsaved));
 }
 
 void AdminService::SendMail(std::shared_ptr<PendingOperation> operation)
@@ -1312,6 +1388,29 @@ void AdminService::Teleport(std::shared_ptr<PendingOperation> operation)
     MoveCharacter(std::move(operation), teleport.CharacterGuid, destination, nullptr, "teleports", teleport.Reason);
 }
 
+bool AdminService::RejectHigherSecurity(PendingOperation& operation, std::string_view field, uint64 characterGuid) const
+{
+    uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid::Create<HighGuid::Player>(characterGuid));
+    WorldSession* session = sWorld->FindSession(accountId);
+    uint32 security = SEC_PLAYER;
+    if (session)
+        security = uint32(session->GetSecurity());
+    else if (operation.TargetSecurity)
+    {
+        auto loaded = operation.TargetSecurity->find(accountId);
+        if (loaded != operation.TargetSecurity->end())
+            security = loaded->second;
+    }
+
+    if (security <= operation.SecurityLevel)
+        return false;
+
+    operation.Response.set_value(Reject(operation.Request.Context.RequestId, RejectionCode::PermissionDenied,
+        RejectionDetail::TargetHigherSecurity, Trinity::StringFormat("{} {} belongs to account {} with security level {}, above the operator's {}",
+            field, characterGuid, accountId, security, operation.SecurityLevel)));
+    return true;
+}
+
 void AdminService::TeleportToPlayer(std::shared_ptr<PendingOperation> operation)
 {
     AdminRequest const& request = operation->Request;
@@ -1329,6 +1428,10 @@ void AdminService::TeleportToPlayer(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("teleportToPlayer.targetCharacterGuid {} is not a character", teleport.TargetCharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "teleportToPlayer.characterGuid", teleport.CharacterGuid)
+        || RejectHigherSecurity(*operation, "teleportToPlayer.targetCharacterGuid", teleport.TargetCharacterGuid))
+        return;
 
     Player* target = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(teleport.TargetCharacterGuid));
     if (!IsInWorld(target))
@@ -1388,6 +1491,9 @@ void AdminService::Summon(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("summon.characterGuid {} is not a character", summon.CharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "summon.characterGuid", summon.CharacterGuid))
+        return;
 
     WorldSession* operatorSession = sWorld->FindSession(request.Context.OperatorAccountId);
     Player* summoner = operatorSession ? operatorSession->GetPlayer() : nullptr;
@@ -1612,6 +1718,9 @@ void AdminService::Kick(std::shared_ptr<PendingOperation> operation)
         return;
     }
 
+    if (RejectHigherSecurity(*operation, "kick.characterGuid", kick.CharacterGuid))
+        return;
+
     Player* connected = ObjectAccessor::FindConnectedPlayer(guid);
     if (!connected)
     {
@@ -1659,6 +1768,9 @@ void AdminService::Mute(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("mute.characterGuid {} is not a character", mute.CharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "mute.characterGuid", mute.CharacterGuid))
+        return;
 
     uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(guid);
     LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_ACCOUNT_SANCTION_INFO);
@@ -1726,6 +1838,9 @@ void AdminService::Ban(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("ban.characterGuid {} is not a character", ban.CharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "ban.characterGuid", ban.CharacterGuid))
+        return;
 
     if (uint64(GameTime::GetGameTime()) + ban.DurationSeconds > std::numeric_limits<uint32>::max())
     {
@@ -2083,18 +2198,21 @@ void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation
 }
 
 void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, TransactionCallback commit, std::string_view database,
-    AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit)
+    AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit, Optional<AdminResponse> unsaved)
 {
     _transactions.AddCallback(std::move(commit)).AfterComplete([operation, database = std::string(database), response = std::move(response),
-        done = std::move(done), reason = std::string(reason), afterCommit = std::move(afterCommit)](bool written) mutable
+        done = std::move(done), reason = std::string(reason), afterCommit = std::move(afterCommit), unsaved = std::move(unsaved)](bool written) mutable
     {
         RequestContext const& context = operation->Request.Context;
         if (!written)
         {
-            TC_LOG_ERROR("server.admin", "Request {}: the {} database did not write: operator account {} {}: {}",
-                context.RequestId, database, context.OperatorAccountId, done, reason);
-            operation->Response.set_value(Reject(context.RequestId, RejectionCode::Internal,
-                Trinity::StringFormat("the {} database did not write the change", database)));
+            TC_LOG_ERROR("server.admin", "Request {}: the {} database did not write: operator account {} {}{}: {}",
+                context.RequestId, database, context.OperatorAccountId, done, unsaved ? ", given but not saved" : "", reason);
+            if (unsaved)
+                operation->Response.set_value(std::move(*unsaved));
+            else
+                operation->Response.set_value(Reject(context.RequestId, RejectionCode::Internal,
+                    Trinity::StringFormat("the {} database did not write the change", database)));
             return;
         }
 

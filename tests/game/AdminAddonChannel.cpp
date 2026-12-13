@@ -221,6 +221,7 @@ struct FakeSession : Channel::Session
     std::string Panel;
 
     std::string PanelUrl() override { return Panel; }
+    uint32 RealmId() override { return 3; }
 
     void Answer(std::size_t index, decltype(AdminResponse::Result) result)
     {
@@ -350,7 +351,7 @@ TEST_CASE("HELLO is answered with CAPS: API version, protocol 1 and the admin pe
 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 1", "[admin][addon]")
@@ -360,7 +361,7 @@ TEST_CASE("HELLO from an addon that speaks a newer protocol still gets protocol 
 
     channel.Receive("v1|2|1/1|HELLO|addon=0.2.0;proto=2", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("HELLO without fields or with a protocol below 1 is answered with bad_payload", "[admin][addon]")
@@ -400,7 +401,7 @@ TEST_CASE("A multi-part HELLO is answered once all parts are there", "[admin][ad
     CHECK(session.Sent.empty());
     channel.Receive("v1|10|1/2|HELLO|addon=0.1.0", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|10|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A repeated request id gets the stored answer again without running the request again", "[admin][addon]")
@@ -412,8 +413,8 @@ TEST_CASE("A repeated request id gets the stored answer again without running th
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|11|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
-        "v1|11|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|11|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117",
+        "v1|11|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("A request with id 0 is answered with bad_frame: id 0 is reserved for the server", "[admin][addon]")
@@ -437,8 +438,8 @@ TEST_CASE("A request that reuses an id with another operation or payload is run,
     session.Granted.erase(rbac::RBAC_PERM_ADMIN_CHAR_VIEW);
     channel.Receive("v1|1|1/1|HELLO|addon=0.2.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|ERR|code=unknown_op", "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("A stored answer is sent again only within 30 seconds of the original request", "[admin][addon]")
@@ -451,8 +452,8 @@ TEST_CASE("A stored answer is sent again only within 30 seconds of the original 
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::milliseconds(29999));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(30));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117", "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
@@ -468,8 +469,8 @@ TEST_CASE("Only the answers to the last 16 requests are kept", "[admin][addon]")
     channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
     channel.Receive("v1|1|1/1|HELLO|addon=0.1.0;proto=1", Start + std::chrono::seconds(20));
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117",
-        "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|2|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117",
+        "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1117" });
 }
 
 TEST_CASE("Over 40 frames at once: the first dropped frame gets rate_limited, the next ones nothing", "[admin][addon]")
@@ -707,7 +708,7 @@ TEST_CASE("A toolbar operation that ran is answered with OK and its fields", "[a
         "v1|5|1/1|OK|name=Ana", "v1|6|1/1|OK|name=Ana", "v1|7|1/1|OK|name=Ana", "v1|8|1/1|OK|name=Gm" });
 }
 
-TEST_CASE("A toolbar operation that could not run is answered with not_found, not_online or failed", "[admin][addon]")
+TEST_CASE("A toolbar operation that could not run is answered with not_found, not_online, higher_security or failed", "[admin][addon]")
 {
     FakeSession session = Toolbar();
     Channel channel(session);
@@ -718,8 +719,11 @@ TEST_CASE("A toolbar operation that could not run is answered with not_found, no
     channel.Receive("v1|2|1/1|SUMMON|name=Ana", Start);
     session.Result = { .Outcome = ToolbarOutcome::Failed };
     channel.Receive("v1|3|1/1|SPEED|rate=2", Start);
+    session.Result = { .Outcome = ToolbarOutcome::HigherSecurity };
+    channel.Receive("v1|4|1/1|UNSTUCK|name=Ana", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found", "v1|2|1/1|ERR|code=not_online", "v1|3|1/1|ERR|code=failed" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found", "v1|2|1/1|ERR|code=not_online", "v1|3|1/1|ERR|code=failed",
+        "v1|4|1/1|ERR|code=higher_security" });
 }
 
 TEST_CASE("A repeated toolbar request within 30 seconds gets the stored answer and is not run twice", "[admin][addon]")
@@ -1155,6 +1159,25 @@ TEST_CASE("Admin API refusals map to FCADM error codes", "[admin][addon]")
     CHECK(code(RejectionCode::Unavailable) == "unavailable");
     CHECK(code(RejectionCode::Internal) == "unavailable");
     CHECK(code(RejectionCode::NotFound, RejectionDetail::ItemNotFound) == "item_not_found");
+    CHECK(code(RejectionCode::PermissionDenied, RejectionDetail::TargetHigherSecurity) == "higher_security");
+}
+
+TEST_CASE("Security: a target action on a character with a higher security level is answered with higher_security and audited so", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start);
+    channel.Receive("v1|2|1/1|TPGOTO|name=Thrall;reason=x", Start);
+    for (std::size_t i = 0; i < 2; ++i)
+        session.Answer(i, Rejection{ .Code = RejectionCode::PermissionDenied, .Detail = RejectionDetail::TargetHigherSecurity });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=higher_security", "v1|2|1/1|ERR|code=higher_security" });
+    REQUIRE(session.Events.size() == 2);
+    CHECK(ActionEvent(session, 0).Result == "higher_security");
+    CHECK(ActionEvent(session, 1).Result == "higher_security");
 }
 
 TEST_CASE("A refusal for a missing permission from the Admin API names the permission", "[admin][addon][security]")
@@ -1600,6 +1623,23 @@ TEST_CASE("GIVEITEM is answered with the name, item, count and the counts in the
     CHECK(ActionEvent(session, 1).ParametersJson
         == R"({"itemId":2589,"count":40,"delivery":"mail","countInBags":0,"countMailed":40,"mailIds":[78,18446744073709551615]})");
     CHECK(ActionEvent(session, 2).ParametersJson == R"({"itemId":2589,"count":3,"delivery":"bags","countInBags":3,"countMailed":0,"mailIds":[]})");
+}
+
+TEST_CASE("GIVEITEM whose items were given but not saved is answered with saved=0 and audited as a success with saveFailed", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|7|1/1|GIVEITEM|name=Thrall;item=19019;count=2;reason=Ersatz", Start);
+    session.Answer(0, GiveItemResponse{ .Delivery = ItemDelivery::Bags, .Online = true, .CountInBags = 2, .SaveFailed = true });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|7|1/1|OK|name=Thrall;item=19019;count=2;bags=2;mailed=0;saved=0" });
+    REQUIRE(session.Events.size() == 1);
+    CHECK(ActionEvent(session, 0).Result == "success");
+    CHECK(ActionEvent(session, 0).ParametersJson
+        == R"({"itemId":19019,"count":2,"delivery":"bags","countInBags":2,"countMailed":0,"mailIds":[],"saveFailed":true})");
 }
 
 TEST_CASE("Security: ITEMSEARCH answers are not stored, so a retried GIVEITEM after 16 searches gets its stored answer and is not run twice", "[admin][addon][security]")
@@ -2843,6 +2883,14 @@ TEST_CASE("INSPECT without a creature target or a gameobject nearby is answered 
     CHECK(session.Sent == std::vector<std::string>{ "v1|30|1/1|ERR|code=no_target", "v1|31|1/1|ERR|code=no_target" });
 }
 
+TEST_CASE("Security: INSPECT only inspects objects in the phase of the GM that no player owns and that are no pets", "[admin][addon][security]")
+{
+    CHECK(IsInspectable(false, false, true));
+    CHECK_FALSE(IsInspectable(true, false, true));
+    CHECK_FALSE(IsInspectable(false, true, true));
+    CHECK_FALSE(IsInspectable(false, false, false));
+}
+
 TEST_CASE("INSPECT is answered with the inspected entity and tells the Admin API who inspected which entity", "[admin][addon]")
 {
     using Trinity::Admin::SpawnKind;
@@ -3102,7 +3150,7 @@ std::vector<std::string> VectorFrames(std::string_view name)
 }
 }
 
-TEST_CASE("HELLO is answered with CAPS that carries panel only when Admin.Addon.PanelUrl is set", "[admin][addon]")
+TEST_CASE("HELLO is answered with CAPS that carries panel and the realm id only when Admin.Addon.PanelUrl is set", "[admin][addon]")
 {
     FakeSession session = Gm();
     session.Panel = "https://admin.forever.lan";
@@ -3112,8 +3160,8 @@ TEST_CASE("HELLO is answered with CAPS that carries panel only when Admin.Addon.
     session.Panel.clear();
     channel.Receive("v1|2|1/1|HELLO|addon=0.1.0;proto=1", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117;panel=https://admin.forever.lan",
-        "v1|2|1/1|CAPS|api=1.25;proto=1;perms=1100,1101,1106,1117" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117;panel=https://admin.forever.lan;realm=3",
+        "v1|2|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1106,1117" });
 }
 
 TEST_CASE("Security: Admin.Addon.PanelUrl must be an http or https URL of at most 128 bytes without control bytes, spaces or bars", "[admin][addon][security]")

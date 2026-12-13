@@ -710,6 +710,7 @@ void WriteBody(JsonWriter& writer, GiveItemResponse const& given)
     writer.Key("countInBags"); writer.Uint(given.CountInBags);
     writer.Key("countMailed"); writer.Uint(given.CountMailed);
     WriteMailIds(writer, given.MailIds);
+    writer.Key("saveFailed"); writer.Bool(given.SaveFailed);
     writer.EndObject();
 }
 

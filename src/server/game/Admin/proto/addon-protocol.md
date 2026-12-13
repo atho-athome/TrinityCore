@@ -126,7 +126,8 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `invalid`      | a field is missing, unknown, given in addition or out of range, or a name is empty |
 | `not_found`    | no character has that name                                                      |
 | `not_online`   | the character exists but is not in the world (`APPEAR`, `SUMMON`, `KICK`, `TPGOTO`, `TPSUMMON`) |
-| `failed`       | the operation could not run now (e.g. in flight, combat, instance or battleground rules, higher security, oneself as target) |
+| `failed`       | the operation could not run now (e.g. in flight, combat, instance or battleground rules, oneself as target) |
+| `higher_security` | the target character's account has a higher security level on this realm than the sender's account (Admin-API 1.26) |
 | `already_banned` | `BAN`: the account, character or IP is already banned                         |
 | `ip_not_known` | `BAN target=ip`: the account has no last IP to ban                              |
 | `item_not_found` | `GIVEITEM`: no item has that entry                                            |
@@ -163,6 +164,7 @@ up to 3 tries).
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 | `panel` | base URL of the web panel (`Admin.Addon.PanelUrl`), only when it is set and valid (Admin-API 1.23)       |
+| `realm` | id of this worldserver's realm in `auth.realmlist` (`RealmID`), only together with `panel` (Admin-API 1.26) |
 
 The addon shows only the functions whose permissions are in `perms`. The worldserver checks every request anyway.
 `perms` is never stored in SavedVariables. A `HELLO` with `proto` lower than 1 or missing fields is answered with
@@ -170,9 +172,10 @@ The addon shows only the functions whose permissions are in `perms`. The worldse
 
 `panel` comes from `Admin.Addon.PanelUrl` in `worldserver.conf` (default empty, reloaded with the config like
 `Admin.Addon.Enable`). A value that starts with `http://` or `https://`, has at most 128 bytes and contains no control
-byte, space or `|` is sent as the last field with trailing `/` removed; an empty value leaves the field out, an invalid
+byte, space or `|` is sent with trailing `/` removed, followed by `realm`; an empty value leaves the field out, an invalid
 one too and is logged as an error once per load. The addon builds a panel link as `<panel><path>`
-(`/inhalt/creatures|gameobjects|quests|spells/<realm id>/<entry>`); without `panel` it offers the path alone.
+(`/inhalt/creatures|gameobjects|quests|spells/<realm>/<entry>`), with `realm` from `CAPS`, the realm id the panel
+uses; without `panel` it offers the path alone.
 
 ### Toolbar operations (addon -> worldserver)
 
@@ -193,8 +196,8 @@ every request. Every operation that ran is logged (`server.admin`) with account,
 
 `name` in an `OK` is the character's name as stored. `APPEAR` and `SUMMON` with an offline character get
 `ERR code=not_online`; an unknown name gets `ERR code=not_found`. `APPEAR`, `SUMMON` and `UNSTUCK` on a character whose
-account has a higher security level on this realm than the sender's get `ERR code=failed`, for `UNSTUCK` also when that
-character is offline.
+account has a higher security level on this realm than the sender's get `ERR code=higher_security` (Admin-API 1.26, before
+`failed`), for `UNSTUCK` also when that character is offline.
 
 ### Target panel operations (addon -> worldserver)
 
@@ -217,7 +220,9 @@ unknown character gets `ERR code=not_found`.
 - There is no permanent ban through the addon: `minutes=0` is `invalid`.
 - An action on oneself (`TPGOTO`, `TPSUMMON`) gets `ERR code=failed`. Errors of the Admin service map to
   `not_online`, `already_banned`, `ip_not_known`, `permission_denied` (with `perm`), `not_found`, `invalid`,
-  `failed` and `unavailable`.
+  `higher_security`, `failed` and `unavailable`. `KICK`, `MUTE`, `BAN`, `TPGOTO` and `TPSUMMON` on a character whose
+  account has a higher security level on this realm than the sender's get `ERR code=higher_security` and nothing runs
+  (Admin-API 1.26, like `HasLowerSecurity` in the chat commands).
 - Every action that reaches the permission check is audited: the Admin-API event `addon_action` (14) with account,
   character, operation, target, parameters as JSON, reason and result (`success` or the error code), and a
   `server.admin` log line on success. Requests answered with `invalid` are audited too, with the given `name`
@@ -269,7 +274,7 @@ Both need `ADMIN_ADDON_USE` (1101) and `ADMIN_ITEM_GRANT` (1109); without 1109 t
 | `op`         | Permission | Fields                              | Effect                                                     | `OK` fields |
 |--------------|------------|-------------------------------------|------------------------------------------------------------|-------------|
 | `ITEMSEARCH` | 1109       | `q`                                 | searches the item templates, see below                     | see below   |
-| `GIVEITEM`   | 1109       | `name`, `item`, `count`, `reason`   | Admin-API `GiveItem`: online into the bags and the rest by mail, offline by mail | `name` (as stored), `item`, `count`, `bags` (count put into the bags), `mailed` (count sent by mail) |
+| `GIVEITEM`   | 1109       | `name`, `item`, `count`, `reason`   | Admin-API `GiveItem`: online into the bags and the rest by mail, offline by mail | `name` (as stored), `item`, `count`, `bags` (count put into the bags), `mailed` (count sent by mail), `saved=0` only when the save failed |
 
 - `q`: 1 to 64 bytes after trimming spaces, no control bytes. Digits only: the item with that entry, `1`..`4294967295`
   (0 or 1 hit). Anything else needs at least 3 bytes and matches the item name in the session's locale (falling back
@@ -281,6 +286,10 @@ Both need `ADMIN_ADDON_USE` (1101) and `ADMIN_ITEM_GRANT` (1109); without 1109 t
   `1`..`4294967295`. An unknown or deleted character gets `ERR code=not_found`, an unknown item
   `ERR code=item_not_found`, a grant that would need more mails than one request may send `ERR code=invalid`, an
   internal failure `ERR code=failed`.
+- When the items were given but saving the character or the mails failed (Admin-API 1.26), the items exist until the
+  character logs out or the server stops: online in the bags, or in the mailbox of a character in the world. Then the
+  answer is `OK` with `saved=0` and the audit parameters end with `"saveFailed":true`. If nothing was given in memory,
+  the answer stays `ERR code=failed`.
 - `GIVEITEM` is audited like the target panel actions: the event `addon_action` (14) with the action `give_item`,
   the target character, the reason and the result (`success` or the error code). Its parameters on success are
   `{"itemId":N,"count":N,"delivery":"bags"|"mail"|"bagsAndMail","countInBags":N,"countMailed":N,"mailIds":[N,...]}`,
@@ -390,8 +399,8 @@ Each needs `ADMIN_ADDON_USE` (1101) and `ADMIN_CONTENT_VIEW` (1117); without 111
 
 | `kind`       | Inspected object                                                                              |
 |--------------|-----------------------------------------------------------------------------------------------|
-| `creature`   | the sender's current selection; it must be a creature in the world on the sender's map and not a pet of a player |
-| `gameobject` | the nearest gameobject in the world within 30 yards of the sender                             |
+| `creature`   | the sender's current selection; it must be a creature in the world on the sender's map, in the sender's phase and not owned by a player |
+| `gameobject` | the nearest gameobject within 30 yards of the sender, also when it is open or used up, in the sender's phase and not owned by a player (Admin-API 1.26) |
 | `quest`      | the quest template with that `id` and the sender's own progress (Admin-API 1.23)              |
 | `spell`      | the spell with that `id` and the sender's own cooldowns (Admin-API 1.23)                      |
 

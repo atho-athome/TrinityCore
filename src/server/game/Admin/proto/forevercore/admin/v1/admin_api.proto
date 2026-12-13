@@ -163,6 +163,7 @@ enum RejectionDetail {
   REJECTION_DETAIL_ADDON_NOT_CONNECTED = 32;
   REJECTION_DETAIL_GOLD_LISTING_NOT_FOUND = 33;
   REJECTION_DETAIL_ADDON_REQUEST_NOT_PENDING = 34;
+  REJECTION_DETAIL_TARGET_HIGHER_SECURITY = 35;
 }
 
 message Rejection {
@@ -301,6 +302,7 @@ message GiveItemResponse {
   uint32 count_in_bags = 3;
   uint32 count_mailed = 4;
   repeated uint64 mail_ids = 5;
+  bool save_failed = 6;
 }
 
 message SendMailRequest {

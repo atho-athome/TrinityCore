@@ -25,6 +25,7 @@
 #include "AdminSpells.h"
 #include "AdminTemplates.h"
 #include "AdminUnits.h"
+#include "CellImpl.h"
 #include "CharacterCache.h"
 #include "ChatPackets.h"
 #include "CreatureData.h"
@@ -32,6 +33,8 @@
 #include "DatabaseEnv.h"
 #include "GameObject.h"
 #include "GameTime.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "Language.h"
 #include "Log.h"
@@ -932,6 +935,8 @@ ErrorCode RejectionError(Rejection const& rejection)
             return ErrorCode::IpNotKnown;
         case RejectionDetail::ItemNotFound:
             return ErrorCode::ItemNotFound;
+        case RejectionDetail::TargetHigherSecurity:
+            return ErrorCode::HigherSecurity;
         default:
             break;
     }
@@ -1476,6 +1481,8 @@ Settled Settle(Message const& request, TargetRequest const& target, CharacterRef
     {
         ok.Payload = { { "name", name }, { "item", std::to_string(target.ItemId) }, { "count", std::to_string(target.Count) },
             { "bags", std::to_string(given->CountInBags) }, { "mailed", std::to_string(given->CountMailed) } };
+        if (given->SaveFailed)
+            ok.Payload.emplace_back("saved", "0");
         parameters = ParametersJson([&](JsonWriter& writer)
         {
             WriteItemGrant(writer, target);
@@ -1490,6 +1497,11 @@ Settled Settle(Message const& request, TargetRequest const& target, CharacterRef
             for (uint64 mailId : given->MailIds)
                 writer.Uint64(mailId);
             writer.EndArray();
+            if (given->SaveFailed)
+            {
+                writer.Key("saveFailed");
+                writer.Bool(true);
+            }
         });
     }
     else
@@ -1672,7 +1684,10 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
             { "api", Trinity::StringFormat("{}.{}", CurrentApiVersion.Major, CurrentApiVersion.Minor) },
             { "proto", std::to_string(ProtocolVersion) },
             { "perms", AdminPermissionList(_session.Permissions()) } } };
-        AddText(caps.Payload, "panel", _session.PanelUrl());
+        std::string panel = _session.PanelUrl();
+        AddText(caps.Payload, "panel", panel);
+        if (!panel.empty())
+            caps.Payload.emplace_back("realm", std::to_string(_session.RealmId()));
         return caps;
     }
 
@@ -1730,6 +1745,8 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
                 return ErrorMessage(ErrorCode::NotFound, request.Id);
             case ToolbarOutcome::NotOnline:
                 return ErrorMessage(ErrorCode::NotOnline, request.Id);
+            case ToolbarOutcome::HigherSecurity:
+                return ErrorMessage(ErrorCode::HigherSecurity, request.Id);
             case ToolbarOutcome::Failed:
                 return ErrorMessage(ErrorCode::Failed, request.Id);
         }
@@ -2662,7 +2679,7 @@ ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest con
         uint32 targetSecurity = target ? uint32(target->GetSession()->GetSecurity())
             : AccountMgr::GetSecurity(character->AccountId, sRealmList->GetCurrentRealmId().Realm);
         if (targetSecurity > uint32(_worldSession.GetSecurity()))
-            return Outcome(ToolbarOutcome::Failed);
+            return Outcome(ToolbarOutcome::HigherSecurity);
         return Unstuck(guid, character->Name);
     }
 
@@ -2673,7 +2690,10 @@ ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest con
     if (!target)
         return Outcome(ToolbarOutcome::NotOnline);
 
-    if (target->GetSession()->GetSecurity() > _worldSession.GetSecurity() || !IsReady(target))
+    if (target->GetSession()->GetSecurity() > _worldSession.GetSecurity())
+        return Outcome(ToolbarOutcome::HigherSecurity);
+
+    if (!IsReady(target))
         return Outcome(ToolbarOutcome::Failed);
 
     return request.Op == ToolbarOp::Appear ? Appear(self, target) : Summon(self, target);
@@ -3023,6 +3043,43 @@ void WorldSessionChannel::LoadCharacterInfo(CharacterRef const& character, std::
         }));
 }
 
+namespace
+{
+class InspectableGameObjectCheck
+{
+public:
+    InspectableGameObjectCheck(Player const& sender, float range) : _sender(sender), _range(range) { }
+
+    bool operator()(GameObject const* gameObject)
+    {
+        if (!IsInspectable(gameObject->GetOwnerGUID().IsPlayer(), false, _sender.InSamePhase(gameObject))
+            || !gameObject->CheckPrivateObjectOwnerVisibility(&_sender) || !_sender.IsWithinDist(gameObject, _range))
+            return false;
+
+        _range = _sender.GetDistance(gameObject);
+        return true;
+    }
+
+private:
+    Player const& _sender;
+    float _range;
+};
+
+GameObject* NearestInspectableGameObject(Player const& sender)
+{
+    GameObject* nearest = nullptr;
+    InspectableGameObjectCheck check(sender, InspectGameObjectRange);
+    Trinity::GameObjectLastSearcher searcher(&sender, nearest, check);
+    Cell::VisitGridObjects(&sender, searcher, InspectGameObjectRange);
+    return nearest;
+}
+}
+
+bool IsInspectable(bool ownedByPlayer, bool pet, bool inSenderPhase)
+{
+    return !ownedByPlayer && !pet && inSenderPhase;
+}
+
 std::variant<InspectedEntity, ErrorCode> WorldSessionChannel::Inspect(SpawnKind kind)
 {
     Player* player = _worldSession.GetPlayer();
@@ -3033,11 +3090,11 @@ std::variant<InspectedEntity, ErrorCode> WorldSessionChannel::Inspect(SpawnKind 
     if (kind == SpawnKind::Creature)
     {
         Creature* creature = ObjectAccessor::GetCreature(*player, player->GetTarget());
-        if (creature && creature->IsInWorld() && !creature->IsPet() && !creature->GetOwnerGUID().IsPlayer())
+        if (creature && creature->IsInWorld() && IsInspectable(creature->GetOwnerGUID().IsPlayer(), creature->IsPet(), player->InSamePhase(creature)))
             object = creature;
     }
     else if (kind == SpawnKind::GameObject)
-        object = player->FindNearestGameObjectWithOptions(InspectGameObjectRange, {});
+        object = NearestInspectableGameObject(*player);
 
     if (!object)
         return ErrorCode::NoTarget;
@@ -3231,5 +3288,10 @@ Optional<InspectedSpell> WorldSessionChannel::InspectSpell(uint32 spellId)
 std::string WorldSessionChannel::PanelUrl()
 {
     return sWorld->GetAddonPanelUrl();
+}
+
+uint32 WorldSessionChannel::RealmId()
+{
+    return sRealmList->GetCurrentRealmId().Realm;
 }
 }

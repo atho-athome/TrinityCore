@@ -62,7 +62,7 @@ constexpr uint32 MaxSpawnSearchResults = 500;
 constexpr std::size_t MaxCommandTextLength = 255;
 constexpr std::size_t MaxReloadEntries = 50;
 
-constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 25 };
+constexpr ApiVersion CurrentApiVersion = { .Major = 1, .Minor = 26 };
 
 struct HandshakeResponse
 {
@@ -657,6 +657,7 @@ struct GiveItemResponse
     uint32 CountInBags = 0;
     uint32 CountMailed = 0;
     std::vector<uint64> MailIds;
+    bool SaveFailed = false;
 };
 
 struct SendMailResponse

@@ -35,6 +35,7 @@
 #include <atomic>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -126,6 +127,7 @@ private:
         uint8 SecurityLevel = 0;
         PreparedQueryResult Permissions;
         Optional<std::set<uint32>> Granted;
+        Optional<std::map<uint32, uint32>> TargetSecurity;
         std::promise<AdminResponse> Response;
     };
 
@@ -140,6 +142,7 @@ private:
     void Enqueue(std::shared_ptr<PendingOperation> operation);
     void AuditDetachedActions();
     void Execute(std::shared_ptr<PendingOperation> operation);
+    void LoadTargetSecurity(std::shared_ptr<PendingOperation> operation, std::vector<uint32> accountIds);
     AdminResponse Run(AdminRequest const& request);
     AdminResponse ListConsoleCommands(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions) const;
     AdminResponse RunConsoleCommand(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions);
@@ -162,6 +165,7 @@ private:
     void BanCharacter(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author);
     void BanIp(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author, std::string ip);
     BanResponse BanAnswer(BanRequest const& ban, uint32 accountId, std::string characterName, std::string ip, uint32 sessionsKicked) const;
+    bool RejectHigherSecurity(PendingOperation& operation, std::string_view field, uint64 characterGuid) const;
     void MoveCharacter(std::shared_ptr<PendingOperation> operation, uint64 characterGuid, WorldLocation const& destination, Player* anchor,
         std::string_view what, std::string_view reason);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
@@ -172,7 +176,7 @@ private:
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
         std::string done, std::string_view reason, AfterCommit afterCommit);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, TransactionCallback commit, std::string_view database,
-        AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit);
+        AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit, Optional<AdminResponse> unsaved = {});
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     AdminResponse ReloadShop(AdminRequest const& request);

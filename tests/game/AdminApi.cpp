@@ -572,8 +572,10 @@ TEST_CASE("A GiveItem answer says where the items went, how many and which mails
         .Online = true, .CountInBags = 12, .CountMailed = 8, .MailIds = { 18446744073709551615ull, 7 } } });
 
     CHECK(json == R"({"requestId":"req-11","giveItem":{"delivery":"ITEM_DELIVERY_BAGS_AND_MAIL","online":true,"countInBags":12,"countMailed":8,)"
-        R"("mailIds":["18446744073709551615","7"]}})");
+        R"("mailIds":["18446744073709551615","7"],"saveFailed":false}})");
     CHECK(HttpStatusFor(AdminResponse{ .RequestId = "r", .Result = GiveItemResponse{} }) == 200);
+    CHECK(ToJson(AdminResponse{ .RequestId = "r", .Result = GiveItemResponse{ .Delivery = ItemDelivery::Bags, .SaveFailed = true } })
+        .ends_with(R"("mailIds":[],"saveFailed":true}})"));
 }
 
 TEST_CASE("A SendMail answer says whether the character is online and names the mails", "[admin]")
@@ -1314,7 +1316,7 @@ TEST_CASE("The handshake answers with API version 1.25, the build and the realm"
 {
     std::string json = ToJson(HandshakeResponse{ .ServerVersion = CurrentApiVersion, .ServerBuild = "TrinityCore rev. 36dd67c79c", .RealmId = 2 });
 
-    CHECK(json == R"({"serverVersion":{"major":1,"minor":25},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
+    CHECK(json == R"({"serverVersion":{"major":1,"minor":26},"serverBuild":"TrinityCore rev. 36dd67c79c","realmId":2})");
 }
 
 TEST_CASE("A player login event names the character, its account and the new player count", "[admin]")
@@ -1650,7 +1652,7 @@ TEST_CASE("Rejection details are written with the enum names of admin_api.proto"
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
 
-    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::AddonRequestNotPending); ++detail)
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::TargetHigherSecurity); ++detail)
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());
