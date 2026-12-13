@@ -1734,42 +1734,77 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
         if (!toolbar)
             return ErrorMessage(ErrorCode::Invalid, request.Id);
 
-        ToolbarResult result = _session.RunToolbar(*toolbar);
-        switch (result.Outcome)
-        {
-            case ToolbarOutcome::Done:
-                break;
-            case ToolbarOutcome::NotFound:
-                return ErrorMessage(ErrorCode::NotFound, request.Id);
-            case ToolbarOutcome::NotOnline:
-                return ErrorMessage(ErrorCode::NotOnline, request.Id);
-            case ToolbarOutcome::HigherSecurity:
-                return ErrorMessage(ErrorCode::HigherSecurity, request.Id);
-            case ToolbarOutcome::Failed:
-                return ErrorMessage(ErrorCode::Failed, request.Id);
-        }
+        if (toolbar->Op == ToolbarOp::Unstuck && !toolbar->Name.empty())
+            return RunUnstuck(request, *toolbar);
 
-        Message ok{ .Id = request.Id, .Op = "OK" };
-        switch (toolbar->Op)
-        {
-            case ToolbarOp::Gm:
-            case ToolbarOp::Invis:
-            case ToolbarOp::Fly:
-                ok.Payload.emplace_back("on", toolbar->On ? "1" : "0");
-                break;
-            case ToolbarOp::Speed:
-                ok.Payload.emplace_back("rate", toolbar->RateText);
-                break;
-            case ToolbarOp::Appear:
-            case ToolbarOp::Summon:
-            case ToolbarOp::Unstuck:
-                ok.Payload.emplace_back("name", result.Name);
-                break;
-        }
-        return ok;
+        return RunToolbar(request, *toolbar);
     }
 
     return ErrorMessage(ErrorCode::UnknownOp, request.Id);
+}
+
+Message Channel::RunToolbar(Message const& request, ToolbarRequest const& toolbar)
+{
+    ToolbarResult result = _session.RunToolbar(toolbar);
+    switch (result.Outcome)
+    {
+        case ToolbarOutcome::Done:
+            break;
+        case ToolbarOutcome::NotFound:
+            return ErrorMessage(ErrorCode::NotFound, request.Id);
+        case ToolbarOutcome::NotOnline:
+            return ErrorMessage(ErrorCode::NotOnline, request.Id);
+        case ToolbarOutcome::HigherSecurity:
+            return ErrorMessage(ErrorCode::HigherSecurity, request.Id);
+        case ToolbarOutcome::Failed:
+            return ErrorMessage(ErrorCode::Failed, request.Id);
+    }
+
+    Message ok{ .Id = request.Id, .Op = "OK" };
+    switch (toolbar.Op)
+    {
+        case ToolbarOp::Gm:
+        case ToolbarOp::Invis:
+        case ToolbarOp::Fly:
+            ok.Payload.emplace_back("on", toolbar.On ? "1" : "0");
+            break;
+        case ToolbarOp::Speed:
+            ok.Payload.emplace_back("rate", toolbar.RateText);
+            break;
+        case ToolbarOp::Appear:
+        case ToolbarOp::Summon:
+        case ToolbarOp::Unstuck:
+            ok.Payload.emplace_back("name", result.Name);
+            break;
+    }
+    return ok;
+}
+
+Optional<Message> Channel::RunUnstuck(Message const& request, ToolbarRequest const& toolbar)
+{
+    Optional<CharacterRef> character = _session.FindCharacter(toolbar.Name);
+    if (!character)
+        return ErrorMessage(ErrorCode::NotFound, request.Id);
+
+    std::shared_ptr<LoadedSecurity> loaded = std::make_shared<LoadedSecurity>();
+    _session.LoadSecurity(*character, [loaded](uint32 level)
+    {
+        loaded->Level = level;
+        loaded->Done = true;
+    });
+    if (loaded->Done)
+        return UnstuckLoaded(request, toolbar, loaded->Level);
+
+    _inFlight.push_back({ .Request = request, .Toolbar = toolbar, .TargetSecurity = std::move(loaded) });
+    return {};
+}
+
+Message Channel::UnstuckLoaded(Message const& request, ToolbarRequest const& toolbar, uint32 targetSecurity)
+{
+    if (targetSecurity > _session.Security())
+        return ErrorMessage(ErrorCode::HigherSecurity, request.Id);
+
+    return RunToolbar(request, toolbar);
 }
 
 bool Channel::Answer(Message const& request, Clock::time_point now)
@@ -2303,6 +2338,7 @@ void Channel::Update(Clock::time_point now)
         InFlight& running = _inFlight[i];
         bool ready = running.TicketDeadline ? now >= *running.TicketDeadline
             : running.Loaded ? running.Loaded->Done
+            : running.TargetSecurity ? running.TargetSecurity->Done
             : !running.Response.valid() || running.Response.wait_for(std::chrono::seconds::zero()) == std::future_status::ready;
         if (!ready)
         {
@@ -2316,6 +2352,8 @@ void Channel::Update(Clock::time_point now)
         Message answer;
         if (finished.TicketDeadline)
             answer = ErrorMessage(ErrorCode::Unavailable, finished.Request.Id);
+        else if (finished.TargetSecurity)
+            answer = UnstuckLoaded(finished.Request, finished.Toolbar, finished.TargetSecurity->Level);
         else if (finished.Loaded)
         {
             if (finished.Loaded->Info)
@@ -2674,9 +2712,7 @@ ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest con
     if (request.Op == ToolbarOp::Unstuck)
     {
         Player* target = ObjectAccessor::FindConnectedPlayer(guid);
-        uint32 targetSecurity = target ? uint32(target->GetSession()->GetSecurity())
-            : AccountMgr::GetSecurity(character->AccountId, sRealmList->GetCurrentRealmId().Realm);
-        if (targetSecurity > uint32(_worldSession.GetSecurity()))
+        if (target && target->GetSession()->GetSecurity() > _worldSession.GetSecurity())
             return Outcome(ToolbarOutcome::HigherSecurity);
         return Unstuck(guid, character->Name);
     }
@@ -2915,6 +2951,27 @@ std::vector<CreatureHit> WorldSessionChannel::FindCreatures(SearchQuery const& q
         if (NameMatches(nameOf(creature), query))
             KeepLowestHit(hits, hit(creature));
     return hits;
+}
+
+uint32 WorldSessionChannel::Security()
+{
+    return uint32(_worldSession.GetSecurity());
+}
+
+void WorldSessionChannel::LoadSecurity(CharacterRef const& character, std::function<void(uint32)> done)
+{
+    if (WorldSession* session = sWorld->FindSession(character.AccountId))
+    {
+        done(uint32(session->GetSecurity()));
+        return;
+    }
+
+    _queries.AddCallback(AccountMgr::GetSecurityAsync(character.AccountId, RealmId(),
+        [accountId = character.AccountId, done = std::move(done)](uint32 level)
+    {
+        WorldSession* session = sWorld->FindSession(accountId);
+        done(session ? uint32(session->GetSecurity()) : level);
+    }));
 }
 
 void WorldSessionChannel::LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done)

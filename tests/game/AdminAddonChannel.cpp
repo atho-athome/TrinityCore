@@ -92,6 +92,23 @@ struct FakeSession : Channel::Session
         Loads.emplace_back(character, std::move(done));
     }
 
+    uint32 Level = 2;
+    std::map<uint32, uint32> OnlineSecurity{ { 5, 2 }, { 7, 0 } };
+    std::vector<std::pair<CharacterRef, std::function<void(uint32)>>> SecurityLoads;
+
+    uint32 Security() override { return Level; }
+
+    void LoadSecurity(CharacterRef const& character, std::function<void(uint32)> done) override
+    {
+        auto online = OnlineSecurity.find(character.AccountId);
+        if (online != OnlineSecurity.end())
+        {
+            done(online->second);
+            return;
+        }
+        SecurityLoads.emplace_back(character, std::move(done));
+    }
+
     void Publish(Trinity::Admin::EventKind const& event) override { Events.push_back(event); }
 
     int64 Now() override { return Unix; }
@@ -670,7 +687,7 @@ TEST_CASE("Toolbar requests reach the session with their parsed fields", "[admin
     channel.Receive("v1|6|1/1|SPEED|rate=2.5", Start);
     channel.Receive("v1|7|1/1|APPEAR|name=Ana", Start);
     channel.Receive("v1|8|1/1|SUMMON|name=Bo", Start);
-    channel.Receive("v1|9|1/1|UNSTUCK|name=Cy", Start);
+    channel.Receive("v1|9|1/1|UNSTUCK|name=Thrall", Start);
     channel.Receive("v1|10|1/1|UNSTUCK|", Start);
     channel.Receive("v1|11|1/1|SPEED|rate=1", Start);
 
@@ -683,7 +700,7 @@ TEST_CASE("Toolbar requests reach the session with their parsed fields", "[admin
     CHECK((session.Toolbar[5].Rate == Catch::Approx(2.5f) && session.Toolbar[5].RateText == "2.5"));
     CHECK((session.Toolbar[6].Op == ToolbarOp::Appear && session.Toolbar[6].Name == "Ana"));
     CHECK((session.Toolbar[7].Op == ToolbarOp::Summon && session.Toolbar[7].Name == "Bo"));
-    CHECK((session.Toolbar[8].Op == ToolbarOp::Unstuck && session.Toolbar[8].Name == "Cy"));
+    CHECK((session.Toolbar[8].Op == ToolbarOp::Unstuck && session.Toolbar[8].Name == "Thrall"));
     CHECK((session.Toolbar[9].Op == ToolbarOp::Unstuck && session.Toolbar[9].Name.empty()));
     CHECK((session.Toolbar[10].Rate == Catch::Approx(1.0f) && session.Toolbar[10].RateText == "1"));
 }
@@ -700,12 +717,13 @@ TEST_CASE("A toolbar operation that ran is answered with OK and its fields", "[a
     session.Result.Name = "Ana";
     channel.Receive("v1|5|1/1|APPEAR|name=ana", Start);
     channel.Receive("v1|6|1/1|SUMMON|name=ana", Start);
-    channel.Receive("v1|7|1/1|UNSTUCK|name=ana", Start);
+    session.Result.Name = "Thrall";
+    channel.Receive("v1|7|1/1|UNSTUCK|name=Thrall", Start);
     session.Result.Name = "Gm";
     channel.Receive("v1|8|1/1|UNSTUCK|", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|on=1", "v1|2|1/1|OK|on=0", "v1|3|1/1|OK|on=1", "v1|4|1/1|OK|rate=2.50",
-        "v1|5|1/1|OK|name=Ana", "v1|6|1/1|OK|name=Ana", "v1|7|1/1|OK|name=Ana", "v1|8|1/1|OK|name=Gm" });
+        "v1|5|1/1|OK|name=Ana", "v1|6|1/1|OK|name=Ana", "v1|7|1/1|OK|name=Thrall", "v1|8|1/1|OK|name=Gm" });
 }
 
 TEST_CASE("A toolbar operation that could not run is answered with not_found, not_online, higher_security or failed", "[admin][addon]")
@@ -720,10 +738,123 @@ TEST_CASE("A toolbar operation that could not run is answered with not_found, no
     session.Result = { .Outcome = ToolbarOutcome::Failed };
     channel.Receive("v1|3|1/1|SPEED|rate=2", Start);
     session.Result = { .Outcome = ToolbarOutcome::HigherSecurity };
-    channel.Receive("v1|4|1/1|UNSTUCK|name=Ana", Start);
+    channel.Receive("v1|4|1/1|UNSTUCK|name=Thrall", Start);
 
     CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found", "v1|2|1/1|ERR|code=not_online", "v1|3|1/1|ERR|code=failed",
         "v1|4|1/1|ERR|code=higher_security" });
+}
+
+TEST_CASE("UNSTUCK of an unknown character is answered with not_found without loading a security level", "[admin][addon]")
+{
+    FakeSession session = Toolbar();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Nobody", Start);
+
+    CHECK(session.SecurityLoads.empty());
+    CHECK(session.Toolbar.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found" });
+}
+
+TEST_CASE("UNSTUCK of an online character with a higher security level is answered with higher_security at once and not run", "[admin][addon][security]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity[7] = 3;
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+
+    CHECK(session.SecurityLoads.empty());
+    CHECK(session.Toolbar.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=higher_security" });
+}
+
+TEST_CASE("UNSTUCK of an offline character answers only after its account's security level has loaded", "[admin][addon]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    channel.Update(Start);
+
+    REQUIRE(session.SecurityLoads.size() == 1);
+    CHECK(session.SecurityLoads[0].first.AccountId == 7);
+    CHECK(session.Toolbar.empty());
+    CHECK(session.Sent.empty());
+
+    session.Result.Name = "Thrall";
+    session.SecurityLoads[0].second(2);
+    CHECK(session.Sent.empty());
+    channel.Update(Start);
+
+    REQUIRE(session.Toolbar.size() == 1);
+    CHECK((session.Toolbar[0].Op == ToolbarOp::Unstuck && session.Toolbar[0].Name == "Thrall"));
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall" });
+}
+
+TEST_CASE("UNSTUCK of an offline character with a lower security level runs after the load", "[admin][addon]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    REQUIRE(session.SecurityLoads.size() == 1);
+    session.Result.Name = "Thrall";
+    session.SecurityLoads[0].second(0);
+    channel.Update(Start);
+
+    CHECK(session.Toolbar.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall" });
+}
+
+TEST_CASE("UNSTUCK of an offline character with a higher security level is answered with higher_security after the load and not run", "[admin][addon][security]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    REQUIRE(session.SecurityLoads.size() == 1);
+    session.SecurityLoads[0].second(3);
+    channel.Update(Start);
+
+    CHECK(session.Toolbar.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=higher_security" });
+}
+
+TEST_CASE("UNSTUCK compares the loaded security level with the operator's level when the load completes", "[admin][addon][security]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    REQUIRE(session.SecurityLoads.size() == 1);
+    session.Level = 1;
+    session.SecurityLoads[0].second(2);
+    channel.Update(Start);
+
+    CHECK(session.Toolbar.empty());
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=higher_security" });
+}
+
+TEST_CASE("A security level that loads after the channel is gone is dropped", "[admin][addon]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    {
+        Channel channel(session);
+        channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    }
+
+    REQUIRE(session.SecurityLoads.size() == 1);
+    session.SecurityLoads[0].second(0);
+
+    CHECK(session.Toolbar.empty());
+    CHECK(session.Sent.empty());
+    CHECK(session.Detached.empty());
 }
 
 TEST_CASE("A repeated toolbar request within 30 seconds gets the stored answer and is not run twice", "[admin][addon]")
