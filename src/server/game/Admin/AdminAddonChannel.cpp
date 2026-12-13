@@ -1478,6 +1478,8 @@ Settled Settle(Message const& request, TargetRequest const& target, CharacterRef
     {
         ok.Payload = { { "name", name }, { "item", std::to_string(target.ItemId) }, { "count", std::to_string(target.Count) },
             { "bags", std::to_string(given->CountInBags) }, { "mailed", std::to_string(given->CountMailed) } };
+        if (given->SaveFailed)
+            ok.Payload.emplace_back("saved", "0");
         parameters = ParametersJson([&](JsonWriter& writer)
         {
             WriteItemGrant(writer, target);
@@ -1492,6 +1494,11 @@ Settled Settle(Message const& request, TargetRequest const& target, CharacterRef
             for (uint64 mailId : given->MailIds)
                 writer.Uint64(mailId);
             writer.EndArray();
+            if (given->SaveFailed)
+            {
+                writer.Key("saveFailed");
+                writer.Bool(true);
+            }
         });
     }
     else

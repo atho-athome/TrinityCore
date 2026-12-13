@@ -657,6 +657,7 @@ struct GiveItemResponse
     uint32 CountInBags = 0;
     uint32 CountMailed = 0;
     std::vector<uint64> MailIds;
+    bool SaveFailed = false;
 };
 
 struct SendMailResponse

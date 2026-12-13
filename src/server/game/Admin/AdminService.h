@@ -173,7 +173,7 @@ private:
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,
         std::string done, std::string_view reason, AfterCommit afterCommit);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, TransactionCallback commit, std::string_view database,
-        AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit);
+        AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit, Optional<AdminResponse> unsaved = {});
     AdminResponse ScheduleShutdown(AdminRequest const& request);
     AdminResponse CancelShutdown(AdminRequest const& request);
     AdminResponse ReloadShop(AdminRequest const& request);

@@ -1090,9 +1090,18 @@ void AdminService::GiveItem(std::shared_ptr<PendingOperation> operation)
     std::string done = Trinity::StringFormat("gives {}x item {} to character {} ({} in bags, {} by {} mails{})", grant.Count, grant.ItemId,
         grant.CharacterGuid, countInBags, countMailed, mailIds.size(), connected ? ", online" : "");
 
-    AnswerAfterCommit(std::move(operation), std::move(transaction), AdminResponse{ .RequestId = request.Context.RequestId,
-        .Result = GiveItemResponse{ .Delivery = delivery, .Online = connected != nullptr, .CountInBags = countInBags,
-            .CountMailed = countMailed, .MailIds = std::move(mailIds) } }, std::move(done), grant.Reason);
+    GiveItemResponse given{ .Delivery = delivery, .Online = connected != nullptr, .CountInBags = countInBags, .CountMailed = countMailed,
+        .MailIds = std::move(mailIds) };
+    Optional<AdminResponse> unsaved;
+    if (countInBags || (countMailed && connected))
+    {
+        GiveItemResponse saveFailed = given;
+        saveFailed.SaveFailed = true;
+        unsaved = AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(saveFailed) };
+    }
+
+    AnswerAfterCommit(std::move(operation), CharacterDatabase.AsyncCommitTransaction(transaction), "characters",
+        AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(given) }, std::move(done), grant.Reason, {}, std::move(unsaved));
 }
 
 void AdminService::SendMail(std::shared_ptr<PendingOperation> operation)
@@ -2113,18 +2122,21 @@ void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation
 }
 
 void AdminService::AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, TransactionCallback commit, std::string_view database,
-    AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit)
+    AdminResponse response, std::string done, std::string_view reason, AfterCommit afterCommit, Optional<AdminResponse> unsaved)
 {
     _transactions.AddCallback(std::move(commit)).AfterComplete([operation, database = std::string(database), response = std::move(response),
-        done = std::move(done), reason = std::string(reason), afterCommit = std::move(afterCommit)](bool written) mutable
+        done = std::move(done), reason = std::string(reason), afterCommit = std::move(afterCommit), unsaved = std::move(unsaved)](bool written) mutable
     {
         RequestContext const& context = operation->Request.Context;
         if (!written)
         {
-            TC_LOG_ERROR("server.admin", "Request {}: the {} database did not write: operator account {} {}: {}",
-                context.RequestId, database, context.OperatorAccountId, done, reason);
-            operation->Response.set_value(Reject(context.RequestId, RejectionCode::Internal,
-                Trinity::StringFormat("the {} database did not write the change", database)));
+            TC_LOG_ERROR("server.admin", "Request {}: the {} database did not write: operator account {} {}{}: {}",
+                context.RequestId, database, context.OperatorAccountId, done, unsaved ? ", given but not saved" : "", reason);
+            if (unsaved)
+                operation->Response.set_value(std::move(*unsaved));
+            else
+                operation->Response.set_value(Reject(context.RequestId, RejectionCode::Internal,
+                    Trinity::StringFormat("the {} database did not write the change", database)));
             return;
         }
 

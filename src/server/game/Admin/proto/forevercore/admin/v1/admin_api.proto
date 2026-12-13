@@ -302,6 +302,7 @@ message GiveItemResponse {
   uint32 count_in_bags = 3;
   uint32 count_mailed = 4;
   repeated uint64 mail_ids = 5;
+  bool save_failed = 6;
 }
 
 message SendMailRequest {

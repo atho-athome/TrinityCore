@@ -1624,6 +1624,23 @@ TEST_CASE("GIVEITEM is answered with the name, item, count and the counts in the
     CHECK(ActionEvent(session, 2).ParametersJson == R"({"itemId":2589,"count":3,"delivery":"bags","countInBags":3,"countMailed":0,"mailIds":[]})");
 }
 
+TEST_CASE("GIVEITEM whose items were given but not saved is answered with saved=0 and audited as a success with saveFailed", "[admin][addon]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Granter();
+    Channel channel(session);
+
+    channel.Receive("v1|7|1/1|GIVEITEM|name=Thrall;item=19019;count=2;reason=Ersatz", Start);
+    session.Answer(0, GiveItemResponse{ .Delivery = ItemDelivery::Bags, .Online = true, .CountInBags = 2, .SaveFailed = true });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|7|1/1|OK|name=Thrall;item=19019;count=2;bags=2;mailed=0;saved=0" });
+    REQUIRE(session.Events.size() == 1);
+    CHECK(ActionEvent(session, 0).Result == "success");
+    CHECK(ActionEvent(session, 0).ParametersJson
+        == R"({"itemId":19019,"count":2,"delivery":"bags","countInBags":2,"countMailed":0,"mailIds":[],"saveFailed":true})");
+}
+
 TEST_CASE("Security: ITEMSEARCH answers are not stored, so a retried GIVEITEM after 16 searches gets its stored answer and is not run twice", "[admin][addon][security]")
 {
     using namespace Trinity::Admin;

@@ -272,7 +272,7 @@ Both need `ADMIN_ADDON_USE` (1101) and `ADMIN_ITEM_GRANT` (1109); without 1109 t
 | `op`         | Permission | Fields                              | Effect                                                     | `OK` fields |
 |--------------|------------|-------------------------------------|------------------------------------------------------------|-------------|
 | `ITEMSEARCH` | 1109       | `q`                                 | searches the item templates, see below                     | see below   |
-| `GIVEITEM`   | 1109       | `name`, `item`, `count`, `reason`   | Admin-API `GiveItem`: online into the bags and the rest by mail, offline by mail | `name` (as stored), `item`, `count`, `bags` (count put into the bags), `mailed` (count sent by mail) |
+| `GIVEITEM`   | 1109       | `name`, `item`, `count`, `reason`   | Admin-API `GiveItem`: online into the bags and the rest by mail, offline by mail | `name` (as stored), `item`, `count`, `bags` (count put into the bags), `mailed` (count sent by mail), `saved=0` only when the save failed |
 
 - `q`: 1 to 64 bytes after trimming spaces, no control bytes. Digits only: the item with that entry, `1`..`4294967295`
   (0 or 1 hit). Anything else needs at least 3 bytes and matches the item name in the session's locale (falling back
@@ -284,6 +284,10 @@ Both need `ADMIN_ADDON_USE` (1101) and `ADMIN_ITEM_GRANT` (1109); without 1109 t
   `1`..`4294967295`. An unknown or deleted character gets `ERR code=not_found`, an unknown item
   `ERR code=item_not_found`, a grant that would need more mails than one request may send `ERR code=invalid`, an
   internal failure `ERR code=failed`.
+- When the items were given but saving the character or the mails failed (Admin-API 1.26), the items exist until the
+  character logs out or the server stops: online in the bags, or in the mailbox of a character in the world. Then the
+  answer is `OK` with `saved=0` and the audit parameters end with `"saveFailed":true`. If nothing was given in memory,
+  the answer stays `ERR code=failed`.
 - `GIVEITEM` is audited like the target panel actions: the event `addon_action` (14) with the action `give_item`,
   the target character, the reason and the result (`success` or the error code). Its parameters on success are
   `{"itemId":N,"count":N,"delivery":"bags"|"mail"|"bagsAndMail","countInBags":N,"countMailed":N,"mailIds":[N,...]}`,
