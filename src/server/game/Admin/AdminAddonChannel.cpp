@@ -1684,10 +1684,8 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
             { "api", Trinity::StringFormat("{}.{}", CurrentApiVersion.Major, CurrentApiVersion.Minor) },
             { "proto", std::to_string(ProtocolVersion) },
             { "perms", AdminPermissionList(_session.Permissions()) } } };
-        std::string panel = _session.PanelUrl();
-        AddText(caps.Payload, "panel", panel);
-        if (!panel.empty())
-            caps.Payload.emplace_back("realm", std::to_string(_session.RealmId()));
+        AddText(caps.Payload, "panel", _session.PanelUrl());
+        caps.Payload.emplace_back("realm", std::to_string(_session.RealmId()));
         return caps;
     }
 

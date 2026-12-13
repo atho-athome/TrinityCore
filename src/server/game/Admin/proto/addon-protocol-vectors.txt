@@ -776,6 +776,16 @@ field realm=3
 frame v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1117;panel=https://admin.forever.lan;realm=3
 end
 
+encode caps_realm_without_panel
+id 1
+op CAPS
+field api=1.26
+field proto=1
+field perms=1100,1101,1117
+field realm=3
+frame v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1117;realm=3
+end
+
 encode giveitem_ok_unsaved
 id 4
 op OK

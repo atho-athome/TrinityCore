@@ -164,7 +164,7 @@ up to 3 tries).
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 | `panel` | base URL of the web panel (`Admin.Addon.PanelUrl`), only when it is set and valid (Admin-API 1.23)       |
-| `realm` | id of this worldserver's realm in `auth.realmlist` (`RealmID`), only together with `panel` (Admin-API 1.26) |
+| `realm` | id of this worldserver's realm in `auth.realmlist` (`RealmID`), always, also without `panel` (Admin-API 1.26) |
 
 The addon shows only the functions whose permissions are in `perms`. The worldserver checks every request anyway.
 `perms` is never stored in SavedVariables. A `HELLO` with `proto` lower than 1 or missing fields is answered with
@@ -172,10 +172,10 @@ The addon shows only the functions whose permissions are in `perms`. The worldse
 
 `panel` comes from `Admin.Addon.PanelUrl` in `worldserver.conf` (default empty, reloaded with the config like
 `Admin.Addon.Enable`). A value that starts with `http://` or `https://`, has at most 128 bytes and contains no control
-byte, space or `|` is sent with trailing `/` removed, followed by `realm`; an empty value leaves the field out, an invalid
-one too and is logged as an error once per load. The addon builds a panel link as `<panel><path>`
-(`/inhalt/creatures|gameobjects|quests|spells/<realm>/<entry>`), with `realm` from `CAPS`, the realm id the panel
-uses; without `panel` it offers the path alone.
+byte, space or `|` is sent with trailing `/` removed; an empty value leaves the field out, an invalid one too and is
+logged as an error once per load. `realm` follows in every `CAPS`, after `panel` when that is sent. The addon builds a
+panel link as `<panel><path>` (`/inhalt/creatures|gameobjects|quests|spells/<realm>/<entry>`), with `realm` from
+`CAPS`, the realm id the panel uses; without `panel` it offers the path alone, with the same `realm`.
 
 ### Toolbar operations (addon -> worldserver)
 
