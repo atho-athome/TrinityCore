@@ -509,8 +509,8 @@ and `warcraftdb_records` to its `counts` entity. Not compared: qdb zones (AreaTa
 
 ### check sources: one entity from all sources
 
-`check sources quest|npc|object <id> [--records]` prints one entity side by side: ours, ForeverDB, Wowhead, client,
-QuestieDB (with layer), WarcraftDB, `confirmed_by` and the verdict per field, plus lookup-only rows for fields that
+`check sources quest|npc|object <id> [--records]` prints one entity side by side: ours, ForeverDB, Wowhead, client
+(also split into `client_db2` and `client_hotfix`), QuestieDB (with layer), WarcraftDB, `confirmed_by` and the verdict per field, plus lookup-only rows for fields that
 only qdb / wcdb have (e.g. `de:name`). `--records` adds the raw source records. This is the first command to run when
 an agent needs to know what is known about one id.
 
@@ -562,10 +562,12 @@ run adds `summary_shown`):
 - `entities` = `[{kind, id, name, verdict, status_suggestion, findings: [...]}]`; the entity verdict is its most
   important finding verdict (change verdicts first, then sources_disagree, only_in_ours, low_samples, single_source,
   agree, no_data);
-- a finding = `{kind, id, name, field, verdict, ours, foreverdb, wowhead, client, evidence, status_suggestion,
-  actionable, note}` plus the lookup keys `questiedb, questiedb_layer, warcraftdb, confirmed_by, confirmed_value,
+- a finding = `{kind, id, name, field, verdict, ours, foreverdb, wowhead, client, client_db2, client_hotfix, evidence,
+  status_suggestion, actionable, note}` plus the lookup keys `questiedb, questiedb_layer, warcraftdb, confirmed_by, confirmed_value,
   lookup_confirmed, lookup_differs, lookup_match_ours` (see [qdb and wcdb](#qdb-and-wcdb-lookup-only-sources)). `ours` / `foreverdb` / `wowhead` / `client` are the compared values (`null` = that side has
-  none), `evidence` the source labels that had a value, `note` says how a value was mapped and why the verdict is
+  none); `client` is the client after the hotfixes, `client_db2` the client DB2 alone and `client_hotfix` the
+  hotfixes database alone, so a reader can show both layers apart (`null` = that layer has no value or was not read),
+  `evidence` the source labels that had a value, `note` says how a value was mapped and why the verdict is
   what it is. Loot findings add `item` and `suggested_chance` (pooled rate of the measurements, percent);
 - `--jsonl` prints one finding per line; `--text` a short form (no_data findings are counted, not printed).
 
@@ -602,7 +604,8 @@ reason to change the core.
   only for pages listed on wowhead.com/forever. ForeverDB quest level `0` = unknown. The Wowhead English title is
   used only from an English page (German fallback pages carry the German title).
 - **Quest exists**: ours = a `quest_template_classic_level` row (the quests Forever uses). The client `QuestV2`
-  only adds a note (the client ships unused quests too; 80 records are encrypted).
+  and the hotfixes `quest_v2` (rows with `VerifiedBuild > 0`) only add a note (the client ships unused quests too;
+  80 records are encrypted); `client_db2` / `client_hotfix` say which of them has the record, `client` either.
 - **Side**: race masks keep the 8 Classic races and the side bits: alliance = races 1, 3, 4, 7 (mask 77) or bit 32,
   horde = races 2, 5, 6, 8 (mask 178) or bit 33; 0 / -1 / both sides = `both`; a mask without these bits is
   unmappable (`no_data`). Ours without a race restriction (`both`) against a one-side source gets a note.

@@ -477,5 +477,41 @@ class LookupSources(unittest.TestCase):
             self.assertIn(c, names)
 
 
+class StubCore:
+    db = None
+    data_dir = 'client'
+    hotfix = True
+
+    def __init__(self, db2, hotfix_rows):
+        self.warnings = []
+        self._db2, self._hotfix = db2, hotfix_rows
+
+    def db2(self, table):
+        return self._db2 if table == 'QuestV2' else None
+
+    def q(self, sql, hotfix=False):
+        return self._hotfix if hotfix and 'quest_v2' in sql else []
+
+
+class QuestClientLayers(unittest.TestCase):
+    def test_ids_per_layer(self):
+        self.assertEqual(check.quest_client_ids(StubCore({1: {}, 2: {}}, [(2,), (3,)])), ({1, 2}, {2, 3}))
+        self.assertEqual(check.quest_client_ids(None), (None, None))
+
+    def test_exists_reports_db2_and_hotfix(self):
+        core = StubCore({}, [])
+        exists = {}
+        for qid in (1, 2, 3, 4):
+            ent = check.check_quests([qid], None, None, core, ({1, 2}, {2, 3}))[0]
+            f = ent['findings'][0]
+            exists[qid] = (f['client'], f['client_db2'], f['client_hotfix'])
+        self.assertEqual(exists, {1: (True, True, None), 2: (True, True, True), 3: (True, None, True),
+                                  4: (None, None, None)})
+
+    def test_finding_without_layers(self):
+        f = check.finding('npc', 1, 'x', 'level', 'agree', [5, 5], {'foreverdb': [5, 5], 'wowhead': [5, 5]})
+        self.assertEqual((f['client'], f['client_db2'], f['client_hotfix']), (None, None, None))
+
+
 if __name__ == '__main__':
     unittest.main()
