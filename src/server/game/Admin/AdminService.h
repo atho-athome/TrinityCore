@@ -52,6 +52,18 @@ struct MutualTlsConfig;
 constexpr uint32 TicketPollIntervalMs = 10000;
 constexpr uint32 MaxNewTicketsPerPoll = 10;
 
+struct TicketPoll
+{
+    std::function<QueryCallback(std::string const& sql)> Query;
+    uint32 RealmId = 0;
+    Optional<uint32> LastTicketId;
+    std::function<void()> Failed;
+    std::function<void(QueryResult)> Baseline;
+    std::function<void(QueryResult)> NewTickets;
+};
+
+TC_GAME_API QueryCallback StartTicketPoll(TicketPoll poll);
+
 class AdminHttpSocket final : public Trinity::Net::Http::SslSocket
 {
 public:

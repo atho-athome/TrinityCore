@@ -2330,6 +2330,35 @@ AdminResponse AdminService::AddonTicketAnswer(AdminRequest const& request)
     return { .RequestId = request.Context.RequestId, .Result = AddonTicketAnswerResponse{ .ViewerName = name } };
 }
 
+QueryCallback StartTicketPoll(TicketPoll poll)
+{
+    std::shared_ptr<TicketPoll const> state = std::make_shared<TicketPoll>(std::move(poll));
+    return state->Query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'support_tickets'")
+        .WithChainingCallback([state](QueryCallback& callback, QueryResult exists)
+        {
+            if (!exists)
+            {
+                state->Failed();
+                return;
+            }
+
+            if (!state->LastTicketId)
+                callback.SetNextQuery(state->Query(Trinity::StringFormat("SELECT COALESCE(MAX(id), 0) FROM support_tickets WHERE realmId = {}",
+                    state->RealmId)));
+            else
+                callback.SetNextQuery(state->Query(Trinity::StringFormat(
+                    "SELECT id, category, subject, characterGuid, characterName FROM support_tickets WHERE realmId = {} AND id > {} ORDER BY id LIMIT {}",
+                    state->RealmId, *state->LastTicketId, MaxNewTicketsPerPoll)));
+        })
+        .WithCallback([state](QueryResult result)
+        {
+            if (!state->LastTicketId)
+                state->Baseline(std::move(result));
+            else
+                state->NewTickets(std::move(result));
+        });
+}
+
 void AdminService::PollTickets(uint32 diff)
 {
     _ticketPollTimer += diff;
@@ -2338,41 +2367,24 @@ void AdminService::PollTickets(uint32 diff)
 
     _ticketPollTimer = 0;
     _ticketPolling = true;
-    _queries.AddCallback(LoginDatabase.AsyncQuery(
-        "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'support_tickets'")
-        .WithChainingCallback([this](QueryCallback& callback, QueryResult result)
-    {
-        if (!result || result->Fetch()[0].GetUInt64() == 0)
+    _queries.AddCallback(StartTicketPoll({
+        .Query = [](std::string const& sql) { return LoginDatabase.AsyncQuery(sql.c_str()); },
+        .RealmId = _realmId,
+        .LastTicketId = _lastTicketId,
+        .Failed = [this]() { TicketReadFailed(); },
+        .Baseline = [this](QueryResult baseline)
         {
-            TicketReadFailed();
-            return;
-        }
-
-        if (!_lastTicketId)
-        {
-            std::string const sql = Trinity::StringFormat("SELECT COALESCE(MAX(id), 0) FROM support_tickets WHERE realmId = {}", _realmId);
-            callback.SetNextQuery(LoginDatabase.AsyncQuery(sql.c_str()).WithCallback([this](QueryResult baseline)
+            _ticketPolling = false;
+            if (!baseline)
             {
-                _ticketPolling = false;
-                if (!baseline)
-                {
-                    TicketReadFailed();
-                    return;
-                }
+                TicketReadFailed();
+                return;
+            }
 
-                _ticketReadFailed = false;
-                _lastTicketId = uint32(baseline->Fetch()[0].GetUInt64());
-            }));
-            return;
-        }
-
-        std::string const sql = Trinity::StringFormat(
-            "SELECT id, category, subject, characterGuid, characterName FROM support_tickets WHERE realmId = {} AND id > {} ORDER BY id LIMIT {}",
-            _realmId, *_lastTicketId, MaxNewTicketsPerPoll);
-        callback.SetNextQuery(LoginDatabase.AsyncQuery(sql.c_str()).WithCallback([this](QueryResult tickets)
-        {
-            ReadNewTickets(std::move(tickets));
-        }));
+            _ticketReadFailed = false;
+            _lastTicketId = uint32(baseline->Fetch()[0].GetUInt64());
+        },
+        .NewTickets = [this](QueryResult tickets) { ReadNewTickets(std::move(tickets)); }
     }));
 }
 
