@@ -856,6 +856,7 @@ void CharacterDatabaseConnection::DoPrepareStatements()
 
     PrepareStatement(CHAR_SEL_ADMIN_ADDON_CHARACTER, "SELECT c.name, c.level, c.race, c.class, c.money, c.totaltime, c.leveltime, c.account, g.name, (SELECT COUNT(*) FROM character_banned cb WHERE cb.guid = c.guid) FROM characters c LEFT JOIN guild_member gm ON gm.guid = c.guid LEFT JOIN guild g ON g.guildid = gm.guildid WHERE c.guid = ?", CONNECTION_ASYNC);
     PrepareStatement(CHAR_SEL_ADMIN_ADDON_CHARACTER_BANS, "SELECT bandate, unbandate, active = 1 AND (unbandate = bandate OR unbandate > UNIX_TIMESTAMP()), bannedby, banreason FROM character_banned WHERE guid = ? ORDER BY bandate DESC LIMIT 5", CONNECTION_ASYNC);
+    PrepareStatement(CHAR_SEL_ADMIN_ADDON_HOMEBIND, "SELECT mapId, zoneId, posX, posY, posZ, orientation FROM character_homebind WHERE guid = ?", CONNECTION_ASYNC);
 
     PrepareStatement(CHAR_SEL_SHOP_GOLD_LISTING, "SELECT SellerAccount, SellerGuid, Gold FROM shop_gold_listing WHERE ID = ?", CONNECTION_SYNCH);
     PrepareStatement(CHAR_DEL_SHOP_GOLD_LISTING, "DELETE FROM shop_gold_listing WHERE ID = ?", CONNECTION_SYNCH);

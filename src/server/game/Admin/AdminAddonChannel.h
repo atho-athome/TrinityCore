@@ -438,6 +438,9 @@ public:
         virtual bool AuditAvailable() = 0;
         virtual std::future<AdminResponse> Submit(AdminRequest const& request) = 0;
         virtual void LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done) = 0;
+        virtual uint32 Security() = 0;
+        virtual void LoadSecurity(CharacterRef const& character, std::function<void(uint32)> done) = 0;
+        virtual void RunUnstuck(ToolbarRequest const& request, std::function<void(ToolbarResult)> done) = 0;
         virtual void Publish(EventKind const& event) = 0;
         virtual int64 Now() = 0;
         virtual void Detach(DetachedAction action) = 0;
@@ -478,6 +481,10 @@ private:
     Optional<Message> Run(Message const& request, Clock::time_point now);
     bool Reply(Message const& request, Message answer, Clock::time_point now);
     Optional<Message> RunTarget(Message const& request, TargetOp op);
+    Optional<Message> RunUnstuck(Message const& request, ToolbarRequest const& toolbar);
+    Message RunToolbar(Message const& request, ToolbarRequest const& toolbar);
+    Message ToolbarAnswer(Message const& request, ToolbarRequest const& toolbar, ToolbarResult const& result);
+    Optional<Message> UnstuckLoaded(Message const& request, ToolbarRequest const& toolbar, uint32 targetSecurity);
     Optional<Message> RunTicket(Message const& request, Clock::time_point now);
     template <typename Hit>
     Message RunSearch(Message const& request, Clock::time_point now, uint32 permission,
@@ -519,6 +526,18 @@ private:
         Optional<CharacterInfo> Info;
     };
 
+    struct LoadedSecurity
+    {
+        bool Done = false;
+        uint32 Level = 0;
+    };
+
+    struct RanUnstuck
+    {
+        bool Done = false;
+        ToolbarResult Result;
+    };
+
     struct Concluded
     {
         Message Answer;
@@ -536,6 +555,9 @@ private:
         std::future<AdminResponse> Response;
         std::shared_ptr<LoadedInfo> Loaded;
         Optional<Clock::time_point> TicketDeadline;
+        ToolbarRequest Toolbar;
+        std::shared_ptr<LoadedSecurity> TargetSecurity;
+        std::shared_ptr<RanUnstuck> Unstuck;
     };
 
     Session& _session;
@@ -572,6 +594,9 @@ public:
     bool AuditAvailable() override;
     std::future<AdminResponse> Submit(AdminRequest const& request) override;
     void LoadCharacterInfo(CharacterRef const& character, std::function<void(Optional<CharacterInfo>)> done) override;
+    uint32 Security() override;
+    void LoadSecurity(CharacterRef const& character, std::function<void(uint32)> done) override;
+    void RunUnstuck(ToolbarRequest const& request, std::function<void(ToolbarResult)> done) override;
     void Publish(EventKind const& event) override;
     int64 Now() override;
     void Detach(DetachedAction action) override;
@@ -591,6 +616,7 @@ public:
 
 private:
     ToolbarResult RunToolbarOn(Player* self, ToolbarRequest const& request);
+    void LogToolbar(ToolbarRequest const& request, ToolbarResult const& result);
 
     WorldSession& _worldSession;
     QueryCallbackProcessor _queries;
