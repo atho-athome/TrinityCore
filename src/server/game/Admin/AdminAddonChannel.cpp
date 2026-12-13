@@ -25,6 +25,7 @@
 #include "AdminSpells.h"
 #include "AdminTemplates.h"
 #include "AdminUnits.h"
+#include "CellImpl.h"
 #include "CharacterCache.h"
 #include "ChatPackets.h"
 #include "CreatureData.h"
@@ -32,6 +33,8 @@
 #include "DatabaseEnv.h"
 #include "GameObject.h"
 #include "GameTime.h"
+#include "GridNotifiers.h"
+#include "GridNotifiersImpl.h"
 #include "Group.h"
 #include "Language.h"
 #include "Log.h"
@@ -1681,7 +1684,10 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
             { "api", Trinity::StringFormat("{}.{}", CurrentApiVersion.Major, CurrentApiVersion.Minor) },
             { "proto", std::to_string(ProtocolVersion) },
             { "perms", AdminPermissionList(_session.Permissions()) } } };
-        AddText(caps.Payload, "panel", _session.PanelUrl());
+        std::string panel = _session.PanelUrl();
+        AddText(caps.Payload, "panel", panel);
+        if (!panel.empty())
+            caps.Payload.emplace_back("realm", std::to_string(_session.RealmId()));
         return caps;
     }
 
@@ -3037,6 +3043,43 @@ void WorldSessionChannel::LoadCharacterInfo(CharacterRef const& character, std::
         }));
 }
 
+namespace
+{
+class InspectableGameObjectCheck
+{
+public:
+    InspectableGameObjectCheck(Player const& sender, float range) : _sender(sender), _range(range) { }
+
+    bool operator()(GameObject const* gameObject)
+    {
+        if (!IsInspectable(gameObject->GetOwnerGUID().IsPlayer(), false, _sender.InSamePhase(gameObject))
+            || !gameObject->CheckPrivateObjectOwnerVisibility(&_sender) || !_sender.IsWithinDist(gameObject, _range))
+            return false;
+
+        _range = _sender.GetDistance(gameObject);
+        return true;
+    }
+
+private:
+    Player const& _sender;
+    float _range;
+};
+
+GameObject* NearestInspectableGameObject(Player const& sender)
+{
+    GameObject* nearest = nullptr;
+    InspectableGameObjectCheck check(sender, InspectGameObjectRange);
+    Trinity::GameObjectLastSearcher searcher(&sender, nearest, check);
+    Cell::VisitGridObjects(&sender, searcher, InspectGameObjectRange);
+    return nearest;
+}
+}
+
+bool IsInspectable(bool ownedByPlayer, bool pet, bool inSenderPhase)
+{
+    return !ownedByPlayer && !pet && inSenderPhase;
+}
+
 std::variant<InspectedEntity, ErrorCode> WorldSessionChannel::Inspect(SpawnKind kind)
 {
     Player* player = _worldSession.GetPlayer();
@@ -3047,11 +3090,11 @@ std::variant<InspectedEntity, ErrorCode> WorldSessionChannel::Inspect(SpawnKind 
     if (kind == SpawnKind::Creature)
     {
         Creature* creature = ObjectAccessor::GetCreature(*player, player->GetTarget());
-        if (creature && creature->IsInWorld() && !creature->IsPet() && !creature->GetOwnerGUID().IsPlayer())
+        if (creature && creature->IsInWorld() && IsInspectable(creature->GetOwnerGUID().IsPlayer(), creature->IsPet(), player->InSamePhase(creature)))
             object = creature;
     }
     else if (kind == SpawnKind::GameObject)
-        object = player->FindNearestGameObjectWithOptions(InspectGameObjectRange, {});
+        object = NearestInspectableGameObject(*player);
 
     if (!object)
         return ErrorCode::NoTarget;
@@ -3245,5 +3288,10 @@ Optional<InspectedSpell> WorldSessionChannel::InspectSpell(uint32 spellId)
 std::string WorldSessionChannel::PanelUrl()
 {
     return sWorld->GetAddonPanelUrl();
+}
+
+uint32 WorldSessionChannel::RealmId()
+{
+    return sRealmList->GetCurrentRealmId().Realm;
 }
 }

@@ -164,6 +164,7 @@ up to 3 tries).
 | `proto` | protocol version the worldserver speaks, here `1`                                                         |
 | `perms` | the Admin permissions (1100-1199) the session holds on this realm, ascending, comma separated, possibly empty |
 | `panel` | base URL of the web panel (`Admin.Addon.PanelUrl`), only when it is set and valid (Admin-API 1.23)       |
+| `realm` | id of this worldserver's realm in `auth.realmlist` (`RealmID`), only together with `panel` (Admin-API 1.26) |
 
 The addon shows only the functions whose permissions are in `perms`. The worldserver checks every request anyway.
 `perms` is never stored in SavedVariables. A `HELLO` with `proto` lower than 1 or missing fields is answered with
@@ -171,9 +172,10 @@ The addon shows only the functions whose permissions are in `perms`. The worldse
 
 `panel` comes from `Admin.Addon.PanelUrl` in `worldserver.conf` (default empty, reloaded with the config like
 `Admin.Addon.Enable`). A value that starts with `http://` or `https://`, has at most 128 bytes and contains no control
-byte, space or `|` is sent as the last field with trailing `/` removed; an empty value leaves the field out, an invalid
+byte, space or `|` is sent with trailing `/` removed, followed by `realm`; an empty value leaves the field out, an invalid
 one too and is logged as an error once per load. The addon builds a panel link as `<panel><path>`
-(`/inhalt/creatures|gameobjects|quests|spells/<realm id>/<entry>`); without `panel` it offers the path alone.
+(`/inhalt/creatures|gameobjects|quests|spells/<realm>/<entry>`), with `realm` from `CAPS`, the realm id the panel
+uses; without `panel` it offers the path alone.
 
 ### Toolbar operations (addon -> worldserver)
 
@@ -397,8 +399,8 @@ Each needs `ADMIN_ADDON_USE` (1101) and `ADMIN_CONTENT_VIEW` (1117); without 111
 
 | `kind`       | Inspected object                                                                              |
 |--------------|-----------------------------------------------------------------------------------------------|
-| `creature`   | the sender's current selection; it must be a creature in the world on the sender's map and not a pet of a player |
-| `gameobject` | the nearest gameobject in the world within 30 yards of the sender                             |
+| `creature`   | the sender's current selection; it must be a creature in the world on the sender's map, in the sender's phase and not owned by a player |
+| `gameobject` | the nearest gameobject within 30 yards of the sender, also when it is open or used up, in the sender's phase and not owned by a player (Admin-API 1.26) |
 | `quest`      | the quest template with that `id` and the sender's own progress (Admin-API 1.23)              |
 | `spell`      | the spell with that `id` and the sender's own cooldowns (Admin-API 1.23)                      |
 

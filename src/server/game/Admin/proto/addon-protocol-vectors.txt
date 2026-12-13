@@ -765,6 +765,36 @@ field panel=https://admin.forever.lan
 frame v1|1|1/1|CAPS|api=1.23;proto=1;perms=1100,1101,1117;panel=https://admin.forever.lan
 end
 
+encode caps_panel_realm
+id 1
+op CAPS
+field api=1.26
+field proto=1
+field perms=1100,1101,1117
+field panel=https://admin.forever.lan
+field realm=3
+frame v1|1|1/1|CAPS|api=1.26;proto=1;perms=1100,1101,1117;panel=https://admin.forever.lan;realm=3
+end
+
+encode giveitem_ok_unsaved
+id 4
+op OK
+field name=Alice
+field item=6948
+field count=2
+field bags=2
+field mailed=0
+field saved=0
+frame v1|4|1/1|OK|name=Alice;item=6948;count=2;bags=2;mailed=0;saved=0
+end
+
+encode error_higher_security
+id 5
+op ERR
+field code=higher_security
+frame v1|5|1/1|ERR|code=higher_security
+end
+
 encode questsearch_request
 id 60
 op QUESTSEARCH
