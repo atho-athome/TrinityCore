@@ -932,6 +932,8 @@ ErrorCode RejectionError(Rejection const& rejection)
             return ErrorCode::IpNotKnown;
         case RejectionDetail::ItemNotFound:
             return ErrorCode::ItemNotFound;
+        case RejectionDetail::TargetHigherSecurity:
+            return ErrorCode::HigherSecurity;
         default:
             break;
     }
@@ -1730,6 +1732,8 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
                 return ErrorMessage(ErrorCode::NotFound, request.Id);
             case ToolbarOutcome::NotOnline:
                 return ErrorMessage(ErrorCode::NotOnline, request.Id);
+            case ToolbarOutcome::HigherSecurity:
+                return ErrorMessage(ErrorCode::HigherSecurity, request.Id);
             case ToolbarOutcome::Failed:
                 return ErrorMessage(ErrorCode::Failed, request.Id);
         }
@@ -2662,7 +2666,7 @@ ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest con
         uint32 targetSecurity = target ? uint32(target->GetSession()->GetSecurity())
             : AccountMgr::GetSecurity(character->AccountId, sRealmList->GetCurrentRealmId().Realm);
         if (targetSecurity > uint32(_worldSession.GetSecurity()))
-            return Outcome(ToolbarOutcome::Failed);
+            return Outcome(ToolbarOutcome::HigherSecurity);
         return Unstuck(guid, character->Name);
     }
 
@@ -2673,7 +2677,10 @@ ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest con
     if (!target)
         return Outcome(ToolbarOutcome::NotOnline);
 
-    if (target->GetSession()->GetSecurity() > _worldSession.GetSecurity() || !IsReady(target))
+    if (target->GetSession()->GetSecurity() > _worldSession.GetSecurity())
+        return Outcome(ToolbarOutcome::HigherSecurity);
+
+    if (!IsReady(target))
         return Outcome(ToolbarOutcome::Failed);
 
     return request.Op == ToolbarOp::Appear ? Appear(self, target) : Summon(self, target);

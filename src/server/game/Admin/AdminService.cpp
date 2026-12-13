@@ -1312,6 +1312,20 @@ void AdminService::Teleport(std::shared_ptr<PendingOperation> operation)
     MoveCharacter(std::move(operation), teleport.CharacterGuid, destination, nullptr, "teleports", teleport.Reason);
 }
 
+bool AdminService::RejectHigherSecurity(PendingOperation& operation, std::string_view field, uint64 characterGuid) const
+{
+    uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid::Create<HighGuid::Player>(characterGuid));
+    WorldSession* session = sWorld->FindSession(accountId);
+    uint32 security = session ? uint32(session->GetSecurity()) : AccountMgr::GetSecurity(accountId, _realmId);
+    if (security <= operation.SecurityLevel)
+        return false;
+
+    operation.Response.set_value(Reject(operation.Request.Context.RequestId, RejectionCode::PermissionDenied,
+        RejectionDetail::TargetHigherSecurity, Trinity::StringFormat("{} {} belongs to account {} with security level {}, above the operator's {}",
+            field, characterGuid, accountId, security, operation.SecurityLevel)));
+    return true;
+}
+
 void AdminService::TeleportToPlayer(std::shared_ptr<PendingOperation> operation)
 {
     AdminRequest const& request = operation->Request;
@@ -1329,6 +1343,10 @@ void AdminService::TeleportToPlayer(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("teleportToPlayer.targetCharacterGuid {} is not a character", teleport.TargetCharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "teleportToPlayer.characterGuid", teleport.CharacterGuid)
+        || RejectHigherSecurity(*operation, "teleportToPlayer.targetCharacterGuid", teleport.TargetCharacterGuid))
+        return;
 
     Player* target = ObjectAccessor::FindPlayer(ObjectGuid::Create<HighGuid::Player>(teleport.TargetCharacterGuid));
     if (!IsInWorld(target))
@@ -1388,6 +1406,9 @@ void AdminService::Summon(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("summon.characterGuid {} is not a character", summon.CharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "summon.characterGuid", summon.CharacterGuid))
+        return;
 
     WorldSession* operatorSession = sWorld->FindSession(request.Context.OperatorAccountId);
     Player* summoner = operatorSession ? operatorSession->GetPlayer() : nullptr;
@@ -1612,6 +1633,9 @@ void AdminService::Kick(std::shared_ptr<PendingOperation> operation)
         return;
     }
 
+    if (RejectHigherSecurity(*operation, "kick.characterGuid", kick.CharacterGuid))
+        return;
+
     Player* connected = ObjectAccessor::FindConnectedPlayer(guid);
     if (!connected)
     {
@@ -1659,6 +1683,9 @@ void AdminService::Mute(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("mute.characterGuid {} is not a character", mute.CharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "mute.characterGuid", mute.CharacterGuid))
+        return;
 
     uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(guid);
     LoginDatabasePreparedStatement* stmt = LoginDatabase.GetPreparedStatement(LOGIN_SEL_ACCOUNT_SANCTION_INFO);
@@ -1726,6 +1753,9 @@ void AdminService::Ban(std::shared_ptr<PendingOperation> operation)
             Trinity::StringFormat("ban.characterGuid {} is not a character", ban.CharacterGuid)));
         return;
     }
+
+    if (RejectHigherSecurity(*operation, "ban.characterGuid", ban.CharacterGuid))
+        return;
 
     if (uint64(GameTime::GetGameTime()) + ban.DurationSeconds > std::numeric_limits<uint32>::max())
     {

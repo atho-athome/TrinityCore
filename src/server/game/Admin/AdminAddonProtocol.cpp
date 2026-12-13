@@ -214,6 +214,7 @@ std::string_view ErrorCodeName(ErrorCode code)
         case ErrorCode::NoTarget: return "no_target";
         case ErrorCode::QuestNotFound: return "quest_not_found";
         case ErrorCode::SpellNotFound: return "spell_not_found";
+        case ErrorCode::HigherSecurity: return "higher_security";
     }
     return "bad_frame";
 }

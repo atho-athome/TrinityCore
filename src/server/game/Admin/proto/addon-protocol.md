@@ -126,7 +126,8 @@ Answered only to sessions that pass the checks of the channel section, with the 
 | `invalid`      | a field is missing, unknown, given in addition or out of range, or a name is empty |
 | `not_found`    | no character has that name                                                      |
 | `not_online`   | the character exists but is not in the world (`APPEAR`, `SUMMON`, `KICK`, `TPGOTO`, `TPSUMMON`) |
-| `failed`       | the operation could not run now (e.g. in flight, combat, instance or battleground rules, higher security, oneself as target) |
+| `failed`       | the operation could not run now (e.g. in flight, combat, instance or battleground rules, oneself as target) |
+| `higher_security` | the target character's account has a higher security level on this realm than the sender's account (Admin-API 1.26) |
 | `already_banned` | `BAN`: the account, character or IP is already banned                         |
 | `ip_not_known` | `BAN target=ip`: the account has no last IP to ban                              |
 | `item_not_found` | `GIVEITEM`: no item has that entry                                            |
@@ -193,8 +194,8 @@ every request. Every operation that ran is logged (`server.admin`) with account,
 
 `name` in an `OK` is the character's name as stored. `APPEAR` and `SUMMON` with an offline character get
 `ERR code=not_online`; an unknown name gets `ERR code=not_found`. `APPEAR`, `SUMMON` and `UNSTUCK` on a character whose
-account has a higher security level on this realm than the sender's get `ERR code=failed`, for `UNSTUCK` also when that
-character is offline.
+account has a higher security level on this realm than the sender's get `ERR code=higher_security` (Admin-API 1.26, before
+`failed`), for `UNSTUCK` also when that character is offline.
 
 ### Target panel operations (addon -> worldserver)
 
@@ -217,7 +218,9 @@ unknown character gets `ERR code=not_found`.
 - There is no permanent ban through the addon: `minutes=0` is `invalid`.
 - An action on oneself (`TPGOTO`, `TPSUMMON`) gets `ERR code=failed`. Errors of the Admin service map to
   `not_online`, `already_banned`, `ip_not_known`, `permission_denied` (with `perm`), `not_found`, `invalid`,
-  `failed` and `unavailable`.
+  `higher_security`, `failed` and `unavailable`. `KICK`, `MUTE`, `BAN`, `TPGOTO` and `TPSUMMON` on a character whose
+  account has a higher security level on this realm than the sender's get `ERR code=higher_security` and nothing runs
+  (Admin-API 1.26, like `HasLowerSecurity` in the chat commands).
 - Every action that reaches the permission check is audited: the Admin-API event `addon_action` (14) with account,
   character, operation, target, parameters as JSON, reason and result (`success` or the error code), and a
   `server.admin` log line on success. Requests answered with `invalid` are audited too, with the given `name`

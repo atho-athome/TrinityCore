@@ -707,7 +707,7 @@ TEST_CASE("A toolbar operation that ran is answered with OK and its fields", "[a
         "v1|5|1/1|OK|name=Ana", "v1|6|1/1|OK|name=Ana", "v1|7|1/1|OK|name=Ana", "v1|8|1/1|OK|name=Gm" });
 }
 
-TEST_CASE("A toolbar operation that could not run is answered with not_found, not_online or failed", "[admin][addon]")
+TEST_CASE("A toolbar operation that could not run is answered with not_found, not_online, higher_security or failed", "[admin][addon]")
 {
     FakeSession session = Toolbar();
     Channel channel(session);
@@ -718,8 +718,11 @@ TEST_CASE("A toolbar operation that could not run is answered with not_found, no
     channel.Receive("v1|2|1/1|SUMMON|name=Ana", Start);
     session.Result = { .Outcome = ToolbarOutcome::Failed };
     channel.Receive("v1|3|1/1|SPEED|rate=2", Start);
+    session.Result = { .Outcome = ToolbarOutcome::HigherSecurity };
+    channel.Receive("v1|4|1/1|UNSTUCK|name=Ana", Start);
 
-    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found", "v1|2|1/1|ERR|code=not_online", "v1|3|1/1|ERR|code=failed" });
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=not_found", "v1|2|1/1|ERR|code=not_online", "v1|3|1/1|ERR|code=failed",
+        "v1|4|1/1|ERR|code=higher_security" });
 }
 
 TEST_CASE("A repeated toolbar request within 30 seconds gets the stored answer and is not run twice", "[admin][addon]")
@@ -1155,6 +1158,25 @@ TEST_CASE("Admin API refusals map to FCADM error codes", "[admin][addon]")
     CHECK(code(RejectionCode::Unavailable) == "unavailable");
     CHECK(code(RejectionCode::Internal) == "unavailable");
     CHECK(code(RejectionCode::NotFound, RejectionDetail::ItemNotFound) == "item_not_found");
+    CHECK(code(RejectionCode::PermissionDenied, RejectionDetail::TargetHigherSecurity) == "higher_security");
+}
+
+TEST_CASE("Security: a target action on a character with a higher security level is answered with higher_security and audited so", "[admin][addon][security]")
+{
+    using namespace Trinity::Admin;
+    FakeSession session = Sanctioner();
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|KICK|name=Thrall;reason=x", Start);
+    channel.Receive("v1|2|1/1|TPGOTO|name=Thrall;reason=x", Start);
+    for (std::size_t i = 0; i < 2; ++i)
+        session.Answer(i, Rejection{ .Code = RejectionCode::PermissionDenied, .Detail = RejectionDetail::TargetHigherSecurity });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=higher_security", "v1|2|1/1|ERR|code=higher_security" });
+    REQUIRE(session.Events.size() == 2);
+    CHECK(ActionEvent(session, 0).Result == "higher_security");
+    CHECK(ActionEvent(session, 1).Result == "higher_security");
 }
 
 TEST_CASE("A refusal for a missing permission from the Admin API names the permission", "[admin][addon][security]")

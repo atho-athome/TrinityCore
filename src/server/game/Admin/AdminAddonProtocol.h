@@ -62,7 +62,8 @@ enum class ErrorCode : uint8
     MapNotPersistent,
     NoTarget,
     QuestNotFound,
-    SpellNotFound
+    SpellNotFound,
+    HigherSecurity
 };
 
 TC_GAME_API bool IsChannelPrefix(std::string_view prefix);

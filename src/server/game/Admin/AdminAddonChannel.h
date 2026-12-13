@@ -99,6 +99,7 @@ enum class ToolbarOutcome : uint8
     Done,
     NotFound,
     NotOnline,
+    HigherSecurity,
     Failed
 };
 

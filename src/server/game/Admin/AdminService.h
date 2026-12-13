@@ -162,6 +162,7 @@ private:
     void BanCharacter(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author);
     void BanIp(std::shared_ptr<PendingOperation> operation, uint32 accountId, std::string characterName, std::string author, std::string ip);
     BanResponse BanAnswer(BanRequest const& ban, uint32 accountId, std::string characterName, std::string ip, uint32 sessionsKicked) const;
+    bool RejectHigherSecurity(PendingOperation& operation, std::string_view field, uint64 characterGuid) const;
     void MoveCharacter(std::shared_ptr<PendingOperation> operation, uint64 characterGuid, WorldLocation const& destination, Player* anchor,
         std::string_view what, std::string_view reason);
     void AnswerAfterCommit(std::shared_ptr<PendingOperation> operation, CharacterDatabaseTransaction transaction, AdminResponse response,

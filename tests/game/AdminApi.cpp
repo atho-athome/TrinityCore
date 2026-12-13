@@ -1650,7 +1650,7 @@ TEST_CASE("Rejection details are written with the enum names of admin_api.proto"
     std::string proto = ReadAdminProto();
     std::string block = ProtoBlock(proto, "enum", "RejectionDetail");
 
-    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::AddonRequestNotPending); ++detail)
+    for (uint32 detail = uint32(RejectionDetail::Unspecified); detail <= uint32(RejectionDetail::TargetHigherSecurity); ++detail)
     {
         rapidjson::Document document;
         document.Parse(ToJson(AdminResponse{ .RequestId = "r", .Result = Rejection{ .Detail = RejectionDetail(detail) } }).c_str());

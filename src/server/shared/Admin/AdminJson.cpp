@@ -87,6 +87,7 @@ std::string_view RejectionDetailName(RejectionDetail detail)
         case RejectionDetail::AddonNotConnected: return "REJECTION_DETAIL_ADDON_NOT_CONNECTED";
         case RejectionDetail::GoldListingNotFound: return "REJECTION_DETAIL_GOLD_LISTING_NOT_FOUND";
         case RejectionDetail::AddonRequestNotPending: return "REJECTION_DETAIL_ADDON_REQUEST_NOT_PENDING";
+        case RejectionDetail::TargetHigherSecurity: return "REJECTION_DETAIL_TARGET_HIGHER_SECURITY";
         default: return "REJECTION_DETAIL_UNSPECIFIED";
     }
 }
