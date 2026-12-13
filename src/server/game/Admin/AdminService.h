@@ -35,6 +35,7 @@
 #include <atomic>
 #include <functional>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -126,6 +127,7 @@ private:
         uint8 SecurityLevel = 0;
         PreparedQueryResult Permissions;
         Optional<std::set<uint32>> Granted;
+        Optional<std::map<uint32, uint32>> TargetSecurity;
         std::promise<AdminResponse> Response;
     };
 
@@ -140,6 +142,7 @@ private:
     void Enqueue(std::shared_ptr<PendingOperation> operation);
     void AuditDetachedActions();
     void Execute(std::shared_ptr<PendingOperation> operation);
+    void LoadTargetSecurity(std::shared_ptr<PendingOperation> operation, std::vector<uint32> accountIds);
     AdminResponse Run(AdminRequest const& request);
     AdminResponse ListConsoleCommands(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions) const;
     AdminResponse RunConsoleCommand(AdminRequest const& request, uint8 securityLevel, std::set<uint32> const& permissions);

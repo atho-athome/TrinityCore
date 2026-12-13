@@ -637,6 +637,61 @@ void AdminService::Update(uint32 diff)
         Execute(std::move(operation));
 }
 
+namespace
+{
+std::vector<uint32> TargetAccounts(AdminRequest const& request)
+{
+    std::vector<uint64> characterGuids;
+    switch (request.Op)
+    {
+        case Operation::Kick:
+            characterGuids = { request.Kick.CharacterGuid };
+            break;
+        case Operation::Mute:
+            characterGuids = { request.Mute.CharacterGuid };
+            break;
+        case Operation::Ban:
+            characterGuids = { request.Ban.CharacterGuid };
+            break;
+        case Operation::Summon:
+            characterGuids = { request.Summon.CharacterGuid };
+            break;
+        case Operation::TeleportToPlayer:
+            characterGuids = { request.TeleportToPlayer.CharacterGuid, request.TeleportToPlayer.TargetCharacterGuid };
+            break;
+        default:
+            break;
+    }
+
+    std::vector<uint32> accountIds;
+    for (uint64 characterGuid : characterGuids)
+    {
+        uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid::Create<HighGuid::Player>(characterGuid));
+        if (accountId && std::ranges::find(accountIds, accountId) == accountIds.end())
+            accountIds.push_back(accountId);
+    }
+    return accountIds;
+}
+}
+
+void AdminService::LoadTargetSecurity(std::shared_ptr<PendingOperation> operation, std::vector<uint32> accountIds)
+{
+    if (accountIds.empty())
+    {
+        Execute(std::move(operation));
+        return;
+    }
+
+    uint32 accountId = accountIds.back();
+    accountIds.pop_back();
+    _queries.AddCallback(AccountMgr::GetSecurityAsync(accountId, _realmId,
+        [this, operation, accountId, accountIds = std::move(accountIds)](uint32 security) mutable
+    {
+        (*operation->TargetSecurity)[accountId] = security;
+        LoadTargetSecurity(std::move(operation), std::move(accountIds));
+    }));
+}
+
 void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
 {
     AdminRequest const& request = operation->Request;
@@ -654,6 +709,18 @@ void AdminService::Execute(std::shared_ptr<PendingOperation> operation)
             request.Context.OperatorAccountId, denied->RequiredPermission, OperationName(request.Op));
         operation->Response.set_value(AdminResponse{ .RequestId = request.Context.RequestId, .Result = std::move(*denied) });
         return;
+    }
+
+    if (!operation->TargetSecurity)
+    {
+        std::vector<uint32> accountIds = TargetAccounts(request);
+        if (!accountIds.empty())
+        {
+            operation->Granted = permissions;
+            operation->TargetSecurity.emplace();
+            LoadTargetSecurity(std::move(operation), std::move(accountIds));
+            return;
+        }
     }
 
     TC_LOG_DEBUG("server.admin", "Request {}: operator account {} runs {}", request.Context.RequestId,
@@ -1325,7 +1392,16 @@ bool AdminService::RejectHigherSecurity(PendingOperation& operation, std::string
 {
     uint32 accountId = sCharacterCache->GetCharacterAccountIdByGuid(ObjectGuid::Create<HighGuid::Player>(characterGuid));
     WorldSession* session = sWorld->FindSession(accountId);
-    uint32 security = session ? uint32(session->GetSecurity()) : AccountMgr::GetSecurity(accountId, _realmId);
+    uint32 security = SEC_PLAYER;
+    if (session)
+        security = uint32(session->GetSecurity());
+    else if (operation.TargetSecurity)
+    {
+        auto loaded = operation.TargetSecurity->find(accountId);
+        if (loaded != operation.TargetSecurity->end())
+            security = loaded->second;
+    }
+
     if (security <= operation.SecurityLevel)
         return false;
 
