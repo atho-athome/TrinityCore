@@ -109,6 +109,20 @@ struct FakeSession : Channel::Session
         SecurityLoads.emplace_back(character, std::move(done));
     }
 
+    bool DeferUnstuck = false;
+    std::vector<std::function<void(ToolbarResult)>> UnstuckRuns;
+
+    void RunUnstuck(ToolbarRequest const& request, std::function<void(ToolbarResult)> done) override
+    {
+        Toolbar.push_back(request);
+        if (DeferUnstuck)
+        {
+            UnstuckRuns.push_back(std::move(done));
+            return;
+        }
+        done(Result);
+    }
+
     void Publish(Trinity::Admin::EventKind const& event) override { Events.push_back(event); }
 
     int64 Now() override { return Unix; }
@@ -853,6 +867,71 @@ TEST_CASE("A security level that loads after the channel is gone is dropped", "[
     session.SecurityLoads[0].second(0);
 
     CHECK(session.Toolbar.empty());
+    CHECK(session.Sent.empty());
+    CHECK(session.Detached.empty());
+}
+
+TEST_CASE("UNSTUCK of an offline character answers only after the session has run it", "[admin][addon]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    session.DeferUnstuck = true;
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    REQUIRE(session.SecurityLoads.size() == 1);
+    session.SecurityLoads[0].second(0);
+    channel.Update(Start);
+
+    REQUIRE(session.UnstuckRuns.size() == 1);
+    CHECK(session.Toolbar.size() == 1);
+    CHECK(session.Sent.empty());
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    channel.Update(Start);
+    CHECK(session.UnstuckRuns.size() == 1);
+    CHECK(session.Sent.empty());
+
+    session.UnstuckRuns[0]({ .Outcome = ToolbarOutcome::Done, .Name = "Thrall" });
+    CHECK(session.Sent.empty());
+    channel.Update(Start);
+
+    CHECK(session.Toolbar.size() == 1);
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|OK|name=Thrall" });
+}
+
+TEST_CASE("UNSTUCK of an offline character whose run fails is answered with the outcome of the run", "[admin][addon]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    session.DeferUnstuck = true;
+    Channel channel(session);
+
+    channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+    session.SecurityLoads[0].second(0);
+    channel.Update(Start);
+    REQUIRE(session.UnstuckRuns.size() == 1);
+    session.UnstuckRuns[0]({ .Outcome = ToolbarOutcome::Failed });
+    channel.Update(Start);
+
+    CHECK(session.Sent == std::vector<std::string>{ "v1|1|1/1|ERR|code=failed" });
+}
+
+TEST_CASE("An UNSTUCK run that ends after the channel is gone is dropped", "[admin][addon]")
+{
+    FakeSession session = Toolbar();
+    session.OnlineSecurity.erase(7);
+    session.DeferUnstuck = true;
+    {
+        Channel channel(session);
+        channel.Receive("v1|1|1/1|UNSTUCK|name=Thrall", Start);
+        session.SecurityLoads[0].second(0);
+        channel.Update(Start);
+    }
+
+    REQUIRE(session.UnstuckRuns.size() == 1);
+    session.UnstuckRuns[0]({ .Outcome = ToolbarOutcome::Done, .Name = "Thrall" });
+
     CHECK(session.Sent.empty());
     CHECK(session.Detached.empty());
 }

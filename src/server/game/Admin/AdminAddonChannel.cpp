@@ -1745,7 +1745,11 @@ Optional<Message> Channel::Run(Message const& request, Clock::time_point now)
 
 Message Channel::RunToolbar(Message const& request, ToolbarRequest const& toolbar)
 {
-    ToolbarResult result = _session.RunToolbar(toolbar);
+    return ToolbarAnswer(request, toolbar, _session.RunToolbar(toolbar));
+}
+
+Message Channel::ToolbarAnswer(Message const& request, ToolbarRequest const& toolbar, ToolbarResult const& result)
+{
     switch (result.Outcome)
     {
         case ToolbarOutcome::Done:
@@ -1799,12 +1803,22 @@ Optional<Message> Channel::RunUnstuck(Message const& request, ToolbarRequest con
     return {};
 }
 
-Message Channel::UnstuckLoaded(Message const& request, ToolbarRequest const& toolbar, uint32 targetSecurity)
+Optional<Message> Channel::UnstuckLoaded(Message const& request, ToolbarRequest const& toolbar, uint32 targetSecurity)
 {
     if (targetSecurity > _session.Security())
         return ErrorMessage(ErrorCode::HigherSecurity, request.Id);
 
-    return RunToolbar(request, toolbar);
+    std::shared_ptr<RanUnstuck> ran = std::make_shared<RanUnstuck>();
+    _session.RunUnstuck(toolbar, [ran](ToolbarResult result)
+    {
+        ran->Result = std::move(result);
+        ran->Done = true;
+    });
+    if (ran->Done)
+        return ToolbarAnswer(request, toolbar, ran->Result);
+
+    _inFlight.push_back({ .Request = request, .Toolbar = toolbar, .Unstuck = std::move(ran) });
+    return {};
 }
 
 bool Channel::Answer(Message const& request, Clock::time_point now)
@@ -2339,6 +2353,7 @@ void Channel::Update(Clock::time_point now)
         bool ready = running.TicketDeadline ? now >= *running.TicketDeadline
             : running.Loaded ? running.Loaded->Done
             : running.TargetSecurity ? running.TargetSecurity->Done
+            : running.Unstuck ? running.Unstuck->Done
             : !running.Response.valid() || running.Response.wait_for(std::chrono::seconds::zero()) == std::future_status::ready;
         if (!ready)
         {
@@ -2353,7 +2368,14 @@ void Channel::Update(Clock::time_point now)
         if (finished.TicketDeadline)
             answer = ErrorMessage(ErrorCode::Unavailable, finished.Request.Id);
         else if (finished.TargetSecurity)
-            answer = UnstuckLoaded(finished.Request, finished.Toolbar, finished.TargetSecurity->Level);
+        {
+            Optional<Message> loaded = UnstuckLoaded(finished.Request, finished.Toolbar, finished.TargetSecurity->Level);
+            if (!loaded)
+                continue;
+            answer = std::move(*loaded);
+        }
+        else if (finished.Unstuck)
+            answer = ToolbarAnswer(finished.Request, finished.Toolbar, finished.Unstuck->Result);
         else if (finished.Loaded)
         {
             if (finished.Loaded->Info)
@@ -2615,30 +2637,45 @@ ToolbarResult Summon(Player* self, Player* target)
     return Done(target->GetName());
 }
 
-ToolbarResult Unstuck(ObjectGuid guid, std::string const& name)
+ToolbarResult Unstuck(Player* target, std::string const& name)
 {
-    if (Player* target = ObjectAccessor::FindConnectedPlayer(guid))
-    {
-        if (!IsReady(target) || target->IsInCombat() || target->IsInFlight())
-            return Outcome(ToolbarOutcome::Failed);
-
-        if (!target->TeleportTo(target->m_homebind))
-            return Outcome(ToolbarOutcome::Failed);
-
-        return Done(name);
-    }
-
-    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_CHAR_HOMEBIND);
-    stmt->setUInt64(0, guid.GetCounter());
-    PreparedQueryResult result = CharacterDatabase.Query(stmt);
-    if (!result)
+    if (!IsReady(target) || target->IsInCombat() || target->IsInFlight())
         return Outcome(ToolbarOutcome::Failed);
 
-    ::Field* fields = result->Fetch();
+    if (!target->TeleportTo(target->m_homebind))
+        return Outcome(ToolbarOutcome::Failed);
+
+    return Done(name);
+}
+
+ToolbarResult Unstuck(ObjectGuid guid, std::string const& name, PreparedQueryResult const& homebind)
+{
+    CharacterCacheEntry const* character = sCharacterCache->GetCharacterCacheByGuid(guid);
+    if (!character || character->IsDeleted)
+        return Outcome(ToolbarOutcome::NotFound);
+
+    if (!homebind)
+        return Outcome(ToolbarOutcome::Failed);
+
+    ::Field* fields = homebind->Fetch();
     CharacterDatabaseTransaction direct;
     Player::SavePositionInDB(WorldLocation(fields[0].GetUInt16(), fields[2].GetFloat(), fields[3].GetFloat(), fields[4].GetFloat(),
         fields[5].GetFloat()), fields[1].GetUInt16(), guid, direct);
     return Done(name);
+}
+
+CharacterCacheEntry const* ToolbarTarget(Player const* self, ToolbarRequest const& request)
+{
+    std::string name = request.Op == ToolbarOp::Unstuck && request.Name.empty() ? self->GetName() : request.Name;
+    if (!normalizePlayerName(name))
+        return nullptr;
+
+    ObjectGuid guid = sCharacterCache->GetCharacterGuidByName(name);
+    CharacterCacheEntry const* character = guid.IsEmpty() ? nullptr : sCharacterCache->GetCharacterCacheByGuid(guid);
+    if (!character || character->IsDeleted)
+        return nullptr;
+
+    return character;
 }
 }
 
@@ -2659,13 +2696,48 @@ ToolbarResult WorldSessionChannel::RunToolbar(ToolbarRequest const& request)
         return Outcome(ToolbarOutcome::Failed);
 
     ToolbarResult result = RunToolbarOn(self, request);
-    if (result.Outcome == ToolbarOutcome::Done)
-        TC_LOG_INFO("server.admin", "FCADM: account {} character {} ({}) ran {} {}", _worldSession.GetAccountId(), self->GetName(),
-            self->GetGUID().GetCounter(), ToolbarOpName(request.Op), ToolbarFields(request));
-    else
-        TC_LOG_DEBUG("server.admin.addon", "FCADM: account {} character {} could not run {} {}", _worldSession.GetAccountId(), self->GetName(),
-            ToolbarOpName(request.Op), ToolbarFields(request));
+    LogToolbar(request, result);
     return result;
+}
+
+void WorldSessionChannel::LogToolbar(ToolbarRequest const& request, ToolbarResult const& result)
+{
+    Player const* self = _worldSession.GetPlayer();
+    std::string selfName = self ? self->GetName() : std::string();
+    uint64 selfGuid = self ? self->GetGUID().GetCounter() : 0;
+    if (result.Outcome == ToolbarOutcome::Done)
+        TC_LOG_INFO("server.admin", "FCADM: account {} character {} ({}) ran {} {}", _worldSession.GetAccountId(), selfName, selfGuid,
+            ToolbarOpName(request.Op), ToolbarFields(request));
+    else
+        TC_LOG_DEBUG("server.admin.addon", "FCADM: account {} character {} could not run {} {}", _worldSession.GetAccountId(), selfName,
+            ToolbarOpName(request.Op), ToolbarFields(request));
+}
+
+void WorldSessionChannel::RunUnstuck(ToolbarRequest const& request, std::function<void(ToolbarResult)> done)
+{
+    Player const* self = _worldSession.GetPlayer();
+    CharacterCacheEntry const* character = IsReady(self) ? ToolbarTarget(self, request) : nullptr;
+    if (!character || ObjectAccessor::FindConnectedPlayer(character->Guid))
+    {
+        done(RunToolbar(request));
+        return;
+    }
+
+    CharacterDatabasePreparedStatement* stmt = CharacterDatabase.GetPreparedStatement(CHAR_SEL_ADMIN_ADDON_HOMEBIND);
+    stmt->setUInt64(0, character->Guid.GetCounter());
+    _queries.AddCallback(CharacterDatabase.AsyncQuery(stmt).WithPreparedCallback(
+        [this, request, guid = character->Guid, name = character->Name, done = std::move(done)](PreparedQueryResult homebind)
+    {
+        if (ObjectAccessor::FindConnectedPlayer(guid))
+        {
+            done(RunToolbar(request));
+            return;
+        }
+
+        ToolbarResult result = Unstuck(guid, name, homebind);
+        LogToolbar(request, result);
+        done(std::move(result));
+    }));
 }
 
 ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest const& request)
@@ -2700,21 +2772,19 @@ ToolbarResult WorldSessionChannel::RunToolbarOn(Player* self, ToolbarRequest con
             break;
     }
 
-    std::string name = request.Op == ToolbarOp::Unstuck && request.Name.empty() ? self->GetName() : request.Name;
-    if (!normalizePlayerName(name))
+    CharacterCacheEntry const* character = ToolbarTarget(self, request);
+    if (!character)
         return Outcome(ToolbarOutcome::NotFound);
 
-    ObjectGuid guid = sCharacterCache->GetCharacterGuidByName(name);
-    CharacterCacheEntry const* character = guid.IsEmpty() ? nullptr : sCharacterCache->GetCharacterCacheByGuid(guid);
-    if (!character || character->IsDeleted)
-        return Outcome(ToolbarOutcome::NotFound);
-
+    ObjectGuid guid = character->Guid;
     if (request.Op == ToolbarOp::Unstuck)
     {
         Player* target = ObjectAccessor::FindConnectedPlayer(guid);
-        if (target && target->GetSession()->GetSecurity() > _worldSession.GetSecurity())
+        if (!target)
+            return Outcome(ToolbarOutcome::NotOnline);
+        if (target->GetSession()->GetSecurity() > _worldSession.GetSecurity())
             return Outcome(ToolbarOutcome::HigherSecurity);
-        return Unstuck(guid, character->Name);
+        return Unstuck(target, character->Name);
     }
 
     if (guid == self->GetGUID())
