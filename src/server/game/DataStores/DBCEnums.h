@@ -2145,6 +2145,14 @@ enum class MountFlags : int32
 
 DEFINE_ENUM_FLAG(MountFlags);
 
+enum class NameType : uint8
+{
+    Name    = 0,
+    Surname = 1,
+
+    Max
+};
+
 enum class PathPropertyIndex : uint8
 {
     UseNewLiquidGenerateCode    = 0,
@@ -2738,6 +2746,9 @@ enum class TransmogSituationTrigger : uint8
     EquipmentSet    = 6,
     Forms           = 7,
     EventOutfit     = 8,
+    Weather         = 9,
+    TimeOfDay       = 10,
+    SettingsUpdate  = 11,
 
     Max
 };
@@ -2861,10 +2872,11 @@ DEFINE_ENUM_FLAG(TraitCombatConfigFlags);
 
 enum class TraitCondFlags : int32
 {
-    None            = 0x0,
-    IsGate          = 0x1,
-    IsAlwaysMet     = 0x2,
-    IsSufficient    = 0x4,
+    None                        = 0x0,
+    IsGate                      = 0x1,
+    IsAlwaysMet                 = 0x2,
+    IsSufficient                = 0x4,
+    SuppressGrantIfPurchased    = 0x8
 };
 
 DEFINE_ENUM_FLAG(TraitCondFlags);

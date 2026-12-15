@@ -440,7 +440,7 @@ typedef std::unordered_map<uint32, std::vector<ItemSpecOverrideEntry const*>> It
 typedef std::vector<MapDifficultyEntry const*> MapDifficultyContainer;
 typedef std::unordered_map<uint32, DB2Manager::MountTypeXCapabilitySet> MountCapabilitiesByTypeContainer;
 typedef std::unordered_map<uint32, DB2Manager::MountXDisplayContainer> MountDisplaysCointainer;
-typedef std::unordered_map<uint32, std::array<std::vector<NameGenEntry const*>, 2>> NameGenContainer;
+typedef std::unordered_map<uint32, std::array<std::array<std::vector<NameGenEntry const*>, AsUnderlyingType(NameType::Max)>, 2>> NameGenContainer;
 typedef std::array<std::vector<Trinity::wregex>, TOTAL_LOCALES + 1> NameValidationRegexContainer;
 typedef std::unordered_map<uint32, std::vector<uint32>> PhaseGroupContainer;
 typedef std::array<PowerTypeEntry const*, MAX_POWERS> PowerTypesContainer;
@@ -1523,7 +1523,14 @@ void DB2Manager::IndexLoadedStores()
         _mountDisplays[mountDisplay->MountID].push_back(mountDisplay);
 
     for (NameGenEntry const* nameGen : sNameGenStore)
-        _nameGenData[nameGen->RaceID][nameGen->Sex].push_back(nameGen);
+    {
+        std::array<std::array<std::vector<NameGenEntry const*>, 2>, 2>& raceData = _nameGenData[nameGen->RaceID];
+
+        ASSERT(nameGen->Sex < std::ssize(raceData));
+        ASSERT(nameGen->NameType < raceData[nameGen->Sex].size());
+
+        raceData[nameGen->Sex][nameGen->NameType].push_back(nameGen);
+    }
 
     for (NamesProfanityEntry const* namesProfanity : sNamesProfanityStore)
     {
@@ -3005,17 +3012,19 @@ DB2Manager::MountXDisplayContainer const* DB2Manager::GetMountDisplays(uint32 mo
     return Trinity::Containers::MapGetValuePtr(_mountDisplays, mountId);
 }
 
-std::string DB2Manager::GetNameGenEntry(uint8 race, uint8 gender) const
+std::string_view DB2Manager::GetNameGenEntry(uint8 race, uint8 gender, NameType type) const
 {
     ASSERT(gender < GENDER_NONE);
+    ASSERT(type < NameType::Max);
+
     auto ritr = _nameGenData.find(race);
     if (ritr == _nameGenData.end())
         return "";
 
-    if (ritr->second[gender].empty())
+    if (ritr->second[gender][AsUnderlyingType(type)].empty())
         return "";
 
-    return Trinity::Containers::SelectRandomContainerElement(ritr->second[gender])->Name;
+    return Trinity::Containers::SelectRandomContainerElement(ritr->second[gender][AsUnderlyingType(type)])->Name;
 }
 
 ResponseCodes DB2Manager::ValidateName(std::wstring const& name, LocaleConstant locale) const

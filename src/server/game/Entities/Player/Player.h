@@ -2310,7 +2310,9 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         void CalculateMinMaxDamage(WeaponAttackType attType, bool normalized, bool addTotalPct, float& minDamage, float& maxDamage) const override;
 
         void RecalculateRating(CombatRating cr) { ApplyRatingMod(cr, 0, true);}
+        float GetMeleeCritFromAgility() const;
         void GetDodgeFromAgility(float &diminishing, float &nondiminishing) const;
+        float GetSpellCritFromIntellect() const;
         float GetRatingMultiplier(CombatRating cr) const;
         float GetRatingBonusValue(CombatRating cr) const;
         float ApplyRatingDiminishing(CombatRating cr, float bonusValue) const;
@@ -2832,7 +2834,7 @@ class TC_GAME_API Player final : public Unit, public GridObject<Player>
         WorldLocation m_homebind;
         uint16 m_homebindAreaId;
 
-        uint8 GetStartLevel(uint8 race, uint8 playerClass, Optional<int32> characterTemplateId) const;
+        uint8 GetStartLevel(uint8 race, uint8 playerClass, int32 characterTemplateId) const;
         static uint64 GetStartMoney(uint8 race, uint8 playerClass);
 
         // currently visible objects at player client

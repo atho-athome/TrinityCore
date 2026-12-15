@@ -27,6 +27,7 @@ namespace Battlenet
 {
 struct LoginSessionState : public Trinity::Net::Http::SessionState
 {
+    uint32 AccountId = 0;
     std::unique_ptr<Trinity::Crypto::SRP::BnetSRP6Base> Srp;
     std::string SrpLogin; // account the SRP challenge was made for
 

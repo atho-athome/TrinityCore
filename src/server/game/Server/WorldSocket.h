@@ -168,6 +168,16 @@ private:
     std::mutex _worldSessionLock;
     WorldSession* _worldSession;
     std::atomic<bool> _authed;      // also set from the world thread (SetWorldSession), read by Update for the login timeout
+
+    enum class AuthState : uint8
+    {
+        None,
+        WaitingForClientAuth,
+        WaitingForClientEncryptionAck,
+        Authed,
+    };
+
+    AuthState _authState;
     bool _canRequestHotfixes;
     std::atomic<uint32> _clientBuild;   // the client's build once known (auth or SetWorldSession): picks its message numbers
 

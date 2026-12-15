@@ -2655,8 +2655,7 @@ void WorldSession::HandleEquipmentSetSave(WorldPackets::EquipmentSet::SaveEquipm
     saveEquipmentSet.Set.IgnoreMask &= 0x7FFFF; /// clear invalid bits (i > EQUIPMENT_SLOT_END)
     if (saveEquipmentSet.Set.Type == EquipmentSetInfo::EQUIPMENT)
     {
-        saveEquipmentSet.Set.Enchants[0] = 0;
-        saveEquipmentSet.Set.Enchants[1] = 0;
+        saveEquipmentSet.Set.Enchants.fill(0);
     }
     else
     {
@@ -2675,11 +2674,9 @@ void WorldSession::HandleEquipmentSetSave(WorldPackets::EquipmentSet::SaveEquipm
             return true;
         };
 
-        if (saveEquipmentSet.Set.Enchants[0] && !validateIllusion(saveEquipmentSet.Set.Enchants[0]))
-            return;
-
-        if (saveEquipmentSet.Set.Enchants[1] && !validateIllusion(saveEquipmentSet.Set.Enchants[1]))
-            return;
+        for (int32 enchantId : saveEquipmentSet.Set.Enchants)
+            if (enchantId && !validateIllusion(enchantId))
+                return;
     }
 
     _player->SetEquipmentSet(saveEquipmentSet.Set);
@@ -3376,7 +3373,7 @@ void WorldSession::HandleRandomizeCharNameOpcode(WorldPackets::Character::Genera
     else
     {
         result.Success = true;
-        result.Name = sDB2Manager.GetNameGenEntry(packet.Race, packet.Sex);
+        result.Name = sDB2Manager.GetNameGenEntry(packet.Race, packet.Sex, NameType::Name);
     }
 
     SendPacket(result.Write());
