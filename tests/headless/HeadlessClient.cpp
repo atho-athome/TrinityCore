@@ -4,10 +4,12 @@
 #include "CryptoHash.h"
 #include "CryptoRandom.h"
 #include "HMAC.h"
+#include "ObjectGuid.h"
 #include "Opcodes.h"
 #include "ProtobufJSON.h"
 #include "RealmList.pb.h"
 #include "SessionKeyGenerator.h"
+#include "Timer.h"
 #include <algorithm>
 #include <boost/asio.hpp>
 #include <cstring>
@@ -519,7 +521,46 @@ std::optional<ReceivedPacket> Client::Next(Milliseconds timeout)
     _log.push_back(*packet);
     if (packet->Core == SMSG_CONNECT_TO)
         ConnectInstance(*packet, Milliseconds(15000));
+    AnswerTeleport(*packet);
     return packet;
+}
+
+void Client::AnswerTeleport(ReceivedPacket const& packet)
+{
+    ByteBuffer data;
+    if (!packet.Data.empty())
+        data.append(packet.Data.data(), packet.Data.size());
+
+    switch (packet.Core)
+    {
+        case SMSG_SUSPEND_TOKEN:
+        {
+            uint32 sequenceIndex = 0;
+            data >> sequenceIndex;
+            ByteBuffer response;
+            response << uint32(sequenceIndex);
+            Send(CMSG_SUSPEND_TOKEN_RESPONSE, response);
+            break;
+        }
+        case SMSG_NEW_WORLD:
+            Send(CMSG_WORLD_PORT_RESPONSE);
+            break;
+        case SMSG_MOVE_TELEPORT:
+        {
+            ObjectGuid mover;
+            uint32 sequenceIndex = 0;
+            data >> mover;
+            data >> sequenceIndex;
+            ByteBuffer ack;
+            ack << mover;
+            ack << int32(sequenceIndex);
+            ack << int32(getMSTime());
+            Send(CMSG_MOVE_TELEPORT_ACK, ack);
+            break;
+        }
+        default:
+            break;
+    }
 }
 
 std::optional<ReceivedPacket> Client::WaitFor(uint32 coreOpcode, Milliseconds timeout)
