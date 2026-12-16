@@ -1,0 +1,8 @@
+sql/old
+build
+build-*
+bin
+out
+.vs
+.vscode
+**/*.o
