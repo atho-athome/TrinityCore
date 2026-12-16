@@ -81,7 +81,6 @@ enum ClassicWarriorRogueHunterTalents
     SPELL_ROGUE_SEAL_FATE_COMBO_POINT           = 14189,
     SPELL_ROGUE_CUTTHROAT_BUFF                  = 462707,
     SPELL_ROGUE_REMORSELESS                     = 14143,    // +crit on the next Sinister Strike, Backstab, Ambush, Mutilate or Ghostly Strike, 1 charge
-    SPELL_ROGUE_QUIETUS                         = 1310728,
     SPELL_ROGUE_SHIV                            = 424799,
     SPELL_ROGUE_SHIV_STRIKE                     = 424800,
     SPELL_ROGUE_POISONED_KNIFE                  = 425012,
@@ -2078,7 +2077,15 @@ struct classic_npc_hun_summoned_hawk : public ScriptedAI
 
         Unit* victim = me->GetVictim();
         if (CanAttackTarget(victim))
+        {
+            // The summon lands already attacking (AfterCast of the summon spell), but CreatureAI::JustAppeared then clears the motion
+            // and makes it follow the hunter, because a player's guardian has no threat list and so counts as not engaged. The hawk
+            // kept its victim and swung only while that enemy stood next to it: one hit, then back at the hunter's side (row 590,
+            // dev probe 12-11: victim set, melee state on, follow movement, 3-19 yd from the enemy for the rest of its 18 s).
+            if (!me->HasUnitState(UNIT_STATE_LOST_CONTROL) && me->GetMotionMaster()->GetCurrentMovementGeneratorType() != CHASE_MOTION_TYPE)
+                me->GetMotionMaster()->MoveChase(victim);
             return;
+        }
 
         if (Unit* next = SelectNextTarget(owner))
         {
@@ -2195,9 +2202,6 @@ class classic_spell_hun_dismiss_pet_hawks : public SpellScript
 ######*/
 
 // 1223755 - Focused Fire (hunter): "Increases all damage you and your pet deal by $s1% while your pet is active."
-// 1310728 - Quietus (rogue): "Your Sinister Strike, Ghostly Strike, and Hemorrhage abilities cause $m1% more damage against targets
-// below $m2% health." (rogue family flags 0x2 Sinister Strike, 0x4000000 Ghostly Strike, 0x2000000 Hemorrhage; Shiv and Poisoned Knife
-// "benefit from all talents that modify Sinister Strike")
 class classic_unit_talent_damage_mods : public UnitScript
 {
 public:
@@ -2263,22 +2267,6 @@ public:
         return 0.0f;
     }
 
-    static float GetQuietusPct(Unit const* target, Unit const* attacker, SpellInfo const* spellInfo)
-    {
-        if (!target || !attacker || !spellInfo || !attacker->IsPlayer() || spellInfo->SpellFamilyName != SPELLFAMILY_ROGUE)
-            return 0.0f;
-
-        if (!(spellInfo->SpellFamilyFlags[0] & 0x06000002) && spellInfo->Id != SPELL_ROGUE_SHIV_STRIKE && spellInfo->Id != SPELL_ROGUE_POISONED_KNIFE_STRIKE)
-            return 0.0f;
-
-        AuraEffect const* bonus = attacker->GetAuraEffect(SPELL_ROGUE_QUIETUS, EFFECT_0);
-        AuraEffect const* threshold = attacker->GetAuraEffect(SPELL_ROGUE_QUIETUS, EFFECT_1);
-        if (!bonus || !threshold || !target->HealthBelowPct(float(threshold->GetAmount())))
-            return 0.0f;
-
-        return float(bonus->GetAmount());
-    }
-
     void ModifyMeleeDamage(Unit* /*target*/, Unit* attacker, uint32& damage) override
     {
         if (float pct = GetFocusedFirePct(attacker); pct > 0.0f)
@@ -2287,12 +2275,12 @@ public:
             AddPct(damage, pct);
     }
 
-    void ModifySpellDamageTaken(Unit* target, Unit* attacker, int32& damage, SpellInfo const* spellInfo) override
+    void ModifySpellDamageTaken(Unit* /*target*/, Unit* attacker, int32& damage, SpellInfo const* /*spellInfo*/) override
     {
         if (damage <= 0)
             return;
 
-        float pct = GetFocusedFirePct(attacker) + GetQuietusPct(target, attacker, spellInfo);
+        float pct = GetFocusedFirePct(attacker);
         if (pct > 0.0f)
             AddPct(damage, pct);
     }
@@ -2600,7 +2588,7 @@ void AddSC_classic_talents_warrior_rogue_hunter()
     RegisterSpellScript(classic_spell_hun_lone_wolf);
     RegisterSpellScript(classic_spell_talent_ability_proc_chance);
 
-    // Focused Fire, Quietus
+    // Focused Fire
     new classic_unit_talent_damage_mods();
     new classic_warrior_talent_data_log();
     new classic_talent_coverage_log();

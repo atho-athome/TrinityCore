@@ -104,6 +104,7 @@ bool Battlenet::AccountMgr::CheckPassword(uint32 accountId, std::string password
     {
         Trinity::Crypto::SRP::Salt salt = (*result)[1].GetBinary<Trinity::Crypto::SRP::SALT_LENGTH>();
         Trinity::Crypto::SRP::Verifier verifier = (*result)[2].GetBinary();
+        // the verifier was made from the hashed name (CreateBattlenetAccount, ChangePassword, bnetserver login), so check with it too
         std::string srpUsername = GetSrpUsername(username);
         switch (SrpVersion((*result)[0].GetInt8()))
         {

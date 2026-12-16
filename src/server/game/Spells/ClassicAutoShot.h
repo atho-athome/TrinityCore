@@ -37,7 +37,14 @@
 namespace ClassicAutoShot
 {
     constexpr uint32_t SpellId = 75;
+    constexpr uint32_t WandShootSpellId = 5019;
     constexpr uint32_t WindupMs = 500;
+
+    // the repeating ranged attacks that wait for the wind-up
+    inline bool HasWindup(uint32_t spellId)
+    {
+        return spellId == SpellId || spellId == WandShootSpellId;
+    }
 
     // stillSinceMs: game time the hunter last moved, or turned Auto Shot on (whichever is later).
     inline bool IsWindupDone(uint32_t nowMs, uint32_t stillSinceMs)
