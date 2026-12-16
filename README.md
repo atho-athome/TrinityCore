@@ -136,6 +136,12 @@ Then open TCP 1119, 8081 and 8085 in the firewall (never 3306), and give every p
 [doc/ForeverSetup.md](doc/ForeverSetup.md#hosting-for-other-players), a full cloud server walkthrough:
 [doc/LinuxServerSetup.md](doc/LinuxServerSetup.md).
 
+### Docker
+
+Prebuilt images and Linux binaries come from GitHub Actions: `ghcr.io/atho-athome/forevercore` and the
+`forever-latest` release. `contrib/Docker/Forever` runs bnetserver, worldserver and MySQL with Docker Compose, nothing
+to compile on the server: [doc/Docker.md](doc/Docker.md).
+
 ### Windows, macOS, or by hand
 
 You need a C++20 compiler, CMake 3.24+, MySQL 8, Boost 1.78+ and OpenSSL 3 (TrinityCore's
