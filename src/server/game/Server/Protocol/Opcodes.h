@@ -1074,6 +1074,7 @@ enum OpcodeClient : uint32
     CMSG_VAS_GET_SERVICE_STATUS                                     = 0x440139,
     CMSG_VIOLENCE_LEVEL                                             = 0x3E0031,
     CMSG_VOICE_CHANNEL_STT_TOKEN_REQUEST                            = 0x44013F,
+    CMSG_VOICE_CHAT_JOIN_CHANNEL                                    = 0x44013D,
     CMSG_VOICE_CHAT_LOGIN                                           = 0x44013E,
     CMSG_VOICE_GET_CHANNEL_INFO                                     = 0x440140,
     CMSG_WARDEN3_DATA                                               = 0x440018,
