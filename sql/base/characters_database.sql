@@ -770,6 +770,30 @@ LOCK TABLES `character_currency` WRITE;
 UNLOCK TABLES;
 
 --
+-- Table structure for table `character_classic_legacy_reset`
+--
+
+DROP TABLE IF EXISTS `character_classic_legacy_reset`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `character_classic_legacy_reset` (
+  `guid` bigint unsigned NOT NULL COMMENT 'characters.guid',
+  `cost` int unsigned NOT NULL DEFAULT '0' COMMENT 'copper paid for the last reset',
+  `time` bigint NOT NULL DEFAULT '0' COMMENT 'unix time of the last reset',
+  PRIMARY KEY (`guid`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='Classic Legacy trees reset price of a character';
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+--
+-- Dumping data for table `character_classic_legacy_reset`
+--
+
+LOCK TABLES `character_classic_legacy_reset` WRITE;
+/*!40000 ALTER TABLE `character_classic_legacy_reset` DISABLE KEYS */;
+/*!40000 ALTER TABLE `character_classic_legacy_reset` ENABLE KEYS */;
+UNLOCK TABLES;
+
+--
 -- Table structure for table `character_customizations`
 --
 
@@ -2212,6 +2236,7 @@ CREATE TABLE `character_transmog_outfits` (
   `appearance18` int NOT NULL DEFAULT '0',
   `mainHandEnchant` int NOT NULL DEFAULT '0',
   `offHandEnchant` int NOT NULL DEFAULT '0',
+  `rangedEnchant` int NOT NULL DEFAULT '0',
   PRIMARY KEY (`setguid`),
   UNIQUE KEY `idx_set` (`guid`,`setguid`,`setindex`),
   KEY `Idx_setindex` (`setindex`)
@@ -4136,7 +4161,8 @@ INSERT INTO `updates` VALUES
 ('2026_10_05_00_characters.sql','9F10D43D4FBD253308862806066A8CEDAE7E5965','RELEASED','2026-10-05 11:57:42',0),
 ('2026_10_18_00_characters.sql','CF46EA66D3466053F9DDCB88A3CCC38B5C8171CF','RELEASED','2026-10-15 20:32:35',0),
 ('2026_10_31_00_characters.sql','73AB199A504B5DB3C98A8EA56F7E2D1916633117','RELEASED','2026-10-17 23:59:59',0),
-('2026_12_05_00_characters.sql','A7BEA9ADA157FE409EBA4AF2FEBFC7DCACBF46E1','RELEASED','2026-12-05 13:42:01',0);
+('2026_12_05_00_characters.sql','A7BEA9ADA157FE409EBA4AF2FEBFC7DCACBF46E1','RELEASED','2026-12-05 13:42:01',0),
+('2026_12_13_00_characters.sql','B1D7A0E5D286ED64597C30AAFB6EF58D23EFAB39','RELEASED','2026-12-12 23:00:48',0);
 /*!40000 ALTER TABLE `updates` ENABLE KEYS */;
 UNLOCK TABLES;
 

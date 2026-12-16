@@ -130,8 +130,10 @@ TEST_CASE("Ruleset registry", "[Ruleset]")
         opcodeTable.Initialize();
         REQUIRE(opcodeTable[CMSG_BATTLE_PAY_GET_PRODUCT_LIST]);
         CHECK(opcodeTable[CMSG_BATTLE_PAY_GET_PRODUCT_LIST]->Status == STATUS_IGNORED);
-        CHECK(opcodeTable[CMSG_BUY_STABLE_SLOT] == nullptr);
-        CHECK(opcodeTable[CMSG_SET_AMMO] == nullptr);
+        REQUIRE(opcodeTable[CMSG_BUY_STABLE_SLOT]);
+        CHECK(opcodeTable[CMSG_BUY_STABLE_SLOT]->Status == STATUS_UNHANDLED);
+        REQUIRE(opcodeTable[CMSG_SET_AMMO]);
+        CHECK(opcodeTable[CMSG_SET_AMMO]->Status == STATUS_UNHANDLED);
         REQUIRE(opcodeTable[CMSG_BATTLE_PAY_OPEN_CHECKOUT]);
         CHECK(std::string_view(opcodeTable[CMSG_BATTLE_PAY_OPEN_CHECKOUT]->Name) == "CMSG_BATTLE_PAY_OPEN_CHECKOUT");
         CHECK(opcodeTable[CMSG_BATTLE_PAY_OPEN_CHECKOUT]->Status == STATUS_IGNORED);

@@ -622,6 +622,8 @@ void FillOwnedCurrenciesMap(WorldPackets::Traits::TraitConfig const& traitConfig
                         amount += std::visit([](auto value) { return static_cast<int32>(value); }, player.GetDataElementAccount(currency->CurrencyTypesID));
                     else if (currency->PlayerDataElementCharacterID)
                         amount += std::visit([](auto value) { return static_cast<int32>(value); }, player.GetDataElementCharacter(currency->CurrencyTypesID));
+                    if (currency->SourcedMax && amount > currency->SourcedMax)
+                        amount = currency->SourcedMax;
                     break;
                 default:
                     break;
