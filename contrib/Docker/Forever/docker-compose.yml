@@ -1,0 +1,104 @@
+name: forevercore
+
+x-database: &database
+  TC_LOGIN_DATABASE_INFO: "mysql;3306;trinity;${MYSQL_TRINITY_PASSWORD:?set MYSQL_TRINITY_PASSWORD in .env};auth"
+  TC_WORLD_DATABASE_INFO: "mysql;3306;trinity;${MYSQL_TRINITY_PASSWORD};world"
+  TC_CHARACTER_DATABASE_INFO: "mysql;3306;trinity;${MYSQL_TRINITY_PASSWORD};characters"
+  TC_HOTFIX_DATABASE_INFO: "mysql;3306;trinity;${MYSQL_TRINITY_PASSWORD};hotfixes"
+  TZ: ${TZ:-Europe/Berlin}
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: ["--max-allowed-packet=1G", "--innodb-buffer-pool-size=${MYSQL_BUFFER_POOL:-1G}", "--mysql-native-password=ON"]
+    ports:
+      - "${MYSQL_BIND:-127.0.0.1}:${MYSQL_PORT:-3306}:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_TRINITY_PASSWORD: ${MYSQL_TRINITY_PASSWORD}
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent"]
+      interval: 5s
+      timeout: 5s
+      start_period: 60s
+      retries: 20
+
+  worldserver:
+    image: ${FOREVERCORE_IMAGE:-ghcr.io/atho-athome/forevercore}:${FOREVERCORE_TAG:-latest}
+    command: ["worldserver"]
+    restart: unless-stopped
+    stop_grace_period: 2m
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      <<: *database
+      TC_CONSOLE_ENABLE: "0"
+      TC_ADMIN_BIND_IP: "0.0.0.0"
+      TC_REALM_ID: ${REALM_ID:-70}
+      TC_EXPANSION: "0"
+      TC_NETWORK_SKIP_BUILD_AUTH_KEY_CHECK: "1"
+      TC_NETWORK_ENTER_ENCRYPTED_MODE_REGION_GROUP: "8"
+      TC_REALM_CFG_CONTENT_SET_ID: "137"
+      TC_REALM_SUPER_DISTRICT_ID: "2"
+      TC_LOGGER_SQL_SQL: "5,DBErrors"
+    ports:
+      - "${WORLD_BIND:-0.0.0.0}:${WORLD_PORT:-8085}:8085"
+      - "${WORLD_BIND:-0.0.0.0}:${INSTANCE_PORT:-8086}:8086"
+      - "${ADMIN_BIND:-127.0.0.1}:${WORLD_ADMIN_PORT:-8095}:8095"
+    volumes:
+      - ./etc:/opt/trinitycore/etc
+      - ${DATA_DIR:-./data}:/opt/trinitycore/data:ro
+      - ./logs:/opt/trinitycore/logs
+      - ./tdb:/opt/trinitycore/tdb:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8085"]
+      interval: 30s
+      timeout: 5s
+      start_period: 1h
+      start_interval: 10s
+      retries: 3
+
+  bnetserver:
+    image: ${FOREVERCORE_IMAGE:-ghcr.io/atho-athome/forevercore}:${FOREVERCORE_TAG:-latest}
+    command: ["bnetserver"]
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      worldserver:
+        condition: service_healthy
+    environment:
+      <<: *database
+      TC_ADMIN_BIND_IP: "0.0.0.0"
+      TC_CERTIFICATES_FILE: /opt/trinitycore/etc/forever.cert.pem
+      TC_PRIVATE_KEY_FILE: /opt/trinitycore/etc/forever.key.pem
+      TC_LOGIN_REST_EXTERNAL_ADDRESS: ${PORTAL_NAME:-trinity.actual.battle.net}
+      TC_LOGIN_REST_LOCAL_ADDRESS: ${PORTAL_NAME:-trinity.actual.battle.net}
+      TC_LOGIN_REST_REGISTRATION_ENABLE: ${SIGNUP:-0}
+      TC_REALM_CFG_CONTENT_SET_ID: "137"
+      TC_REALM_SUPER_DISTRICT_ID: "2"
+    extra_hosts:
+      - "${PORTAL_NAME:-trinity.actual.battle.net}:${PUBLIC_ADDRESS:?set PUBLIC_ADDRESS in .env}"
+    ports:
+      - "${BNET_BIND:-0.0.0.0}:${BNET_PORT:-1119}:1119"
+      - "${BNET_BIND:-0.0.0.0}:${BNET_REST_PORT:-8081}:8081"
+      - "${ADMIN_BIND:-127.0.0.1}:${BNET_ADMIN_PORT:-8096}:8096"
+    volumes:
+      - ./etc:/opt/trinitycore/etc
+      - ./logs:/opt/trinitycore/logs
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/1119"]
+      interval: 30s
+      timeout: 5s
+      start_period: 2m
+      start_interval: 5s
+      retries: 3
+
+volumes:
+  mysql-data:
